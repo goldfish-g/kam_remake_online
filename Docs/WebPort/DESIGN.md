@@ -1,0 +1,444 @@
+# KaM Remake in the browser: design specifications
+
+Companion to `PLAN.md` (what and why) and `WORK.md` (work packages). This file fixes how each part is built. Work packages refer to its sections.
+
+Items marked **(confirm: Tn)** are settled by that trial in `PLAN.md`. Everything else is a decision and stays in force until a trial report changes it.
+
+Contents: 1 Build configuration · 2 Stand-in units · 3 Host interface · 4 Frame loop · 5 GL compatibility layer · 6 Virtual file system · 7 Asset packs · 8 Audio · 9 Networking · 10 Input · 11 Diagnostics
+
+---
+
+## 1. Build configuration
+
+### 1.1 Flavours
+
+| Flavour | Target | Platform layer | Renderer | Used for |
+|---|---|---|---|---|
+| `headless-native` | x86_64-linux | stub `gMain`, no host | off | T2, fixtures, CI |
+| `headless-ref` | a target where `Extended` is 64-bit: Win64 run under Wine, or AArch64 under emulation | same | off | baseline that WebAssembly is compared with (T3) |
+| `headless-wasm` | wasm32-wasip1 | same | off | T3, T4 |
+| `sdl-legacy` | x86_64-linux | web layer on the SDL2 host | real OpenGL, compatibility profile | P3, reference images |
+| `sdl-layer` | x86_64-linux | same | GL layer on OpenGL 3.3 core | T6 |
+| `web` | wasm32-wasip1 | web layer on the browser host | GL layer on WebGL2 | the product |
+
+All six compile the whole game except `src/forms`. Even the headless flavours construct `TKMGameApp`, which builds the menu and UI objects, so UI and render units must compile and link everywhere; they are simply never asked to draw.
+
+### 1.2 Compile-time symbols
+
+| Symbol | Set | Effect |
+|---|---|---|
+| `KMR_WEB` | command line, every flavour | Selects the web platform layer and the stand-in units |
+| `KMR_HEADLESS` | command line, headless flavours | `KM_Main` web variant compiles to stubs; no host interface is linked |
+| `KMR_HOST_SDL` | command line, sdl flavours | Host interface bound to SDL2 instead of imports |
+| `NO_ASYNC_LOAD` | command line, every flavour | Existing switch (`KaM_Remake.inc:80-82`): sprites load on the calling thread |
+| `USEINVOKECALL` | command line, every flavour once T4 passes | PascalScript's RTTI call path |
+
+Addition to the Free Pascal block of `KaM_Remake.inc`:
+
+```pascal
+{$IFDEF FPC}
+  {$MODE Delphi}
+  {$modeSwitch advancedRecords}
+  {$modeswitch anonymousfunctions}   // confirm: T1c
+  {$modeswitch functionreferences}   // confirm: T1c
+  {$IFDEF KMR_WEB}
+    {$IFNDEF UNIX}{$DEFINE UNIX}{$ENDIF}   // see below
+  {$ENDIF}
+{$ENDIF}
+```
+
+Why `UNIX` is defined: the code's platform conditionals come as Windows/Unix pairs (about 75 Unix sites) and WebAssembly is neither. The Unix branches are the ones written for the Lazarus build; 53 of them only add `LCLIntf` and `LCLType` to a `uses` clause, which section 2 supplies. The define is local to units that include `KaM_Remake.inc`; the runtime library is unaffected. Unix branches that need more than a stand-in are listed in `WORK.md` P1.6.
+
+### 1.3 Unit resolution
+
+- The unit list comes from `KaM_Remake.dpr` (its `in '…'` clauses). The Lazarus project's paths are stale: it names `src\ext\pascalscript\Source` and `src\missionscript`, neither of which exists.
+- Stand-in units are pinned with `in` clauses in the web project file so they win over same-named files elsewhere **(confirm: T0)**.
+- Which renderer a flavour gets is decided by which `dglOpenGL` its project file pins: the real one in `src/ext` for `sdl-legacy`, the stand-in for all others.
+- Not on any web unit path: `src/forms`, `src/ext/LNet`, `src/ext/Overbyte ICS 8`, `src/ext/BGRABitmap`, `src/ext/Virtual-TreeView`, `src/ext/LazarusOpenGL`, the FastMM units.
+
+### 1.4 Whole-unit replacement
+
+First-party platform units are replaced without moving or renaming them:
+
+```pascal
+unit KM_Main;
+{$I KaM_Remake.inc}
+{$IFDEF KMR_WEB}
+  {$I web/KM_Main.web.inc}      // interface and implementation for the web layer
+{$ELSE}
+interface
+  … original text, untouched …
+{$ENDIF}
+end.
+```
+
+Three added lines per unit, so upstream changes to the original body merge cleanly. Used for `KM_Main`, `KM_RenderControl`, `KM_System`, `KromOGLUtils`.
+
+### 1.5 Compiler switches (confirm: T0, T1, T3)
+
+Target `-Twasip1 -Pwasm32`; exception mode from T1b; optimisation level and `wasm-opt` pass from T3; DWARF (`-gw`) in development builds; `{$M}` sets a 16 MiB stack and an explicit memory maximum.
+
+---
+
+## 2. Stand-in units
+
+Same name as the unit they replace, so game files compile unchanged. Each provides only what the game references; the compiler produces the exact member list during `WORK.md` P1.5.
+
+| Unit | Provides | Behaviour |
+|---|---|---|
+| `Controls` | `TMouseButton`, `TCursor`, modal-result constants | Types only |
+| `Forms` | `Application` (`MessageBox`, `Handle`, `Active`, `Minimize`, `ProcessMessages`, activation events), `Screen` (`Cursor`, `Cursors`, `Monitors`, `MonitorCount`, `Width`, `Height`), `Mouse.CursorPos` | Values come from the host; `ProcessMessages` does nothing |
+| `Graphics` | `TColor`, colour constants, a minimal `TBitmap` (size and a 32-bit pixel buffer) | Enough for cursor building and image export code to compile |
+| `Dialogs` | `MessageDlg`, `ShowMessage`, dialog-type and button enums, `TOpenDialog`, `TSaveDialog` | Notices go to `sys_notice`; `Execute` returns False until P6.9 |
+| `ExtCtrls` | `TTimer` | Fired from the frame loop (section 4) |
+| `Clipbrd` | `Clipboard.AsText` | Read returns the last pasted text; write calls `sys_clipboard_write` |
+| `LCLType` | The 23 `VK_*` constants used, message-box flags, handle types | Constants |
+| `LCLIntf` | `GetTickCount`, `GetKeyState`, `OpenURL`, `OpenDocument`, cursor-position functions | Key state tracked from input events; `OpenDocument` does nothing |
+| `Mouse` | `GetMouseX`, `GetMouseY` (`src/gui/KM_Viewport.pas:408-410`) | Last pointer position |
+| `OpenGLContext` | Nothing (named in `src/render/KM_Render.pas:6`) | Empty |
+| `FileUtil`, `LazFileUtils`, `LazUTF8` | The few functions used in 6 files | Wrappers over `SysUtils` |
+| `dglOpenGL` | Every GL name the game references, as procedural variables (the game tests some with `Assigned`: `src/render/KM_RenderTerrain.pas:217-219`, `src/render/KM_Render.pas:288`); `InitOpenGL`, `ReadExtensions` | Unassigned in headless flavours; bound to the layer of section 5 otherwise |
+| `OpenAL` | The 21 functions used | Section 8 |
+| `Bass` | The 11 functions used | Section 8 |
+| `VorbisFile`, `Codec` | Nothing at run time | `KM_Sound` gets a `{$IFDEF KMR_WEB}` block that hands OGG bytes to the host instead |
+
+Delphi library facilities that Free Pascal trunk may lack go in one unit, `KM_DelphiCompat` (P1.3), not in stand-ins.
+
+---
+
+## 3. Host interface
+
+One interface, two hosts: the browser (imports implemented in TypeScript) and SDL2 (the same procedures implemented in Pascal). Declared in `src/web/KM_HostAPI.pas`.
+
+### 3.1 Rules
+
+1. All calls happen on one thread. The host never calls an export while another export or an import is running.
+2. Text crosses as pointer and byte length, UTF-8.
+3. The game does not keep pointers the host passed after the export returns. The host copies data out of module memory before an import returns.
+4. To pass a buffer in, the host calls `kmr_alloc`, writes, calls the export, then `kmr_free`.
+5. The host re-creates its views of module memory whenever the memory buffer has changed.
+6. No import blocks, and none returns a value that needs a round trip to the page's main thread. Anything that needs an answer delivers it later through an export.
+7. Every export body is wrapped: an exception that would escape is reported through `sys_crash` and sets a flag that stops the frame driver.
+
+### 3.2 Exports (host calls game)
+
+```pascal
+// lifecycle
+procedure kmr_init(aWidth, aHeight: Integer);
+procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
+procedure kmr_resize(aWidth, aHeight: Integer);
+procedure kmr_focus(aActive: LongBool);
+procedure kmr_shutdown;                       // flush settings and saves
+
+// input (section 10)
+procedure kmr_key_down(aVK, aShift: Integer; aIsFirst: LongBool);
+procedure kmr_key_up(aVK, aShift: Integer);
+procedure kmr_char(aCodepoint: Cardinal);
+procedure kmr_mouse_down(aButton, aShift, aX, aY: Integer);
+procedure kmr_mouse_up(aButton, aShift, aX, aY: Integer);
+procedure kmr_mouse_move(aShift, aX, aY: Integer);
+procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer);
+procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
+
+// completions
+procedure kmr_ws_event(aConn, aKind: Integer; aData: Pointer; aLen: Integer);  // kind: open, data, closed, error
+procedure kmr_http_done(aRequest, aStatus: Integer; aBody: Pointer; aLen: Integer);
+procedure kmr_dialog_result(aDialog, aAnswer: Integer);
+procedure kmr_files_imported(aKind, aCount: Integer);
+procedure kmr_music_ended(aChannel: Integer);
+
+// memory
+function  kmr_alloc(aSize: Integer): Pointer;
+procedure kmr_free(aPtr: Pointer);
+```
+
+These map one to one onto the existing entry points of `TKMGameApp` (`KeyDown`, `KeyUp`, `KeyPress`, `MouseDown`, `MouseMove`, `MouseUp`, `MouseWheel`, `Resize`: `src/KM_GameApp.pas`), which is what `src/forms/KM_FormMain.pas:619-706` forwards to today.
+
+### 3.3 Imports (game calls host)
+
+| Module | Calls |
+|---|---|
+| `wasi_snapshot_preview1` | Whatever the runtime library imports for files, clocks, random numbers, arguments and environment **(list from T1)** |
+| `gl` | The WebGL2 calls the layer needs, one import each, with objects named by small integer handles the host issues: shader and program setup; buffers and vertex arrays; `texImage2D`, `texSubImage2D`, `texParameteri`, `bindTexture`, `activeTexture`, `deleteTexture`; framebuffers and renderbuffers; `enable`, `disable`, `blendFunc`, `depthFunc`, `stencilFunc`, `stencilOp`, `colorMask`, `scissor`, `viewport`, `clear` and its companions; `drawArrays`, `drawElements`; `readPixels`; `getParameter` for limits and strings |
+| `audio` | Section 8 |
+| `net` | Section 9 |
+| `sys` | Below |
+
+```pascal
+procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer);
+procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer);
+procedure sys_set_title(aText: PAnsiChar; aLen: Integer);
+procedure sys_cursor_define(aId, aWidth, aHeight, aHotX, aHotY: Integer; aRGBA: Pointer);
+procedure sys_cursor_set(aId: Integer);
+procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer);                    // never blocks
+procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer);     // answer: kmr_dialog_result
+procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
+procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
+procedure sys_fullscreen(aEnable: LongBool);
+procedure sys_persist_flush;
+procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // a file in the virtual file system
+procedure sys_request_import(aKind: Integer);                                            // host shows a picker, writes files, calls kmr_files_imported
+function  sys_tz_offset_minutes: Integer;
+procedure sys_crash(aText: PAnsiChar; aLen: Integer);
+```
+
+---
+
+## 4. Frame loop
+
+`TKMMain.DoIdle` (`src/KM_Main.pas:561-622`) does one of two things per call: a game tick if one is due, otherwise a UI update and a render. It is called continuously. The browser calls once per display frame, so the web variant does more per call but keeps the same schedule arithmetic (`CalculateSchedule`: after a tick the schedule jumps forward by whole intervals, so a backlog is dropped, never replayed).
+
+Per `kmr_frame(nowMs, visible)`:
+
+1. Fire due `TTimer` stand-ins.
+2. **Ticks.** `due = timeSinceTick div tickInterval`. Run up to `due` ticks, stopping early once the tick budget for this call is used (10 ms when visible, 40 ms when hidden). Advance the schedule by `due` intervals either way.
+3. **UI state.** `UpdateState` if 100 ms have passed.
+4. **Idle work.** `UpdateStateIdle` on every call. This is where networking is pumped, so it must run when hidden too. (Natively it runs inside `DoRender`, `src/KM_Main.pas:523`.)
+5. **Render** if `visible` and the game's own frame-rate cap allows.
+
+The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden **(confirm: T7a)**.
+
+`Set8087CW` and the related assertion do nothing in the web build.
+
+---
+
+## 5. GL compatibility layer
+
+Implements the OpenGL 1.x calls the game makes (inventory: `PLAN.md` Appendix B) using only OpenGL ES 3.0 features. Written in Pascal, exposed as the stand-in `dglOpenGL`. Two back ends behind one small interface: native OpenGL 3.3 core for the SDL host, and the `gl` imports for the browser.
+
+### 5.1 What the game's drawing looks like
+
+- A sprite with a team colour is two quads from two different textures: the picture, then an alpha mask drawn in the player's colour (`src/render/KM_RenderPool.pas:1195-1238`). Sprites are submitted in depth order, so atlases alternate constantly.
+- UI text is runs of quads from a font atlas, with colour changes mid-run (`src/render/KM_RenderUI.pas:721-925`).
+- Terrain is about six passes, each a single `glDrawElements` over a vertex buffer when all tiles share one atlas (`src/render/KM_RenderTerrain.pas:583-1090`), with different blend functions per pass.
+
+Consequence: a batch that ends on every texture change would mean two draw calls per unit. **Batches therefore carry several textures.**
+
+### 5.2 Batcher
+
+- **Vertex.** Position (3 × float32, already in clip space), texture coordinate (2 × float32), colour (4 × uint8), texture slot (uint8), flags (uint8: alpha-only texture). 28 bytes with padding.
+- **Coordinates.** Immediate-mode vertices are multiplied by the current model-view and projection matrices on the processor at submit time. Matrix changes therefore never end a batch, and lines can be widened in screen space with no shader work.
+- **Texture slots.** Eight per batch. Slot 0 is a 1×1 white texture, used when no texture is bound. A texture not yet in the batch takes the next free slot.
+- **Primitives.** Everything becomes triangles: quads and quad strips split in two; fans and polygons fanned from the first vertex; lines, line strips and loops expanded to quads of the current width; points to squares. Stippled lines are cut into dashes at submit (pattern bit = 2 pixels, matching the factor of 2 the game always passes).
+- **A batch ends when:** a ninth texture is needed; blend function, depth, stencil, colour-mask, scissor or alpha-test state differs from the batch's; the vertex-array path is used; pixels are read or the framebuffer changes; the frame ends; the buffer is full.
+- **State is compared lazily.** `glEnable`, `glBlendFunc` and the rest only update a shadow copy. The comparison happens when the next vertex arrives, so state that is changed and changed back costs nothing.
+
+### 5.3 Shader
+
+One program for immediate-mode geometry.
+
+- Vertex stage passes position through and forwards colour, coordinate, slot and flags.
+- Fragment stage samples the texture for the vertex's slot (an if-chain over eight samplers), then:
+  - normal texture: `colour = texel × vertexColour`;
+  - alpha-only texture: `colour = (vertexColour.rgb, vertexColour.a × texel.r)`, which is what fixed-function OpenGL does with `GL_ALPHA` textures and is how team colours work;
+  - if alpha test is on and `colour.a` is not above the threshold, discard.
+
+The vertex-array path (terrain) uses a second program that differs only in taking the combined matrix as a uniform.
+
+### 5.4 State the layer keeps
+
+- Model-view stack (depth 32) and projection stack (depth 2); `glTranslatef`, `glRotatef`, `glScalef`, `glLoadIdentity`, `glOrtho`.
+- Current colour and texture coordinate. `glTexCoord1f` sets the second coordinate to 0.5.
+- Shadow of enables, blend function, depth function, stencil function and operation, colour mask, line width, point size, stipple pattern, alpha threshold.
+- Attribute stack for `glPushAttrib`/`glPopAttrib`, covering exactly the four groups the game saves: line, point, depth buffer, colour buffer.
+- **Clip planes.** The game uses planes 0 to 3 only as left, right, top and bottom limits for UI controls (`src/render/KM_RenderUI.pas:84-110`). Each `glClipPlane` is converted through the current matrices to a window-space limit; the four limits form a scissor rectangle. If the current matrix contains a rotation the layer logs an error; a per-fragment fallback is added only if that ever fires.
+
+### 5.5 Textures
+
+| Game format (`src/render/KM_RenderTypes.pas:8-11`) | Upload |
+|---|---|
+| `tfRGBA8` | `RGBA8` from the RGBA data as is |
+| `tfRGB5A1` | `RGB5_A1` from the same RGBA bytes |
+| `tfAlpha8` (team-colour and construction masks) | One channel extracted on the processor, uploaded as `R8`, texture flagged alpha-only |
+
+Wrap mode `GL_CLAMP` becomes clamp-to-edge. Filters pass through. Texture names are integers issued by the layer.
+
+### 5.6 Passed through, stubbed, ignored
+
+- **Passed through:** stencil (the context is created with a stencil buffer), colour mask, depth, viewport, clear, framebuffer objects, `glReadPixels` (read as RGBA, channels swapped for callers that ask for BGRA).
+- **Stubbed:** timer queries (`src/render/KM_RenderQuery.pas`), bitmap-font debug text.
+- **Ignored:** `glPolygonMode`, `glShadeModel`, `glHint`, `glTexEnvi`, lighting and colour-material switches. The defaults already match.
+- `glGetString` reports a version high enough that `TKMRender.IsOldGLVersion` is False.
+
+### 5.7 Counters
+
+Per frame: draw calls, batches ended by each cause, vertices, bytes uploaded, texture uploads. Shown in a development overlay and written to the log; T6 and T7f read them.
+
+---
+
+## 6. Virtual file system
+
+The game uses the ordinary file API. On `wasip1` those calls reach the host as WASI calls, which the host answers from this file system. Natively (SDL and headless) the real file system is used.
+
+### 6.1 Layout
+
+| Path | Contents | Layer |
+|---|---|---|
+| `/kmr/` | `ExeDir`: `data`, `Maps`, `MapsMP`, `Campaigns`, `Tutorials`, `Music` | Read-only base from asset packs, with a writable overlay on top |
+| `/kmr/Saves`, `SavesMP`, `SavesCMP`, `MapsDL`, `Logs`, `Export` | Created by the game | Overlay only |
+| `/user/` | `My Games/KaM Remake/`: settings (`KaM Remake Settings.xml`) | Overlay only |
+
+`HOME` is set to `/user/`, which is where the non-Delphi branch of `CreateAndGetDocumentsSavePath` looks (`src/utils/io/KM_FileIO.pas:541-560`).
+
+### 6.2 Semantics
+
+- **Union.** Reads check the overlay, then the base. Writes always go to the overlay, including writes under `Maps` (the map editor, and the `.mi` cache files the map scanner writes beside each map: `src/mission/KM_Maps.pas:386, 461`). Deleting a base file records a whiteout.
+- **Names.** Lookup is case-insensitive and treats `\` as `/`. The spelling used at creation is kept for listings.
+- **Sleep** (`poll_oneoff`) returns immediately.
+- **Time** is UTC; the game adds `sys_tz_offset_minutes` where it shows local times.
+
+### 6.3 Persistence
+
+- IndexedDB database `kmr-fs`. Store `files`: key = lower-cased path, value = original name, bytes, modification time. Store `meta`: whiteouts and a format version.
+- At start the whole overlay is read into memory before the module is instantiated.
+- A file is written back shortly after it is closed following a write, on `sys_persist_flush`, and when the page is hidden or closed.
+- `Logs` keeps the five newest files.
+- The host asks the browser for persistent storage and tells the game whether it was granted, so the menu can warn the player.
+
+### 6.4 On-demand files
+
+Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened **(confirm: T7e)**. Maps and campaigns are **not** lazy by default: the map scanner checksums every file of every multiplayer map (`src/mission/KM_Maps.pas:392-437`), which would fetch them all anyway. Lazy loading is for speech and briefing audio. T0's size report can change this.
+
+---
+
+## 7. Asset packs
+
+### 7.1 Manifest
+
+```json
+{
+  "format": 1,
+  "gameRevision": "r16437",
+  "packs": [
+    { "id": "core", "sha256": "…", "size": 0,
+      "files": [ { "path": "data/defines/unit.dat", "offset": 0, "size": 0, "sha256": "…" } ] }
+  ],
+  "lazy": [ { "path": "data/sfx/speech.eng/…", "size": 0, "sha256": "…" } ]
+}
+```
+
+A pack is the listed files concatenated. Packs and lazy files are stored and fetched by hash.
+
+### 7.2 Groups
+
+| Pack | Contents | Needed for |
+|---|---|---|
+| `core` | `data/defines`, `data/text`, `data/gfx`, `data/cursors`, menu sprite packs | Main menu |
+| `game` | Unit, house, tree and tile sprite packs; sound effects | Starting any mission |
+| `maps` | `Maps`, `MapsMP`, `Tutorials`, `Campaigns`, with `.mi` cache files generated at pack time | Map lists |
+| lazy | Speech per locale, briefing audio | On use |
+| music | Not packed; streamed by path | On use |
+
+### 7.3 Sources
+
+- **URL.** Packs fetched from the asset host, cached in IndexedDB database `kmr-assets` keyed by hash.
+- **Local import.** The player selects their KaM Remake installation folder. The page hashes each file the manifest names (paths matched case-insensitively), reports anything missing or different, and stores the files in `kmr-assets` under the same hashes. From then on both sources look identical to the file system.
+
+The manifest holds paths, sizes and hashes only, so the site can publish it without publishing the files.
+
+### 7.4 Generated atlases
+
+On first run the sprite packs are bin-packed as today and the result is written as `.rxa` files into the overlay (`SaveToRXAFile`, `src/res/KM_ResSpritesEdit.pas:717`). Later runs load the `.rxa` files directly (`LoadFromRXAFile`, `src/res/KM_ResSprites.pas:841`).
+
+---
+
+## 8. Audio
+
+### 8.1 Effects
+
+`KM_Sound` keeps its logic: a pool of 32 slots, each with one OpenAL buffer and source (`src/media/KM_Sound.pas:12, 31, 257-258`). The stand-in `OpenAL` unit implements the 21 functions over these imports:
+
+```pascal
+procedure audio_buffer_pcm(aBuffer, aFormat, aFrequency: Integer; aData: Pointer; aSize: Integer);
+procedure audio_buffer_encoded(aBuffer: Integer; aData: Pointer; aSize: Integer);   // OGG bytes; the host decodes
+procedure audio_source_play(aSource, aBuffer: Integer; aGain, aX, aY, aZ, aRefDist, aMaxDist, aRolloff: Single; aLooping: LongBool);
+procedure audio_source_stop(aSource: Integer);
+procedure audio_source_gain(aSource: Integer; aGain: Single);
+procedure audio_source_position(aSource: Integer; aX, aY, aZ: Single);
+procedure audio_listener(aX, aY, aZ: Single);
+```
+
+- **State without asking the host.** The only state query is "is this source still playing" (`src/media/KM_Sound.pas:525`). The stand-in answers from its own record of start time, duration and looping.
+- **Duration of OGG sounds** is read in Pascal from the Ogg container (last page's sample position ÷ sample rate), so it is known at once.
+- **Distance.** The game sets `AL_LINEAR_DISTANCE_CLAMPED` with reference distance 4, a maximum distance and rolloff 1 (`src/media/KM_Sound.pas:246, 669-671`). Web Audio's panner has the same model: `distanceModel = 'linear'` with the same three parameters.
+- The host creates the audio context on the first click or key press. Until then, play commands are dropped.
+
+### 8.2 Music
+
+The stand-in `Bass` unit implements the 11 functions over:
+
+```pascal
+procedure music_play(aChannel: Integer; aPath: PAnsiChar; aLen: Integer; aGain: Single);   // 0 = track, 1 = briefing or other
+procedure music_stop(aChannel: Integer);
+procedure music_pause(aChannel: Integer);
+procedure music_resume(aChannel: Integer);
+procedure music_fade(aChannel: Integer; aTargetGain: Single; aMilliseconds: Integer);
+```
+
+The host plays through an audio element per channel, streaming from the asset source. End of track arrives as `kmr_music_ended`. Track discovery (`ScanTracks`, `src/media/KM_Music.pas:292-302`) uses `FindFirst` over `/kmr/Music/`, which the file system answers from the manifest without fetching anything.
+
+---
+
+## 9. Networking
+
+### 9.1 Client transport
+
+`TKMNetClientWS` has the same public members as `TKMNetClientLNet` (`ConnectTo`, `Disconnect`, `SendData`, `SendBufferEmpty`, `MyIPString`, `UpdateStateIdle`, and the five event properties). It is selected in `src/net/KM_NetClient.pas:25-29` under `KMR_WEB`.
+
+```pascal
+function  ws_open(aUrl: PAnsiChar; aLen: Integer): Integer;       // connection id
+procedure ws_send(aConn: Integer; aData: Pointer; aSize: Integer);
+procedure ws_close(aConn: Integer);
+function  http_get(aUrl: PAnsiChar; aLen: Integer): Integer;      // request id
+```
+
+Events from `kmr_ws_event` are queued and delivered from `UpdateStateIdle`, in arrival order. That is the same calling context the LNet transport uses, so nothing above the transport changes. The existing framing (`src/net/KM_NetClient.pas:189-260`) reassembles packets from a byte stream, so WebSocket message boundaries carry no meaning.
+
+### 9.2 Relay
+
+- `wss://<relay>/connect?host=<name or address>&port=<n>`, binary messages only.
+- The relay opens a TCP connection with `TCP_NODELAY` and copies bytes both ways.
+- Close codes: 4001 target not allowed, 4002 connect failed, 4003 rate limited; 1000 when the server closes.
+- **Allow-list:** servers currently returned by the master server for supported protocol revisions (refreshed every 30 seconds), plus a static list. Only the listed port of each.
+- Limits per client address: concurrent connections and bytes per second.
+
+### 9.3 Master server
+
+The master server is plain HTTP (`src/settings/KM_ServerSettings.pas:156`), which an HTTPS page cannot call. The relay proxies three read-only endpoints (`src/net/KM_NetServerLocator.pas:129-151`):
+
+| Path on relay | Forwards to | Cached |
+|---|---|---|
+| `/master/serverquery.php` | same path on the master server | 5 seconds |
+| `/master/announcements.php` | same | 5 minutes |
+| `/master/maps.php` | same | no |
+
+`serveradd.php` is not proxied; web clients never announce servers. `TKMHTTPClientWeb` uses `http_get`; the web build's master address points at the relay.
+
+### 9.4 Removed in the web build
+
+- UDP scan for LAN servers: the poller is constructed with a null scanner (`src/net/KM_Networking.pas:273`).
+- Starting a server inside the game, and its menu entries.
+
+---
+
+## 10. Input
+
+Captured on the page's main thread and forwarded to the worker in order.
+
+- **Coordinates.** The canvas backing size equals its size in CSS pixels. The game's UI does not scale, and on a dense display device pixels would make it unreadably small. The browser scales the canvas up, as Windows does for the native game.
+- **Buttons.** 0 → left, 1 → middle, 2 → right. The context menu is suppressed. Pointer capture is taken on press so the release arrives even outside the canvas.
+- **Shift state.** Built on every event from the modifier keys and the pressed-buttons mask.
+- **Wheel.** Deltas are normalised to pixels and accumulated; one step per 100 pixels; sign flipped so that wheel-up is positive, as on Windows.
+- **Keys.** `KeyboardEvent.code` maps to a Windows virtual-key code by physical position (letters, digits, function keys, arrows, numeric pad, punctuation). `aIsFirst` is the inverse of the event's repeat flag.
+- **Text.** `kmr_char` is sent on key-down when the event's `key` is a single character and neither Ctrl nor Meta is held. Pasted text arrives through the page's paste event as `kmr_paste`.
+- **Focus.** When the canvas loses focus or the page is hidden, the shell sends key-up for every held key and button-up for every held button, then `kmr_focus(False)`.
+- **Browser shortcuts.** Default handling is prevented for every key while the canvas has focus, except a short pass-through list fixed by T7b.
+
+---
+
+## 11. Diagnostics
+
+- **Log.** `gLog` writes to `/kmr/Logs` as today. Development builds mirror each line to `sys_log`.
+- **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, which names the Pascal functions because the module carries a name section, appends the end of the log, and offers the result as a download.
+- **Counters.** Tick time, frame time, the GL counters of 5.7, module memory size, unsaved bytes in the file system, network bytes in and out. One overlay, toggled by a development key.
+- **Debugger.** Development builds carry DWARF for Chrome's WebAssembly debugging extension **(confirm: T1)**. Anything that can be reproduced natively is debugged in an SDL or headless build instead.
