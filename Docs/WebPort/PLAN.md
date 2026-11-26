@@ -1,8 +1,8 @@
 # KaM Remake in the browser: port plan
 
-Status: draft 1, 2026-11-25. Written against commit `b20588b68` (game revision r16437).
+Status: draft 1, 2026-11-25, updated 2026-11-26 after trials T0 and T1. Written against commit `b20588b68` (game revision r16437).
 
-Nothing has been compiled or run yet. Every statement about this repository was read from the code (file references given). Every statement about how something will behave on WebAssembly or in a browser is an assumption until the trial named next to it has run. The plan is built so that the cheapest, most decisive trials run first and nothing browser-specific is built until the simulation is proven on WebAssembly.
+**Progress.** The toolchain is built, trial T1 has passed in Node and in Chromium, Firefox and WebKit, and gate G0 is passed (`trials/T0.md`, `trials/T1.md`). Nothing of the game itself has been compiled yet. Every statement about this repository was read from the code (file references given). Every statement about how something will behave on WebAssembly or in a browser is an assumption until the trial named next to it has run. The plan is built so that the cheapest, most decisive trials run first and nothing browser-specific is built until the simulation is proven on WebAssembly.
 
 **Route decided (2026-11-25).** Everything stays Pascal and is compiled to WebAssembly; the source is changed wherever that is needed (section 10 records the alternatives). No durations appear in this plan by design: order and evidence gate the work, never the calendar.
 
@@ -41,7 +41,7 @@ Contents: 1 Goal and scope · 2 Findings · 3 Decisions · 4 Architecture · 5 T
 
 | # | Finding | Evidence | Consequence |
 |---|---|---|---|
-| F1 | The full game does not compile with Free Pascal today. There are 131 Delphi inline variable declarations in 33 files (99 with inferred type, 27 `for var`, 5 typed). Free Pascal has no inline variables. One was added on 2026-11-07. | `src/KM_Main.pas:592`, `src/KM_GameApp.pas:734`, commit `322bf2441`; fpc-pascal list, April 2026 | All must be converted by hand, and upstream will keep adding them (D3, R3). |
+| F1 | The full game does not compile with Free Pascal today. There are 145 Delphi inline variable declarations in 35 files by the lint of P0.4 (139 with an initialiser, most with inferred type, and 6 bare). Free Pascal has no inline variables. One was added on 2026-11-07. | `src/KM_Main.pas:592`, `src/KM_GameApp.pas:734`, commit `322bf2441`; fpc-pascal list, April 2026 | All must be converted by hand, and upstream will keep adding them (D3, R3). |
 | F2 | The code uses anonymous procedures (5 sites) and `TProc<...>` types. | `src/mission/KM_Campaigns.pas:936`, `src/KM_GameApp.pas:186` | Needs Free Pascal trunk; the 3.2.x releases cannot compile these. |
 | F3 | Free Pascal's WebAssembly backend exists only in trunk (3.3.1). Targets: `wasip1`, `wasip1threads`, `embedded`. Internal assembler and linker. Four exception modes. Experimental DWARF debug info. | Free Pascal wiki (pages last edited 2025), trunk source tree | Toolchain must be pinned and built from source (D1). |
 | F4 | The in-game UI is drawn by the game (`src/controls` + `src/gui`, about 50,000 lines). Outside `src/forms`, the desktop UI framework is used mostly for types (`TShiftState` 397 uses, `TMouseButton` 130) plus a thin layer of calls: `Application`, `Screen`, `Clipboard`, 27 message-box sites (2 use the answer), and 17 references to `gMain.FormMain`. | grep counts; `src/KM_Main.pas:396`, `src/game/KM_Game.pas:1149` | The framework can be replaced by small same-named stand-in units (D3, D8). |
@@ -64,6 +64,10 @@ Contents: 1 Goal and scope · 2 Findings · 3 Decisions · 4 Architecture · 5 T
 | F21 | Sound uses a fixed pool of 32 sources and buffers; the only state read back is "still playing". Distance model is linear and clamped. | `src/media/KM_Sound.pas:12, 31, 246, 525, 669-671` | Maps directly onto Web Audio; no round trip to the page is needed (D12). |
 | F22 | The client builds its server poller together with a UDP scanner. The master server offers `serverquery.php`, `announcements.php`, `maps.php`, `serveradd.php`. | `src/net/KM_Networking.pas:273`, `src/net/KM_NetServerLocator.pas:112-151` | Three read-only endpoints to proxy; the scanner is replaced by a null object (D14). |
 | F23 | The map scanner writes a `.mi` cache file beside each map and checksums every file of every multiplayer map. Settings live under the user's documents folder; on non-Delphi builds that is `GetUserDir`. The Lazarus project's unit paths are stale. | `src/mission/KM_Maps.pas:386-461`, `src/utils/io/KM_FileIO.pas:541-560`, `KaM_Remake.lpi` | Maps cannot be loaded lazily; map folders need a writable layer; build paths come from `KaM_Remake.dpr`. |
+| F24 | Free Pascal trunk has defects that only a real run shows. On WebAssembly, failed file calls reported success, and `Rtti.Invoke` broke the compiler's own calling convention. Both are patched in the toolchain image. | `trials/T1.md`; `docker/toolchain/patches/0001`, `0002` | The port carries local runtime patches and re-checks them when the compiler pin moves (R1). |
+| F25 | On WebAssembly, faults are not exceptions: integer division by zero and abstract calls trap, and a nil read returns 0. PascalScript's interpreter handles a script's division by zero by catching the exception. | `trials/T1.md`; `src/ext/pascalscript_submodule/Source/uPSRuntime.pas:4679, 5370, 6388` | Explicit checks where a fault was relied on (P2.7; `DESIGN.md` 12). |
+| F26 | The runtime lacks `TProc`/`TFunc`, a working `TMonitor`, and any Unicode manager; `TRegEx` needs host functions. The rest of the Delphi-compatibility package works on WebAssembly. Delphi mode needs no switch for anonymous procedures. | `trials/T1.md` | `KM_DelphiCompat`, unit `fpwidestring` with UTF-8, and a decision on the five `TRegEx` sites (P1.3). |
+| F27 | The native x86-64 Linux compiler carries float constants in 80-bit precision: `0.1 + 0.2` differs from the WebAssembly result in the last bit. `Power` differs in the last bit too. | `trials/T1.md` (`c.float.double-add`, `c.float.power`) | Confirms that the comparison baseline of T3 must have 64-bit `Extended`; `Power` is a candidate cause for T5. |
 
 ---
 
@@ -95,7 +99,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
   5. **New code** under `src/web/`.
 - Inline variables are converted by hand with explicit types, in a commit series the fork carries permanently. Nothing is asked of upstream. After each upstream merge a lint step lists the new ones and they are converted as part of that merge.
 - **Why.** Upstream is active (last commit 2026-11-09). Every edited line is a future merge conflict. The owner confirmed on 2026-11-25 that the fork keeps merging from upstream.
-- **Rejected.** An automatic source rewriter for inline variables: 99 of 131 rely on type inference, which needs a full type checker. Patching the compiler to accept them: an unmaintained compiler fork is a worse dependency.
+- **Rejected.** An automatic source rewriter for inline variables: most of the 145 rely on type inference, which needs a full type checker. Patching the compiler to accept them: an unmaintained compiler fork is a worse dependency.
 - **Proven by.** T2.
 - **Detail.** `DESIGN.md` sections 1 and 2.
 
@@ -103,15 +107,15 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 
 - **Chosen.** `library` with exported functions. The host calls `_initialize`, then `kmr_init`, then `kmr_frame` on every frame.
 - **Why.** A `program` runs to completion and finalises its units; the game must stay alive between calls.
-- **Proven by.** T1a.
+- **Proven by.** T1a. **Confirmed 2026-11-26**, with the rule that every export is declared in the library's own source file.
 - **If it fails.** Use a `program` whose main body ends in a host call that unwinds the stack without running finalisation.
 
 ### D5. Exceptions: native WebAssembly exceptions, current standard
 
 - **Chosen.** `-CTwasmexceptions`. This sets the browser floor: Chrome/Edge 137, Firefox 131, Safari 18.4.
 - **Why.** The code relies on `try/except`. The portable mode (`-CTbfexceptions`) adds a check after every call.
-- **Proven by.** T1b, which also measures the three modes against each other.
-- **If it fails.** `-CTlegacyexceptions` (Chrome 95, Firefox 100, Safari 15.2), then `-CTbfexceptions`.
+- **Proven by.** T1b, which also measures the three modes against each other. **Confirmed 2026-11-26:** the two native modes cost the same; the portable mode is slower and cannot deliver an escaping exception to the host.
+- **No fallback** (decided after T1). Firefox deprecates the older proposal (`-CTlegacyexceptions`), and the portable mode (`-CTbfexceptions`) returns wrong values after an exception escapes. Chromium, Firefox and WebKit all run the chosen mode.
 
 ### D6. No threads in version 1
 
@@ -153,7 +157,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
   - a writable overlay for `Saves`, `SavesMP`, settings, logs, downloaded maps and generated atlases, persisted to IndexedDB shortly after each file is closed and on page hide.
 - **Why.** Roughly 700 call sites stay untouched. IndexedDB works without HTTPS, which keeps development over the private network simple.
 - **Rejected.** An off-the-shelf WASI library: the file system semantics above are exactly the part we need to own. The origin private file system: needs a secure context and adds nothing we need yet.
-- **Proven by.** T1f, T7d, T7e.
+- **Proven by.** T1f, T7d, T7e. **T1f confirmed 2026-11-26**, with toolchain patches 0001 and 0003.
 
 ### D11. Assets: one pack format, two interchangeable sources
 
@@ -180,7 +184,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Chosen.** Build PascalScript with `USEINVOKECALL` so calls go through `InvokeCall.inc` and Free Pascal's `Rtti.Invoke`.
 - **Why.** Both halves already exist. Nothing has to be generated or maintained.
 - **Fallback, designed now.** A generator reads the 493 declarations in `KM_Scripting.pas`, groups them by parameter shape, and emits one typed call per shape into a `wasm.inc` that slots in beside the fork's `x86.inc` and `x64.inc`. The type vocabulary is small (integers, booleans, singles, strings, enums, sets, a few records and arrays; 13 declarations have `var` or `out` parameters), so the generator is small.
-- **Proven by.** T1d (early signal), T4 (full corpus).
+- **Proven by.** T1d (early signal), T4 (full corpus). **T1d 2026-11-26:** `Rtti.Invoke` failed as shipped and passes every check with toolchain patch 0002, so it stays the first choice.
 
 ### D14. Networking: WebSocket transport, relay to existing servers
 
@@ -259,12 +263,16 @@ Pass criteria marked "proposed" are starting values to confirm in P0 against a c
 
 ### T0. Toolchain image and inputs
 
+**Status 2026-11-26:** toolchain part passed; game data not yet supplied. Report: `trials/T0.md`.
+
 - **Question.** Can the pinned compiler be built reproducibly here for both targets, and do we have the game data?
 - **Method.** Dockerfile: bootstrap with the latest stable Free Pascal, build trunk at the pinned commit for `x86_64-linux`, then cross-install `wasm32-wasip1` with the runtime compiled for the chosen exception mode. Add Node 25+, wabt, Binaryen, Mesa software OpenGL, Xvfb, SDL2. Compile and run a hello-world for both targets. Obtain a full KaM Remake installation of the base release and record the size of each data folder.
 - **Pass.** The image builds from scratch twice with the same compiler version string; hello-world runs natively and in Node.
 - **If it fails.** Try the daily snapshot tarball to tell "our build recipe" from "trunk is broken today"; move the pin.
 
 ### T1. Language and runtime smoke test on WebAssembly
+
+**Status 2026-11-26:** passed in Node, in Edge 158 and Firefox 160 by hand, and headless in Chromium 159, Firefox 159 and WebKit 27.2 (standing in for Safari), with three local runtime patches. Gate G0 passed. Report: `trials/T1.md`.
 
 One small Pascal library, run in Node, Chrome, Firefox and Safari.
 
@@ -286,7 +294,7 @@ One small Pascal library, run in Node, Chrome, Firefox and Safari.
 
 - **Questions.** How much does trunk Free Pascal reject beyond inline variables? Does the simulation run correctly under it? Can it start without the sprite packs? Does it read files written by the official build?
 - **Method.**
-  1. Convert the 131 inline variables. Add the mode switches from T1c.
+  1. Convert the 145 inline variables. (T1c showed no mode switch is needed.)
   2. Create the stand-in framework units (types and no-op calls at this stage).
   3. New console program `Utils/HeadlessSim`, modelled on `Utils/Runner/Unit_Runner.pas:162-190`: rendering and sound off, nil render control. It loads a save or replay, runs N ticks, and writes the random-number check value and `GetCurrectTickSaveCRC` (`src/game/KM_Game.pas:1983`) every 100 ticks.
   4. Checkpoint after the first full compile attempt: sort the remaining errors by category. A category with no known fix is the signal to stop and re-plan.
@@ -476,7 +484,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 
 | # | Risk | Found by | Response |
 |---|---|---|---|
-| R1 | Compiler bugs. The WebAssembly backend is unreleased and this is a large program. | T1 to T4 | Minimal test cases reported to the Free Pascal project (the backend is actively maintained: the RTTI call support is dated 2025); workarounds; move the pin. If a blocker cannot be worked around, the project stops at G1. The only alternative then is streaming the native build from a server, which costs server time per player. |
+| R1 | Compiler bugs. The WebAssembly backend is unreleased and this is a large program. | T1 to T4 | Two runtime defects were found and patched locally in T1 (F24). Minimal test cases reported to the Free Pascal project (the backend is actively maintained: the RTTI call support is dated 2025); workarounds; move the pin. If a blocker cannot be worked around, the project stops at G1. The only alternative then is streaming the native build from a server, which costs server time per player. |
 | R2 | The simulation is too slow in WebAssembly, especially with many AI players. | T3 | Optimisation switches, `wasm-opt`, profiling. Hard stop if more than 3× over budget. |
 | R3 | Upstream keeps adding syntax Free Pascal rejects. | Lint, every merge | Convert on merge. This is a permanent cost of the fork; nothing is asked of upstream. |
 | R4 | Free Pascal and Delphi builds differ in results or file layouts, so official saves do not load or cross-play desyncs. | T2 step 5, T5 | Packing directives, value converters, local fixes; otherwise web-only rooms (D15). |
@@ -485,7 +493,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 | R7 | The compatibility layer cannot batch well enough. | T6, T7f | Direct batcher submission for sprites (D9). |
 | R8 | Browser shortcuts collide with game controls (function keys, Ctrl combinations, Escape in fullscreen). | T7b | Web default keymap; keyboard lock in fullscreen on Chromium; installed-app mode. |
 | R9 | Memory: 4 GB address space, sprite data held in memory. | T3, T7g | Release source data after upload; cached atlases; interpolation off. |
-| R10 | Safari gaps: OGG decoding, storage quotas, OffscreenCanvas defects. | T7 | Safari is a second tier with documented workarounds. |
+| R10 | Safari gaps: OGG decoding, storage quotas, OffscreenCanvas defects. The owner has no Safari, so its engine is tested as WebKit on Linux through Playwright, which is not Apple's build. | T7, P8.1 | Safari is a second tier with documented workarounds; a run in Apple's Safari, on a Mac or a remote-browser service, before release. |
 | R11 | Relay: every web player appears from one address; the relay could be abused as a proxy. | T8 | Allow-list from the master server, rate limits, more than one relay. |
 | R12 | PascalScript's RTTI path misbehaves (the game calls it unstable on Delphi). | T1d, T4 | Generated trampolines (D13). |
 | R13 | Saves lost when a browser evicts storage. | T7d | Request persistent storage; flush on page hide; easy export; warn when storage is not persistent. |
@@ -501,6 +509,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 4. **Reference machine.** One named laptop with integrated graphics for the frame-rate and tick-time criteria.
 5. **Hosting.** A hostname with TLS for the site and the relay. Not needed before P7.
 6. **Browser floor.** Confirm Chrome/Edge 137, Firefox 131, Safari 18.4 is acceptable.
+7. **Reporting the two Free Pascal defects.** Filing needs an account with that project; the patch files are written to be pasted.
 
 ---
 

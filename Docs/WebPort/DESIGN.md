@@ -4,7 +4,7 @@ Companion to `PLAN.md` (what and why) and `WORK.md` (work packages). This file f
 
 Items marked **(confirm: Tn)** are settled by that trial in `PLAN.md`. Everything else is a decision and stays in force until a trial report changes it.
 
-Contents: 1 Build configuration · 2 Stand-in units · 3 Host interface · 4 Frame loop · 5 GL compatibility layer · 6 Virtual file system · 7 Asset packs · 8 Audio · 9 Networking · 10 Input · 11 Diagnostics
+Contents: 1 Build configuration · 2 Stand-in units · 3 Host interface · 4 Frame loop · 5 GL compatibility layer · 6 Virtual file system · 7 Asset packs · 8 Audio · 9 Networking · 10 Input · 11 Diagnostics · 12 Behaviour that differs from the native game
 
 ---
 
@@ -39,13 +39,13 @@ Addition to the Free Pascal block of `KaM_Remake.inc`:
 {$IFDEF FPC}
   {$MODE Delphi}
   {$modeSwitch advancedRecords}
-  {$modeswitch anonymousfunctions}   // confirm: T1c
-  {$modeswitch functionreferences}   // confirm: T1c
   {$IFDEF KMR_WEB}
     {$IFNDEF UNIX}{$DEFINE UNIX}{$ENDIF}   // see below
   {$ENDIF}
 {$ENDIF}
 ```
+
+Anonymous procedures and `reference to` types need no mode switch in Delphi mode (T1c).
 
 Why `UNIX` is defined: the code's platform conditionals come as Windows/Unix pairs (about 75 Unix sites) and WebAssembly is neither. The Unix branches are the ones written for the Lazarus build; 53 of them only add `LCLIntf` and `LCLType` to a `uses` clause, which section 2 supplies. The define is local to units that include `KaM_Remake.inc`; the runtime library is unaffected. Unix branches that need more than a stand-in are listed in `WORK.md` P1.6.
 
@@ -74,9 +74,24 @@ end.
 
 Three added lines per unit, so upstream changes to the original body merge cleanly. Used for `KM_Main`, `KM_RenderControl`, `KM_System`, `KromOGLUtils`.
 
-### 1.5 Compiler switches (confirm: T0, T1, T3)
+### 1.5 Compiler switches
 
-Target `-Twasip1 -Pwasm32`; exception mode from T1b; optimisation level and `wasm-opt` pass from T3; DWARF (`-gw`) in development builds; `{$M}` sets a 16 MiB stack and an explicit memory maximum.
+- Target `wasm32-wasip1`, exception mode `-CTwasmexceptions` (confirmed by T1). The wrapper `fpc-wasm exnref` in the toolchain image supplies both, with the matching unit path.
+- A `library` compiles to a file with no extension; build scripts rename it to `.wasm`.
+- `wasm-opt -O3` is safe and shrinks modules four to six times (T1h). Its features must be named one by one (`--enable-exception-handling --enable-reference-types --enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue`); `--all-features` produces a module V8 rejects.
+- Still to settle in T3: optimisation level, DWARF (`-gw`) in development builds, and `{$M}` for a 16 MiB stack and an explicit memory maximum.
+
+### 1.6 Toolchain patches
+
+The toolchain image applies the patch files in `docker/toolchain/patches/` to the Free Pascal sources before building the WebAssembly runtime. Each file begins with what it fixes and why (`trials/T1.md` has the evidence).
+
+| Patch | Kind | Effect |
+|---|---|---|
+| 0001 | Upstream defect | Failed file calls (`DeleteFile`, `RenameFile`, `RemoveDir` and others) report failure instead of success |
+| 0002 | Upstream defect | `Rtti.Invoke` follows the compiler's calling convention, which PascalScript depends on |
+| 0003 | Our choice | `FindFirst` masks match without regard to case |
+
+They are re-checked whenever the pinned compiler commit moves.
 
 ---
 
@@ -102,7 +117,9 @@ Same name as the unit they replace, so game files compile unchanged. Each provid
 | `Bass` | The 11 functions used | Section 8 |
 | `VorbisFile`, `Codec` | Nothing at run time | `KM_Sound` gets a `{$IFDEF KMR_WEB}` block that hands OGG bytes to the host instead |
 
-Delphi library facilities that Free Pascal trunk may lack go in one unit, `KM_DelphiCompat` (P1.3), not in stand-ins.
+Delphi library facilities that Free Pascal trunk lacks go in one unit, `KM_DelphiCompat` (P1.3), not in stand-ins. T1 fixed its first contents: the `TProc` and `TFunc` families, which the runtime does not declare, and a do-nothing replacement for `TMonitor`, which traps on this target.
+
+**Strings.** The game's strings are Unicode in Delphi and Ansi under Free Pascal, so conversions between the two happen everywhere. Without a Unicode manager they lose every non-ASCII character. The web project file therefore uses unit `fpwidestring` and calls `SetMultiByteConversionCodePage(CP_UTF8)` and `SetMultiByteRTLFileSystemCodePage(CP_UTF8)` before anything else runs (T1: `x.widestring.*`). Native flavours do the same, so text behaves identically everywhere.
 
 ---
 
@@ -119,6 +136,7 @@ One interface, two hosts: the browser (imports implemented in TypeScript) and SD
 5. The host re-creates its views of module memory whenever the memory buffer has changed.
 6. No import blocks, and none returns a value that needs a round trip to the page's main thread. Anything that needs an answer delivers it later through an export.
 7. Every export body is wrapped: an exception that would escape is reported through `sys_crash` and sets a flag that stops the frame driver.
+8. Every export is declared in the library's own source file. Functions that live in a unit are silently left out of the export list (T1a), so the project file holds one thin wrapper per export.
 
 ### 3.2 Exports (host calls game)
 
@@ -158,7 +176,7 @@ These map one to one onto the existing entry points of `TKMGameApp` (`KeyDown`, 
 
 | Module | Calls |
 |---|---|
-| `wasi_snapshot_preview1` | Whatever the runtime library imports for files, clocks, random numbers, arguments and environment **(list from T1)** |
+| `wasi_snapshot_preview1` | The 28 calls the runtime imports (T1): `args_get`, `args_sizes_get`, `clock_time_get`, `environ_get`, `environ_sizes_get`, `fd_close`, `fd_fdstat_get`, `fd_filestat_get`, `fd_filestat_set_size`, `fd_filestat_set_times`, `fd_prestat_dir_name`, `fd_prestat_get`, `fd_read`, `fd_readdir`, `fd_seek`, `fd_tell`, `fd_write`, `path_create_directory`, `path_filestat_get`, `path_filestat_set_times`, `path_open`, `path_readlink`, `path_remove_directory`, `path_rename`, `path_unlink_file`, `poll_oneoff`, `proc_exit`, `random_get`. Implemented in `web/wasi/`. |
 | `gl` | The WebGL2 calls the layer needs, one import each, with objects named by small integer handles the host issues: shader and program setup; buffers and vertex arrays; `texImage2D`, `texSubImage2D`, `texParameteri`, `bindTexture`, `activeTexture`, `deleteTexture`; framebuffers and renderbuffers; `enable`, `disable`, `blendFunc`, `depthFunc`, `stencilFunc`, `stencilOp`, `colorMask`, `scissor`, `viewport`, `clear` and its companions; `drawArrays`, `drawElements`; `readPixels`; `getParameter` for limits and strings |
 | `audio` | Section 8 |
 | `net` | Section 9 |
@@ -275,15 +293,14 @@ The game uses the ordinary file API. On `wasip1` those calls reach the host as W
 | Path | Contents | Layer |
 |---|---|---|
 | `/kmr/` | `ExeDir`: `data`, `Maps`, `MapsMP`, `Campaigns`, `Tutorials`, `Music` | Read-only base from asset packs, with a writable overlay on top |
-| `/kmr/Saves`, `SavesMP`, `SavesCMP`, `MapsDL`, `Logs`, `Export` | Created by the game | Overlay only |
-| `/user/` | `My Games/KaM Remake/`: settings (`KaM Remake Settings.xml`) | Overlay only |
+| `/kmr/Saves`, `SavesMP`, `SavesCMP`, `MapsDL`, `Logs`, `Export`, `My Games` | Created by the game; `My Games/KaM Remake/` holds the settings file | Overlay only |
 
-`HOME` is set to `/user/`, which is where the non-Delphi branch of `CreateAndGetDocumentsSavePath` looks (`src/utils/io/KM_FileIO.pas:541-560`).
+The host passes `/kmr/kmr.wasm` as the program name, which makes `ExeDir` `/kmr/`. Settings follow from that: the non-Delphi branch of `CreateAndGetDocumentsSavePath` uses `GetUserDir` (`src/utils/io/KM_FileIO.pas:541-560`), and on this target `GetUserDir` returns the program's directory whatever `HOME` says (T1). `GetTempDir` returns an empty string and is not used.
 
 ### 6.2 Semantics
 
 - **Union.** Reads check the overlay, then the base. Writes always go to the overlay, including writes under `Maps` (the map editor, and the `.mi` cache files the map scanner writes beside each map: `src/mission/KM_Maps.pas:386, 461`). Deleting a base file records a whiteout.
-- **Names.** Lookup is case-insensitive and treats `\` as `/`. The spelling used at creation is kept for listings.
+- **Names.** Lookup is case-insensitive and treats `\` as `/`. The spelling used at creation is kept for listings. Masks given to `FindFirst` are matched by the runtime, not by the file system, so their case-insensitivity comes from toolchain patch 0003.
 - **Sleep** (`poll_oneoff`) returns immediately.
 - **Time** is UTC; the game adds `sys_tz_offset_minutes` where it shows local times.
 
@@ -442,3 +459,14 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, which names the Pascal functions because the module carries a name section, appends the end of the log, and offers the result as a download.
 - **Counters.** Tick time, frame time, the GL counters of 5.7, module memory size, unsaved bytes in the file system, network bytes in and out. One overlay, toggled by a development key.
 - **Debugger.** Development builds carry DWARF for Chrome's WebAssembly debugging extension **(confirm: T1)**. Anything that can be reproduced natively is debugged in an SDL or headless build instead.
+
+---
+
+## 12. Behaviour that differs from the native game
+
+Measured in T1 (`trials/T1.md` has the full table). These are properties of the target, not defects to fix, and code has to allow for them.
+
+- **Faults are not exceptions.** Integer division by zero and a call to an abstract method trap: the export ends and Pascal code cannot catch it. Reading through a nil pointer does not fault at all; it reads address 0. Anything that relied on catching such a fault needs an explicit check. The known case is PascalScript's interpreter, which handles a script's division by zero by catching the exception (P2.7).
+- **A trap ends the current export, not the module.** The export wrapper of 3.1 rule 7 cannot see it; the host does, as a runtime error. The host treats any trap as a crash: it reports it and stops the frame driver.
+- **Threads never start.** Creating a thread raises nothing and its `Execute` never runs.
+- **`Extended` is 64-bit**, as in 64-bit Delphi and unlike 32-bit Delphi and x86-64 Linux.

@@ -17,7 +17,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: the tag exists and `Docs/WebPort/trials/README.md` records the base revision.
 - Needs: the owner's choice of base release (`PLAN.md` §9).
 
-**P0.2 Toolchain image (T0)**
+**P0.2 Toolchain image (T0)** — done 2026-11-26
 - Does: Dockerfile that bootstraps with the latest stable Free Pascal, builds trunk at the pinned commit for x86_64-linux, cross-installs wasm32-wasip1 with the runtime compiled for the chosen exception mode, and adds Node 25+, wabt, Binaryen, Mesa software OpenGL, Xvfb, SDL2, Wine or an AArch64 emulator for `headless-ref`.
 - Touches: `docker/toolchain/`.
 - Done when: built twice from scratch it reports the same compiler version; hello-world runs natively and in Node.
@@ -29,10 +29,10 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: `tools/build.sh hello-native` and `hello-wasm` succeed; the flavour names of §1.1 are accepted (and fail in the compiler, not in the script).
 - Needs: P0.2.
 
-**P0.4 Inline-variable lint**
+**P0.4 Inline-variable lint** — done 2026-11-26
 - Does: script that lists every inline variable declaration in game code and exits non-zero if any exist.
 - Touches: `tools/lint-inline-vars.sh`.
-- Done when: it reports the 131 known sites on the current tree.
+- Done when: it reports the known sites on the current tree. It reports 145 in 35 files; the earlier figure of 131 missed one file (`trials/T0.md`).
 
 **P0.5 CI skeleton**
 - Does: workflow running the lint and the two hello builds.
@@ -44,7 +44,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: the report is in `Docs/WebPort/trials/T0.md`. It decides the pack grouping of §7.2 and whether maps stay eager (§6.4).
 - Needs: the installation from the owner.
 
-**P0.7 Trial log**
+**P0.7 Trial log** — started 2026-11-26
 - Does: creates `Docs/WebPort/trials/` with a README naming the reference machine and confirming or changing the proposed pass criteria.
 - Done when: the README exists and T0's report is filed.
 
@@ -53,30 +53,29 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 ## P1. Free Pascal compatibility and the headless simulation → T2
 
 **P1.1 Convert inline variables**
-- Does: rewrites all 131 sites (33 files) as ordinary declarations with explicit types. 99 need the type worked out from the initialiser.
-- Touches: the 33 files listed by P0.4. One commit per source directory, so later upstream merges conflict in small pieces.
+- Does: rewrites all 145 sites (35 files) as ordinary declarations with explicit types. Most need the type worked out from the initialiser.
+- Touches: the 35 files listed by P0.4. One commit per source directory, so later upstream merges conflict in small pieces.
 - Done when: the lint passes.
 
 **P1.2 Compiler mode and platform symbols**
-- Does: the `KaM_Remake.inc` additions of §1.2 (mode switches; `UNIX` under `KMR_WEB`).
+- Does: the `KaM_Remake.inc` addition of §1.2 (`UNIX` under `KMR_WEB`), and the Unicode manager set-up of §2 in every project file. No mode switch is needed (T1c).
 - Done when: a unit using an anonymous procedure and a Unix-branch `uses` clause compiles for both targets.
-- Needs: T1c for the exact mode switches.
 
 **P1.3 Delphi library facilities**
 - Does: resolves each facility below to its trunk equivalent, or supplies it in a new unit `KM_DelphiCompat`.
 
   | Facility | Sites | Expected source in trunk |
   |---|---|---|
-  | `TProc`, `TFunc<>`, `TProc<>` | 33 | Not located in the runtime headers; declare in `KM_DelphiCompat` if absent |
-  | `TEncoding` | 19 | Runtime library |
-  | `TDirectory`, `TFile`, `TPath` | 27 | `packages/vcl-compat` (`system.ioutils`) |
-  | `TMonitor` | 13 | Runtime library; behaves as a no-op without threads |
-  | `UITypes` | 9 | Runtime library |
-  | `TRegEx` | 5 | `packages/vcl-compat` (`system.regularexpressions`) |
-  | `System.Hash` | 4 | `packages/vcl-compat` (`system.hash`) |
-  | `TFormatSettings.Create(name)` | 4 | Runtime library (present in trunk; upstream guards one use for older compilers at `src/utils/io/KM_IoXML.pas`) |
-  | `TStopwatch` | 2 | `packages/vcl-compat` (`system.diagnostics`) |
-  | `NetEncoding` | 1 | `packages/vcl-compat` |
+  | `TProc`, `TFunc<>`, `TProc<>` | 33 | Absent from the runtime (T1). Declared in `KM_DelphiCompat`, which T1 showed works. |
+  | `TEncoding` | 19 | Runtime library; works on WebAssembly (T1) |
+  | `TDirectory`, `TFile`, `TPath` | 27 | `System.IOUtils` from `packages/vcl-compat`; works on WebAssembly (T1) |
+  | `TMonitor` | 13 | Declared by the runtime but traps when used (T1). Replaced by a do-nothing lock in `KM_DelphiCompat`. |
+  | `UITypes` | 9 | `System.UITypes`; works (T1) |
+  | `TRegEx` | 5 | Compiles, but on WebAssembly it calls twelve host functions that only Free Pascal's own JavaScript host supplies (T1). Rewrite the five sites on the pure-Pascal `RegExpr` unit unless they prove awkward; then supply the bridge. |
+  | `System.Hash` | 4 | `packages/vcl-compat`; works (T1, MD5 checked) |
+  | `TFormatSettings.Create(name)` | 4 | Runtime library; works (T1). The guard upstream added for older compilers at `src/utils/io/KM_IoXML.pas` can go. |
+  | `TStopwatch` | 2 | `System.Diagnostics`; works (T1) |
+  | `NetEncoding` | 1 | `System.NetEncoding`; works (T1) |
 - Done when: every row is marked "trunk", "compat unit" or "site rewritten", and the units that use them compile natively.
 - Needs: P0.2.
 
@@ -131,14 +130,15 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P2. Simulation and scripting on WebAssembly → T1, T3, T4 → G1
 
-**P2.1 Smoke library and runners (T1)**
+**P2.1 Smoke library and runners (T1)** — done 2026-11-26 (Node, Edge and Firefox by hand, Chromium, Firefox and WebKit headless)
 - Does: the test library of `PLAN.md` T1 items a to h, a Node runner, and a bare page that runs the same tests in a browser.
 - Touches: `tests/smoke/`.
 - Done when: `Docs/WebPort/trials/T1.md` records the result per item per engine, the chosen exception mode, the mode switches, and the list of WASI calls the runtime imports. G0 is decided there.
 - Needs: P0.2. Can run before or alongside P1.
 
-**P2.2 WASI layer, first version**
+**P2.2 WASI layer, first version** — first cut done 2026-11-26
 - Does: the WASI calls from P2.1's list over the virtual file system of §6.1 and §6.2 (union, case-insensitive names, backslashes), loaded from a plain directory under Node. No persistence yet.
+- State: all 28 calls are implemented over one in-memory tree with case-insensitive names and backslashes, and pass T1 item f. Still to add for P2.3: the read-only base with a writable layer on top, and loading a directory from disk.
 - Touches: `web/wasi/`.
 - Done when: T1 item f passes on it, and the same code runs in Node and in a browser page.
 
@@ -161,7 +161,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: `Docs/WebPort/trials/T3.md` holds the numbers against the pass criteria.
 
 **P2.7 PascalScript on the RTTI call path (T4)**
-- Does: builds PascalScript with `USEINVOKECALL`, natively first and then for WebAssembly. Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
+- Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
 - Done when: `Docs/WebPort/trials/T4.md` shows identical compile results and check logs, native against WebAssembly.
 
 **P2.8 Call trampolines (only if P2.7 fails)**
@@ -288,7 +288,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 **P5.8 `sys` imports**
 - Does: cursor, title, notices, questions, fullscreen, download offers, file import requests, time zone, log, crash.
 
-**P5.9 Browser test harness**
+**P5.9 Browser test harness** — groundwork exists: `tools/browsers.sh` runs a page headless in Chromium, Firefox and WebKit through Playwright in Docker and collects its report (built for T1)
 - Does: Playwright runs that boot the game, drive the scene harness, capture frames and compare them with the `sdl-layer` images.
 
 **P5.10 T7 and G2**
@@ -347,7 +347,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P8. Hardening and release
 
-**P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions.
+**P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions. Safari's engine is covered by WebKit on Linux (`tools/browsers.sh`); the owner has no Mac, so a run in Apple's Safari needs a remote-browser service.
 
 **P8.2 Size and load** — compressed delivery, pack tuning from real measurements, `wasm-opt` in the release build.
 
