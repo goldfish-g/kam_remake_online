@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KaM Remake web port: smoke test (trial T1)</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 1.5rem; max-width: 60rem; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #999; padding: .3rem .7rem; text-align: left; }
+  td.bad { font-weight: bold; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+  #status { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Smoke test, trial T1</h1>
+<p>Runs the Free Pascal test libraries in this browser, once per build. It takes a minute or two and
+uses a few hundred megabytes of memory. Keep this tab in front until it says it has finished.</p>
+<p id="status">Loading…</p>
+<table>
+  <thead><tr><th>Build</th><th>Passed</th><th>Failed</th><th>Recorded values</th></tr></thead>
+  <tbody id="summary"></tbody>
+</table>
+<div id="details"></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
