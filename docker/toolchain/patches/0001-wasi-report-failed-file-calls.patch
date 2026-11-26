@@ -1,0 +1,25 @@
+MaybeUpdateLastOSError never assigned its result, so on WebAssembly (where an unset
+result is zero) every caller saw success: DeleteFile, RenameFile, RemoveDir, FileSeek,
+FileTruncate and others reported success when the WASI call had failed.
+Found by trial T1 (Docs/WebPort/trials/T1.md). An upstream bug in Free Pascal trunk.
+
+--- a/rtl/wasicommon/system.pp
++++ b/rtl/wasicommon/system.pp
+@@ -101,6 +101,7 @@
+ begin
+   if ErrorCode<>__WASI_ERRNO_SUCCESS then
+     __fpc_wasi_LastOSError:=ErrorCode;
++  MaybeUpdateLastOSError:=ErrorCode;
+ end;
+ 
+ function IntToStr(I : Longint) : ShortString;
+--- a/rtl/wasicommon/sysutils.pp
++++ b/rtl/wasicommon/sysutils.pp
+@@ -98,6 +98,7 @@
+ begin
+   if ErrorCode<>__WASI_ERRNO_SUCCESS then
+     __fpc_wasi_LastOSError:=ErrorCode;
++  MaybeUpdateLastOSError:=ErrorCode;
+ end;
+ 
+ function GetLastOSError: Integer;

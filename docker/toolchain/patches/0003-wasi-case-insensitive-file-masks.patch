@@ -1,0 +1,17 @@
+File masks in FindFirst match without regard to case on WASI.
+Not an upstream bug: a deliberate choice for this port (Docs/WebPort/DESIGN.md 6.2).
+The game and its community content assume Windows, where '*.dat' finds 'MAP.DAT'.
+
+--- a/rtl/wasicommon/wasiutil.pp
++++ b/rtl/wasicommon/wasiutil.pp
+@@ -154,7 +154,9 @@
+               end;
+             end;
+      else {not a wildcard character in pattern}
+-       Found:=(j<=LenName) and (pattern[i]=name[j]);
++       { KaM Remake web port: masks match without regard to case, as on Windows,
++         because the game and its community content are written for that. }
++       Found:=(j<=LenName) and (UpCase(pattern[i])=UpCase(name[j]));
+      end;
+      inc(i);
+      inc(j);

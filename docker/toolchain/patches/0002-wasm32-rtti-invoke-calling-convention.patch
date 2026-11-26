@@ -1,0 +1,172 @@
+Rtti.Invoke on wasm32 did not follow the compiler's calling convention
+(compiler/wasm32/cpupara.pas, compiler/symconst.pas):
+ - for a method, the hidden result pointer was passed before Self instead of after it,
+   so any method returning a string, dynamic array, variant or larger record wrote
+   its result over the object;
+ - records of size 1, 2, 4 or 8 were passed and returned by value, but the compiler
+   does that only for records holding a single scalar field;
+ - static arrays and 8-byte sets were passed by value; the compiler passes them by address;
+ - variants were rejected.
+Found by trial T1 (Docs/WebPort/trials/T1.md). An upstream bug in Free Pascal trunk.
+
+--- a/packages/rtl-objpas/src/wasm32/invoke.inc
++++ b/packages/rtl-objpas/src/wasm32/invoke.inc
+@@ -32,6 +32,38 @@
+ 
+ procedure WasmInvokeHelper(CodeAddress: CodePointer; Args: Pointer; Result: Pointer); external name 'fpc_wasm_invoke_helper';
+ 
++{ Mirrors tcpuparamanager.is_singleton_scalar_record in compiler/wasm32/cpupara.pas:
++  the only records the compiler passes and returns by value are those of size
++  1, 2, 4 or 8 that hold exactly one field, itself a scalar (or a record or
++  one-element array for which the same holds). }
++function IsSingletonScalarRecord(aType: PTypeInfo): Boolean;
++var
++  td, ftd: PTypeData;
++  fld: PManagedField;
++  ft: PTypeInfo;
++begin
++  Result := False;
++  td := GetTypeData(aType);
++  if not (td^.RecSize in [1, 2, 4, 8]) or (td^.TotalFieldCount <> 1) then
++    Exit;
++  fld := PManagedField(PByte(@td^.TotalFieldCount) + SizeOf(Longint));
++  ft := fld^.TypeRef;
++  if not Assigned(ft) then
++    Exit;
++  case ft^.Kind of
++    tkRecord:
++      Result := IsSingletonScalarRecord(ft);
++    tkArray:
++      begin
++        ftd := GetTypeData(ft);
++        Result := (ftd^.ArrayData.Size in [1, 2, 4, 8]) and (ftd^.ArrayData.ElCount = 1);
++      end;
++    else
++      Result := True;
++  end;
++end;
++
++{ Mirrors tcpuparamanager.ret_in_param and tparamanager.ret_in_param }
+ function ReturnResultInParam(aType: PTypeInfo): Boolean;
+ var
+   td: PTypeData;
+@@ -45,21 +77,18 @@
+       tkUString,
+       tkWString,
+       tkInterface,
++      tkVariant,
++      tkArray,
+       tkDynArray:
+         Result := True;
+-      tkArray: begin
+-        td := GetTypeData(aType);
+-        Result := not (td^.ArrayData.Size in [1, 2, 4, 8]);
+-      end;
+-      tkRecord: begin
+-        td := GetTypeData(aType);
+-        Result := not (td^.RecSize in [1, 2, 4, 8]);
+-      end;
++      tkRecord:
++        Result := not IsSingletonScalarRecord(aType);
+       tkSet: begin
++        { a set of more than 32 elements is not a "small set" }
+         td := GetTypeData(aType);
+         case td^.OrdType of
+           otUByte:
+-            Result := not (td^.SetSize in [1, 2, 4, 8]);
++            Result := td^.SetSize > 4;
+           otUWord,
+           otULong:
+             Result := False;
+@@ -135,21 +164,14 @@
+     begin
+       td := GetTypeData(param.Info.ParamType);
+       case param.Info.ParamType^.Kind of
++        { the compiler passes these by address (tcpuparamanager.push_addr_param) }
+         tkSString,
+-        tkMethod:
+-          AddParam_i32(PtrUInt(param.ValueRef), pass);
++        tkMethod,
++        tkVariant,
+         tkArray:
+-          if td^.ArrayData.Size in [1, 2, 4, 8] then
+-          begin
+-            if td^.ArrayData.Size = 8 then
+-              AddParam_i64(PUInt64(param.ValueRef)^, pass)
+-            else
+-              AddParam_i32(PUInt32(param.ValueRef)^, pass);
+-          end
+-          else
+-            AddParam_i32(PtrUInt(param.ValueRef), pass);
++          AddParam_i32(PtrUInt(param.ValueRef), pass);
+         tkRecord:
+-          if (td^.RecSize in [1, 2, 4, 8]) and not (pfConst in param.Info.ParamFlags) then
++          if IsSingletonScalarRecord(param.Info.ParamType) and not (pfConst in param.Info.ParamFlags) then
+           begin
+             if td^.RecSize = 8 then
+               AddParam_i64(PUInt64(param.ValueRef)^, pass)
+@@ -188,10 +210,7 @@
+                       AddParam_i32(PtrUInt(param.ValueRef), pass);
+                     4:
+                       AddParam_i32(PLongWord(param.ValueRef)^, pass);
+-                    5..7:
+-                      AddParam_i32(PtrUInt(param.ValueRef), pass);
+-                    8:
+-                      AddParam_i64(PQWord(param.ValueRef)^, pass);
++                    { more than 32 elements: not a "small set", passed by address }
+                     else
+                       AddParam_i32(PtrUInt(param.ValueRef), pass);
+                   end;
+@@ -263,7 +282,7 @@
+   end;
+ 
+ var
+-  i: Integer;
++  i, pass, firstarg: Integer;
+   retinparam: Boolean;
+   td: PTypeData;
+   ResultBuf: array [0..15] of Byte;
+@@ -273,21 +292,30 @@
+ 
+   retinparam := ReturnResultInParam(aResultType);
+ 
+-  { pass 1 }
+-  if Assigned(aResultType) and retinparam then
+-    AddParam_i32(PtrUInt(aResultValue), 1);
+-  for i := Low(aArgs) to High(aArgs) do
+-    AddParam(i, aArgs[i], 1);
+-
+-  if ParamSize > 0 then
++  { pass 1 measures, pass 2 fills the buffer }
++  for pass := 1 to 2 do
+   begin
+-    GetMem(ParamBuf, ParamSize);
+-    CurrParamPtr := ParamBuf;
+-    { pass 2 }
++    if pass = 2 then
++    begin
++      if ParamSize = 0 then
++        break;
++      GetMem(ParamBuf, ParamSize);
++      CurrParamPtr := ParamBuf;
++    end;
++    firstarg := Low(aArgs);
+     if Assigned(aResultType) and retinparam then
+-      AddParam_i32(PtrUInt(aResultValue), 2);
+-    for i := Low(aArgs) to High(aArgs) do
+-      AddParam(i, aArgs[i], 2);
++    begin
++      { For a method, the hidden result pointer comes after Self
++        (paranr_self < paranr_result in compiler/symconst.pas). }
++      if not (fcfStatic in aFlags) and (Length(aArgs) > 0) then
++      begin
++        AddParam(firstarg, aArgs[firstarg], pass);
++        Inc(firstarg);
++      end;
++      AddParam_i32(PtrUInt(aResultValue), pass);
++    end;
++    for i := firstarg to High(aArgs) do
++      AddParam(i, aArgs[i], pass);
+   end;
+ 
+   WasmInvokeHelper(aCodeAddress, ParamBuf, @ResultBuf);
