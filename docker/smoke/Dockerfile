@@ -4,7 +4,7 @@
 #   tar -c docker/smoke/Dockerfile tests/smoke web/wasi \
 #     | docker build -f docker/smoke/Dockerfile -t kmr-smoke -
 #   docker run --rm kmr-smoke
-ARG TOOLCHAIN=kmr-toolchain:fpc-37918075-r2
+ARG TOOLCHAIN=kmr-toolchain:fpc-37918075-r4
 FROM ${TOOLCHAIN}
 WORKDIR /work
 # libffi backs Rtti.Invoke in the native comparison build only

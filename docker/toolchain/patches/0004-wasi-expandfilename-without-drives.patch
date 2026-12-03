@@ -1,0 +1,23 @@
+ExpandFileName doubles the leading slash on WASI.
+The WASI SysUtils expands file names in DOS mode (FPC_FEXPAND_DRIVES, FPC_FEXPAND_UNC), which
+takes the first character of the current directory for a drive letter. With the current
+directory "/" (WASI's usual), "/g/a.dat" and "g/a.dat" both become "//g/a.dat", and
+ExtractRelativePath('/g/', ...) then no longer finds the common folder (Docs/WebPort/trials/T2.md).
+The runtime does accept preopened directories named with a drive letter ("C:/..."); this port
+never uses them, so file names expand as on Unix. Upstream bug; this is the port's local fix.
+
+--- a/rtl/wasicommon/sysutils.pp
++++ b/rtl/wasicommon/sysutils.pp
+@@ -65,8 +65,10 @@
+     sysconst;
+ {$ENDIF FPC_DOTTEDUNITS}
+
+-{$DEFINE FPC_FEXPAND_UNC} (* UNC paths are supported *)
+-{$DEFINE FPC_FEXPAND_DRIVES} (* Full paths begin with drive specification *)
++{ KaM Remake web port: no FPC_FEXPAND_UNC and FPC_FEXPAND_DRIVES. With them, ExpandFileName
++  takes the first character of the current directory for a drive letter: with the current
++  directory "/" it turns "/g/a.dat" and "g/a.dat" into "//g/a.dat". This port has no drive
++  letters, so paths expand as on Unix. }
+ {$DEFINE HAS_LOCALTIMEZONEOFFSET}
+
+ {$DEFINE executeprocuni} (* Only 1 byte version of ExecuteProcess is provided by the OS *)

@@ -5,7 +5,7 @@
 # The build context is piped in, so no host path is passed to the Docker daemon.
 set -eu
 cd "$(dirname "$0")/.."
-TAG=${TAG:-kmr-toolchain:fpc-37918075-r2}
+TAG=${TAG:-kmr-toolchain:fpc-37918075-r4}
 tar -c docker/toolchain \
   | docker build ${NO_CACHE:+--no-cache} -f docker/toolchain/Dockerfile \
       --build-arg WASM_MODES="${WASM_MODES:-exnref}" -t "$TAG" -

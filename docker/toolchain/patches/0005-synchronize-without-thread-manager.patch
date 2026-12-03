@@ -1,0 +1,53 @@
+TThread.Synchronize corrupts the heap when there is no thread manager.
+On the main thread, Synchronize hands its entry to ThreadQueueAppend, which runs it and then
+disposes of it if it has no SyncEvent, as it does for a queued entry. Without a thread manager
+(WebAssembly without threads) RTLEventCreate returns nil, so a Synchronize entry has none
+either: it is disposed of, then Synchronize writes to it, releases the closure it held (for an
+anonymous procedure) and disposes of it again. The game's campaign scanner calls Synchronize
+with anonymous procedures and trapped soon after (Docs/WebPort/trials/T2.md). Synchronize now
+runs the entry itself on the main thread; only another thread goes through the queue.
+Upstream bug; this is the port's local fix.
+
+--- a/rtl/objpas/classes/classes.inc
++++ b/rtl/objpas/classes/classes.inc
+@@ -433,6 +433,22 @@
+ end;
+ 
+ 
++{ KaM Remake web port: run a Synchronize entry. On the main thread it runs here. ThreadQueueAppend
++  would run it too, then dispose of it when it has no SyncEvent, taking it for a queued entry; but
++  without a thread manager (WebAssembly without threads) RTLEventCreate returns nil, so the
++  Synchronize methods then wrote to the freed entry, released a closure through it, and disposed
++  of it again. Only another thread needs the queue. }
++procedure SynchronizeEntry(aEntry: TThread.PThreadQueueEntry);
++begin
++{$ifdef FPC_HAS_FEATURE_THREADING}
++  if GetCurrentThreadID <> MainThreadID then
++    ThreadQueueAppend(aEntry, False)
++  else
++{$endif}
++    ExecuteThreadQueueEntry(aEntry);
++end;
++
++
+ procedure TThread.InitSynchronizeEvent;
+   begin
+     if Assigned(FSynchronizeEntry) then
+@@ -514,7 +530,7 @@
+     syncentry^.Exception := Nil;
+     syncentry^.Method := AMethod;
+     try
+-      ThreadQueueAppend(syncentry, False);
++      SynchronizeEntry(syncentry);
+     finally
+       syncentry^.Method := Nil;
+       syncentry^.Next := Nil;
+@@ -566,7 +582,7 @@
+     syncentry^.Exception := Nil;
+     syncentry^.ThreadProc := AProcedure;
+     try
+-      ThreadQueueAppend(syncentry, False);
++      SynchronizeEntry(syncentry);
+     finally
+       syncentry^.ThreadProc := Nil;
+       syncentry^.Next := Nil;
