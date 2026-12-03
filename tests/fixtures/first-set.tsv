@@ -1,0 +1,11 @@
+# First fixture set (Docs/WebPort/WORK.md P1.11). Tab-separated: name, mission file relative to
+# the game folder, extra HeadlessSim options ("-" for none), where the files come from. Run with
+# tools/fixtures.sh.
+# The game folder is a KaM Remake r16397 installation with the repository's data/ copied over it,
+# plus the two original-campaign missions below laid out as Remake maps (Docs/WebPort/trials/T2.md).
+tsk01	Maps/tsk01/tsk01.dat	-	Original game (TPR 1.60): data/mission/mission1.dat and data/mission/smaps/save01.map, renamed tsk01.dat and tsk01.map
+tpr01	Maps/tpr01/tpr01.dat	-	Original game (TPR 1.60): data/mission/dmission1.dat and data/mission/dmaps/save01.map, renamed tpr01.dat and tpr01.map
+border-rivers	MapsMP/Border Rivers/Border Rivers.dat	--ai advanced	KaM Remake r16397: multiplayer map, 4 locations, no script; idle human at the default location, Advanced AI on the other 3
+crystalline-falls	MapsMP/Crystalline Falls/Crystalline Falls.dat	--ai advanced	KaM Remake r16397: multiplayer map, 8 locations, 13 KB script; idle human at the default location, Advanced AI on the other 7
+town-defence	Maps/Town Defence/Town Defence.dat	-	KaM Remake r16397: single-player map, 12 KB script that sends attack waves (Actions.GiveGroup), 4 AI players
+age-old-rivalry	Maps/An Age-Old Rivalry/An Age-Old Rivalry.dat	-	KaM Remake r16397: single-player map, 88 KB of scripts in 8 files, 7 AI players; at mission start passes the TKMPoint result of Utils.KMPoint to Actions.AIAttackAdd; its script needs a difficulty level, and HeadlessSim picks Normal as the menu does
