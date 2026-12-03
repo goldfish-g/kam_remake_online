@@ -39,10 +39,11 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: green on the fork, with the lint step marked as expected-to-fail until P1.1 lands.
 - Needs: P0.2, P0.4.
 
-**P0.6 Game data on the build host**
+**P0.6 Game data on the build host** — done 2026-12-02
 - Does: places the base release's installation where builds and tests can read it; never committed. Produces a size report per folder.
 - Done when: the report is in `Docs/WebPort/trials/T0.md`. It decides the pack grouping of §7.2 and whether maps stay eager (§6.4).
 - Needs: the installation from the owner.
+- State: the original game (GOG, TPR 1.60, 2026-12-01) and the KaM Remake release r16397 (public download, 2026-12-02) are unpacked under `/home/orca/repos/kmr-game-data/`, with size reports in `trials/T0.md`. The release is self-contained. The report changed §6.4 (map media lazy, mission files eager) and filled in §7.2 (about 60 MB gzip before the first mission). `exedir-kmr` is the release with the repository's `data/` over it, the game folder for the fixtures (`trials/T2.md`).
 
 **P0.7 Trial log** — started 2026-11-26
 - Does: creates `Docs/WebPort/trials/` with a README naming the reference machine and confirming or changing the proposed pass criteria.
@@ -52,78 +53,89 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P1. Free Pascal compatibility and the headless simulation → T2
 
-**P1.1 Convert inline variables**
+**P1.1 Convert inline variables** — done 2026-11-26
 - Does: rewrites all 145 sites (35 files) as ordinary declarations with explicit types. Most need the type worked out from the initialiser.
-- Touches: the 35 files listed by P0.4. One commit per source directory, so later upstream merges conflict in small pieces.
+- Touches: the 35 files listed by P0.4. Each change is a few lines inside one routine, so upstream merges conflict only where upstream edits the same routine; one commit for all of them is enough.
+- State: the lint reports none. Types follow what Delphi infers, not what reads best (`trials/T2.md`). The one site in the PascalScript fork is patch 0001 in `src/web/patches/pascalscript/`.
 - Done when: the lint passes.
 
-**P1.2 Compiler mode and platform symbols**
+**P1.2 Compiler mode and platform symbols** — done 2026-11-26
 - Does: the `KaM_Remake.inc` addition of §1.2 (`UNIX` under `KMR_WEB`), and the Unicode manager set-up of §2 in every project file. No mode switch is needed (T1c).
 - Done when: a unit using an anonymous procedure and a Unix-branch `uses` clause compiles for both targets.
+- State: `KaM_Remake.inc` defines `UNIX` and `NO_OGG_SOUND` under `KMR_WEB`. The Unicode set-up is unit `src/web/KM_WebInit.pas`, first in every program after `cthreads`. WASI lacks the Unix runtime units, so WebAssembly builds add `src/web/shim/wasm/` to the unit path with stand-ins for them.
 
-**P1.3 Delphi library facilities**
+**P1.3 Delphi library facilities** — done 2026-11-26
 - Does: resolves each facility below to its trunk equivalent, or supplies it in a new unit `KM_DelphiCompat`.
 
-  | Facility | Sites | Expected source in trunk |
-  |---|---|---|
-  | `TProc`, `TFunc<>`, `TProc<>` | 33 | Absent from the runtime (T1). Declared in `KM_DelphiCompat`, which T1 showed works. |
-  | `TEncoding` | 19 | Runtime library; works on WebAssembly (T1) |
-  | `TDirectory`, `TFile`, `TPath` | 27 | `System.IOUtils` from `packages/vcl-compat`; works on WebAssembly (T1) |
-  | `TMonitor` | 13 | Declared by the runtime but traps when used (T1). Replaced by a do-nothing lock in `KM_DelphiCompat`. |
-  | `UITypes` | 9 | `System.UITypes`; works (T1) |
-  | `TRegEx` | 5 | Compiles, but on WebAssembly it calls twelve host functions that only Free Pascal's own JavaScript host supplies (T1). Rewrite the five sites on the pure-Pascal `RegExpr` unit unless they prove awkward; then supply the bridge. |
-  | `System.Hash` | 4 | `packages/vcl-compat`; works (T1, MD5 checked) |
-  | `TFormatSettings.Create(name)` | 4 | Runtime library; works (T1). The guard upstream added for older compilers at `src/utils/io/KM_IoXML.pas` can go. |
-  | `TStopwatch` | 2 | `System.Diagnostics`; works (T1) |
-  | `NetEncoding` | 1 | `System.NetEncoding`; works (T1) |
+  | Facility | Sites | Expected source in trunk | Resolved |
+  |---|---|---|---|
+  | `TProc`, `TFunc<>`, `TProc<>` | 33 | Absent from the runtime (T1). Declared in `KM_DelphiCompat`, which T1 showed works. | Compat: declared in `src/common/KM_CommonTypes.pas`, which already held the Free Pascal `TProc`; no new unit was needed |
+  | `TEncoding` | 19 | Runtime library; works on WebAssembly (T1) | Trunk |
+  | `TDirectory`, `TFile`, `TPath` | 27 | `System.IOUtils` from `packages/vcl-compat`; works on WebAssembly (T1) | Trunk (`System.IOUtils` is linked) |
+  | `TMonitor` | 13 | Declared by the runtime but traps when used (T1). Replaced by a do-nothing lock in `KM_DelphiCompat`. | Not needed: only `KM_WorkerThread` uses it, and the web build replaces that unit with a synchronous one (P1.7) |
+  | `UITypes` | 9 | `System.UITypes`; works (T1) | Not needed: only Delphi branches name it |
+  | `TRegEx` | 5 | Compiles, but on WebAssembly it calls twelve host functions that only Free Pascal's own JavaScript host supplies (T1). Rewrite the five sites on the pure-Pascal `RegExpr` unit unless they prove awkward; then supply the bridge. | Site rewritten upstream already: `KM_ScriptingEvents` has a Free Pascal branch on `RegExpr`, and no unit needing the host bridge is linked |
+  | `System.Hash` | 4 | `packages/vcl-compat`; works (T1, MD5 checked) | Trunk |
+  | `TFormatSettings.Create(name)` | 4 | Runtime library; works (T1). The guard upstream added for older compilers at `src/utils/io/KM_IoXML.pas` can go. | Kept the existing Free Pascal branches (`DefaultFormatSettings`). `KM_IoXML` now has one too: `'dd/mm/yyyy'` is not a locale name, so Delphi falls back to the user's settings, which is what `DefaultFormatSettings` is |
+  | `TStopwatch` | 2 | `System.Diagnostics`; works (T1) | Not needed: the navigation mesh generator names it only in a comment, and `KM_ConsoleTimer` is not compiled |
+  | `NetEncoding` | 1 | `System.NetEncoding`; works (T1) | Trunk |
 - Done when: every row is marked "trunk", "compat unit" or "site rewritten", and the units that use them compile natively.
 - Needs: P0.2.
 
-**P1.4 Audit of Delphi-only blocks**
+**P1.4 Audit of Delphi-only blocks** — done 2026-11-26
 - Does: lists every `{$IFDEF WDC}` block with no Free Pascal branch in code the web build reaches (static counts: `utils` 96, `res` 21, `common` 18, `game` 17, `net` 16, `render` 12). Classifies each as desktop-only (leave), needs an equivalent (write it), or dead.
 - Done when: the list is in `Docs/WebPort/trials/T2.md` with every entry classified and the "needs an equivalent" entries done or ticketed to a later package.
+- State: 199 entries classified in `trials/T2-audit.md`, summarised in `trials/T2.md`. The six that changed saved data are fixed and checked by `tests/fpc/t_fpc_fixes.lpr`; the rest are ticketed to P2.2, P4 and P6.
 
-**P1.5 Stand-in units, first cut**
+**P1.5 Stand-in units, first cut** — done 2026-11-26
 - Does: creates the units of §2 with types, constants and do-nothing bodies; `dglOpenGL`, `OpenAL`, `Bass` as declarations only. The compiler's "identifier not found" errors define the exact member lists.
 - Touches: `src/web/shim/`.
 - Done when: no unresolved identifier from a framework or third-party unit remains in the `headless-native` build.
 - Needs: P1.2.
+- State: 23 units in `src/web/shim/`; `dglOpenGL` is generated by `tools/gen-gl-shim.sh`. WebAssembly builds add five more for Unix runtime units WASI lacks (`src/web/shim/wasm/`).
 
-**P1.6 First-party platform units**
+**P1.6 First-party platform units** — done 2026-11-26
 - Does: whole-unit replacement (§1.4) with stub bodies for `KM_Main` (the members of `TKMMain` that 16 game files call, and a `FormMain` stand-in with the nine members game code touches), `KM_RenderControl`, `KM_System`, `KromOGLUtils`. Handles the Unix branches that need more than a stand-in: cursor building in `src/KM_System.pas:166`, the `Mouse` unit in `src/gui/KM_Viewport.pas:7-14, 408-411`, `cthreads` in `src/net/KM_NetServer.pas:19`, X11 units in `src/utils/KromOGLUtils.pas`.
 - Touches: those four units (three added lines each), `src/web/*.web.inc`.
 - Done when: the four units compile under `KMR_WEB` and unchanged without it.
+- State: seven units, not four. Besides the four planned, `KM_IoPNG` (BGRABitmap), `KM_DevPerfLog` and `KM_WorkerThread` (P1.7) are replaced the same way; `tools/webwrap.sh` inserts the lines. `KM_FormLogistics`, a form, is replaced by a same-named unit in `src/web/`.
 
-**P1.7 Threads made inline**
+**P1.7 Threads made inline** — done 2026-12-03
 - Does: under `KMR_WEB`, `TKMWorkerThread.QueueWork` runs the work immediately; the map, save and campaign scanners run to completion when started; old-log cleanup runs once at start; sound initialisation runs on the caller; `WaitFor` calls become no-ops.
 - Touches: `src/common/KM_WorkerThread.pas`, `src/mission/KM_Maps.pas`, `src/mission/KM_Campaigns.pas`, `src/res/KM_Saves.pas`, `src/KM_Log.pas`, `src/media/KM_Sound.pas`.
 - Done when: no `TThread` is created in a `KMR_WEB` build (asserted by a counter in the stub).
+- State: `TKMWorkerThread` runs each job at once, then its completion. `HeadlessSim` reports the process's thread count at the end of a native run; the scanners still need checking on a run with game data. On WebAssembly a thread start fails outright, so a fixture run there checks the rest. 2026-12-01: fixture runs complete on WebAssembly; native runs end with 2 threads. 2026-12-02: the second thread is the campaigns scanner (`TKMCampaignsScanner`, `src/mission/KM_Campaigns.pas:154`), started when the main menu is created and left waiting in `TThread.Synchronize` because `HeadlessSim` never calls `CheckSynchronize`. Still to replace: that scanner, the maps and saves scanners (`KM_Maps.pas:217`, `KM_Saves.pas:63`), the old-logs deleter (`KM_Log.pas:112`) and the asynchronous resource loader (`KM_ResSprites.pas:209`). On WebAssembly none of them runs at all, so a web build would show empty campaign, map and save lists. 2026-12-03: the scanners, the old-logs deleter and the sound initialisation derive from `TKMInlineThread` (`src/web/KM_WebThreads.pas`) under `KMR_WEB`: a stand-in with the members of `TThread` that the game uses, which queues a started object until the main loop calls `TKMInlineThread.RunPending`, where the desktop runs `CheckSynchronize` (the game relies on that delay; `trials/T2.md`). No thread is started: native runs end with 1 thread, and both builds find the same 11 campaigns and the same maps (`HeadlessSim --scan`). The asynchronous resource loader is not compiled (`NO_ASYNC_LOAD`). On the way: toolchain patch 0005, as `TThread.Synchronize` corrupted the heap without a thread manager. The web frame driver must call `RunPending` once per frame (P5.3).
 
-**P1.8 Networking and image code for headless builds**
+**P1.8 Networking and image code for headless builds** — done 2026-11-26
 - Does: under `KMR_WEB`, `KM_NetClient` and `KM_HTTPClient` select placeholder classes that never connect; the UDP scanner and in-process server are not constructed; PNG reading in `src/utils/io/KM_IoPNG.pas` uses Free Pascal's bundled image package instead of BGRABitmap.
 - Done when: no unit from `src/ext/LNet`, Overbyte or BGRABitmap is compiled.
+- State: the LNet transport units are shadowed by same-named units in `src/web/net/`; PNG reading uses `FPReadPNG` and keeps alpha.
 
-**P1.9 PascalScript under Free Pascal, native**
+**P1.9 PascalScript under Free Pascal, native** — done 2026-12-02
 - Does: initialises the submodule (it is not checked out in this worktree); builds it natively with the existing x64 call path.
 - Done when: a scripted map loads and its script runs in `headless-native`.
+- State: compiles natively and for WebAssembly with four patches (`src/web/patches/pascalscript/`). Found on the way: calls from the game into scripts (events, console commands) went through assembly that Free Pascal builds compile empty, so events would never have fired. Patch 0003 adds `PSCallScriptMethod`, which the game uses under Free Pascal (`trials/T2.md`). 2026-12-02: two scripted Remake maps run their scripts natively and on WebAssembly, after three more fixes: an uninitialised string result that rejected every script with a global variable, Free Pascal's inexact `MaxSingle` behind the event dispatch, and PascalScript patch 0004 for dynamic-array results and open-array arguments on the WebAssembly call path. 2026-12-03: patch 0004 rewritten as a Free Pascal version of the RTTI call path that calls the function call manager directly: record, static-array and large-set results work too, and the heaviest scripted fixture runs 2.2 times faster on WebAssembly (`trials/T2.md`). The game's string comparisons need a collation table, now linked by `KM_WebInit`; script includes failed without it.
 
-**P1.10 `Utils/HeadlessSim`**
+**P1.10 `Utils/HeadlessSim`** — done 2026-12-01
 - Does: console program following the recipe of `Utils/Runner/Unit_Runner.pas:152-190` (render and sound off, nil render control, settings objects, then `TKMGameApp`). Options: `--map`, `--save`, `--replay`, `--ticks`, `--log-every`, `--out`. Every N ticks it writes the tick number, the random-number check value and `GetCurrectTickSaveCRC` (`src/game/KM_Game.pas:1983`).
 - Touches: `Utils/HeadlessSim/`.
 - Done when: it starts a single-player map and writes a check log.
 - Needs: P1.1 to P1.9.
+- State: both targets start the first mission of each original campaign and write check logs. Added: `--seed` (the game seeds single-player games from the system `Random`, which only the desktop `KM_Main` seeds), one tick per update (`DBG_SIMPLE_TICK_RATE`), and `--dump`/`--dump-tick`, which write the checked save stream as bytes and as text for field-by-field comparison (`trials/T2.md`).
 
-**P1.11 Fixtures, first set**
+**P1.11 Fixtures, first set** — done 2026-12-02
 - Does: assembles fixtures that need no copyrighted data if possible: AI skirmishes on maps from the public maps repository, with and without scripts. Records whether the simulation starts without sprite packs (the loader returns early when rendering is off: `src/res/KM_ResSprites.pas:789-790`).
 - Touches: `tests/fixtures/` (lists and settings, not game files).
 - Done when: five fixtures run for 36,000 ticks each, twice, with identical logs.
+- State: five fixtures in `tests/fixtures/first-set.tsv`: the first mission of each original campaign, two multiplayer maps as Advanced AI skirmishes (one scripted) and a scripted single-player map. `tools/fixtures.sh` runs them natively twice and on WebAssembly and compares. All five repeat exactly natively; WebAssembly matches native on all but `tsk01` (`trials/T2.md`). The simulation starts without sprite packs. 2026-12-03: a sixth, `age-old-rivalry` (a scripted single-player map in eight files). All six repeat exactly natively and match on WebAssembly, save CRC included. Maps with terrain layers need the tile sprites (`HeadlessSim` loads them, as `Utils/Runner` does), and a map with difficulty levels starts on the level the menu would pick.
 
 **P1.12 Files from the official build**
 - Does: loads saves, replays and maps written by the official Windows build of the base revision. Fixes layout differences with packing directives in `KaM_Remake.inc` and a converter for 10-byte `Extended` values if any are found in files.
 - Done when: an official save loads and continues; an official replay plays to its end.
 - Needs: P0.6, replays from the owner.
+- State: waiting for the owner's saves and replays, expected from about 2026-12-09. The official r16397 build is a 32-bit Windows program (`trials/T0.md`), so its pointer-dependent layout is the WebAssembly one. Since 2026-12-03 64-bit builds write and read that layout too, and each build loads the other's saves (`trials/T2.md`). No `Extended` value is written into saves.
 
-**P1.13 T2 report**
+**P1.13 T2 report** — started: `trials/T2.md`
 - Done when: `Docs/WebPort/trials/T2.md` records the compile-error categories found, the layout findings, and the verdict.
 
 ---
@@ -138,14 +150,15 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 **P2.2 WASI layer, first version** — first cut done 2026-11-26
 - Does: the WASI calls from P2.1's list over the virtual file system of §6.1 and §6.2 (union, case-insensitive names, backslashes), loaded from a plain directory under Node. No persistence yet.
-- State: all 28 calls are implemented over one in-memory tree with case-insensitive names and backslashes, and pass T1 item f. Still to add for P2.3: the read-only base with a writable layer on top, and loading a directory from disk.
+- State: all 28 calls are implemented over one in-memory tree with case-insensitive names and backslashes, and pass T1 item f. `web/wasi/node-run.ts` runs a WASI program in Node, loading host folders in and copying results out. Still to add: the read-only base with a writable layer on top.
 - Touches: `web/wasi/`.
 - Done when: T1 item f passes on it, and the same code runs in Node and in a browser page.
 
-**P2.3 `headless-wasm`**
+**P2.3 `headless-wasm`** — built; fixtures wait for game data
 - Does: builds `HeadlessSim` for wasm32-wasip1 with explicit stack and memory settings; runs the P1.11 fixtures in Node.
 - Done when: all fixtures complete without a trap.
 - Needs: P1.10, P2.2.
+- State: `tools/build.sh headless-wasm` (16 MiB stack, 2 GiB memory ceiling) gives an 18.2 MB module that runs in Node through `web/wasi/node-run.ts` as far as the native build does.
 
 **P2.4 `headless-ref` and log comparison**
 - Does: builds `HeadlessSim` for a target with 64-bit `Extended` and runs it (Wine or emulator). Adds a tool that compares two check logs and reports the first differing tick.
@@ -161,7 +174,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: `Docs/WebPort/trials/T3.md` holds the numbers against the pass criteria.
 
 **P2.7 PascalScript on the RTTI call path (T4)**
-- Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
+- Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). (2026-12-03: still to do; a map script that divides by zero ends the WebAssembly program, `trials/T2.md`.) Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
 - Done when: `Docs/WebPort/trials/T4.md` shows identical compile results and check logs, native against WebAssembly.
 
 **P2.8 Call trampolines (only if P2.7 fails)**
@@ -268,7 +281,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Needs: P4.
 
 **P5.3 Frame driver**
-- Does: animation frames when visible, a 20 ms timer when hidden, switching on visibility changes; stops on the crash flag.
+- Does: animation frames when visible, a 20 ms timer when hidden, switching on visibility changes; stops on the crash flag. Each frame also calls `TKMInlineThread.RunPending`, which runs the background jobs (map, save and campaign scans) that the desktop runs on threads (P1.7).
 
 **P5.4 Input capture**
 - Does: §10 in full: capture on the main thread, ordered forwarding, key table, wheel normalisation, pointer capture, release-all on focus loss.

@@ -2,7 +2,7 @@
 
 Status: draft 1, 2026-11-25, updated 2026-11-26 after trials T0 and T1. Written against commit `b20588b68` (game revision r16437).
 
-**Progress.** The toolchain is built, trial T1 has passed in Node and in Chromium, Firefox and WebKit, and gate G0 is passed (`trials/T0.md`, `trials/T1.md`). Nothing of the game itself has been compiled yet. Every statement about this repository was read from the code (file references given). Every statement about how something will behave on WebAssembly or in a browser is an assumption until the trial named next to it has run. The plan is built so that the cheapest, most decisive trials run first and nothing browser-specific is built until the simulation is proven on WebAssembly.
+**Progress.** The toolchain is built, trial T1 has passed in Node and in Chromium, Firefox and WebKit, and gate G0 is passed (`trials/T0.md`, `trials/T1.md`). The whole game now compiles with Free Pascal for Linux and for WebAssembly. With the original game and the KaM Remake release r16397 in place (2026-12-02), both builds play six fixtures headless for an hour of game time each, including Advanced AI skirmishes and scripted maps. Native runs repeat exactly, and WebAssembly matches native on all six, down to byte-identical save streams; saves load across the two builds (2026-12-03, `trials/T2.md`, in progress; official saves and replays still to come). Every statement about this repository was read from the code (file references given). Every statement about how something will behave on WebAssembly or in a browser is an assumption until the trial named next to it has run. The plan is built so that the cheapest, most decisive trials run first and nothing browser-specific is built until the simulation is proven on WebAssembly.
 
 **Route decided (2026-11-25).** Everything stays Pascal and is compiled to WebAssembly; the source is changed wherever that is needed (section 10 records the alternatives). No durations appear in this plan by design: order and evidence gate the work, never the calendar.
 
@@ -184,7 +184,8 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Chosen.** Build PascalScript with `USEINVOKECALL` so calls go through `InvokeCall.inc` and Free Pascal's `Rtti.Invoke`.
 - **Why.** Both halves already exist. Nothing has to be generated or maintained.
 - **Fallback, designed now.** A generator reads the 493 declarations in `KM_Scripting.pas`, groups them by parameter shape, and emits one typed call per shape into a `wasm.inc` that slots in beside the fork's `x86.inc` and `x64.inc`. The type vocabulary is small (integers, booleans, singles, strings, enums, sets, a few records and arrays; 13 declarations have `var` or `out` parameters), so the generator is small.
-- **Proven by.** T1d (early signal), T4 (full corpus). **T1d 2026-11-26:** `Rtti.Invoke` failed as shipped and passes every check with toolchain patch 0002, so it stays the first choice.
+- **Proven by.** T1d (early signal), T4 (full corpus). **T1d 2026-11-26:** `Rtti.Invoke` failed as shipped and passes every check with toolchain patch 0002, so it stays the first choice. **T2 2026-12-03:** `InvokeCall.inc` has a Free Pascal version of its own (PascalScript patch 0004). It calls the function call manager behind `Rtti.Invoke` directly, without `TValue`: through `TValue`, a scripted map spent over a third of its WebAssembly time on record bookkeeping. Records, static arrays and large sets come back through a buffer of a stand-in type, since Free Pascal cannot look up declared types as Delphi does.
+- **The other direction (found in P1.9).** The game also calls into scripts: event handlers and console commands, through a method pointer that lands in the fork's CPU-specific `MyAllMethodsHandler`. Free Pascal builds compile that empty on 64-bit targets, and WebAssembly cannot have it. Chosen: a portable entry `PSCallScriptMethod` in the fork (patch `src/web/patches/pascalscript/0003`) that mirrors `MyAllMethodsHandler2` and takes arguments as pointers; the game's three call sites use it under Free Pascal. Checked by T2 (scripted fixtures) and T4.
 
 ### D14. Networking: WebSocket transport, relay to existing servers
 
@@ -497,7 +498,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 | R11 | Relay: every web player appears from one address; the relay could be abused as a proxy. | T8 | Allow-list from the master server, rate limits, more than one relay. |
 | R12 | PascalScript's RTTI path misbehaves (the game calls it unstable on Delphi). | T1d, T4 | Generated trampolines (D13). |
 | R13 | Saves lost when a browser evicts storage. | T7d | Request persistent storage; flush on page hide; easy export; warn when storage is not persistent. |
-| R14 | Stack overflow in deep recursion shows as an opaque trap. | T3 | Explicit stack size; recursion stress fixture. |
+| R14 | Deep recursion exhausts the engine's call stack, which a page cannot enlarge: each WebAssembly frame also uses the engine's own stack (about 1 MB in V8), so the module's 16 MiB stack does not help. Seen in T2: the walk-connect flood fill recursed once per tile and trapped on a 4-player map. | T2 fixtures, T3 | Rewrite recursion whose depth grows with the map as loops with an explicit stack (done for the flood fill); fixtures on large maps; a recursion stress fixture. |
 
 ---
 

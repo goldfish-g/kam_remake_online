@@ -31,7 +31,7 @@ All six compile the whole game except `src/forms`. Even the headless flavours co
 | `KMR_HEADLESS` | command line, headless flavours | `KM_Main` web variant compiles to stubs; no host interface is linked |
 | `KMR_HOST_SDL` | command line, sdl flavours | Host interface bound to SDL2 instead of imports |
 | `NO_ASYNC_LOAD` | command line, every flavour | Existing switch (`KaM_Remake.inc:80-82`): sprites load on the calling thread |
-| `USEINVOKECALL` | command line, every flavour once T4 passes | PascalScript's RTTI call path |
+| `USEINVOKECALL` | `PascalScriptFPC.inc` for WebAssembly (patch 0002 in `src/web/patches/pascalscript/`); native builds keep the x64 path (T1) | PascalScript's RTTI call path. Under Free Pascal it is patch 0004's own version, which calls the function call manager directly (`trials/T2.md`) |
 
 Addition to the Free Pascal block of `KaM_Remake.inc`:
 
@@ -55,6 +55,8 @@ Why `UNIX` is defined: the code's platform conditionals come as Windows/Unix pai
 - Stand-in units are pinned with `in` clauses in the web project file so they win over same-named files elsewhere **(confirm: T0)**.
 - Which renderer a flavour gets is decided by which `dglOpenGL` its project file pins: the real one in `src/ext` for `sdl-legacy`, the stand-in for all others.
 - Not on any web unit path: `src/forms`, `src/ext/LNet`, `src/ext/Overbyte ICS 8`, `src/ext/BGRABitmap`, `src/ext/Virtual-TreeView`, `src/ext/LazarusOpenGL`, the FastMM units.
+- As built (`tools/build.sh`): the compiler is called directly with an explicit path, in this order: `src/web/shim/wasm` (WebAssembly only), `src/web/shim`, `src/web/net`, `src/web`, every game folder, `src/ext`, PascalScript, then only the Free Pascal packages the game needs. Pinning with `in` clauses was not needed. Free Pascal ships units named `mouse`, `openal` and `opengl`; listing packages one by one keeps them from shadowing the stand-ins.
+- Sources name some units in a different case from their file names. The build gives every source a lower-case link in its own copy of the tree.
 
 ### 1.4 Whole-unit replacement
 
@@ -72,14 +74,17 @@ interface
 end.
 ```
 
-Three added lines per unit, so upstream changes to the original body merge cleanly. Used for `KM_Main`, `KM_RenderControl`, `KM_System`, `KromOGLUtils`.
+Three added lines per unit, so upstream changes to the original body merge cleanly. `tools/webwrap.sh` inserts them. Used for `KM_Main`, `KM_RenderControl`, `KM_System`, `KromOGLUtils`, `KM_IoPNG`, `KM_DevPerfLog`, `KM_WorkerThread`.
+
+A class is replaced the same way on a smaller scale where its unit must stay as it is. Under `KMR_WEB`, the map, save and campaign scanners, the old-logs deleter and the sound initialisation derive from `TKMInlineThread` (`src/web/KM_WebThreads.pas`) instead of `TThread`, with two changed lines per unit (the `uses` entry and the base class). It has the members of `TThread` that the game uses, and queues a started object until the frame loop runs it (section 4, P1.7).
 
 ### 1.5 Compiler switches
 
 - Target `wasm32-wasip1`, exception mode `-CTwasmexceptions` (confirmed by T1). The wrapper `fpc-wasm exnref` in the toolchain image supplies both, with the matching unit path.
 - A `library` compiles to a file with no extension; build scripts rename it to `.wasm`.
 - `wasm-opt -O3` is safe and shrinks modules four to six times (T1h). Its features must be named one by one (`--enable-exception-handling --enable-reference-types --enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue`); `--all-features` produces a module V8 rejects.
-- Still to settle in T3: optimisation level, DWARF (`-gw`) in development builds, and `{$M}` for a 16 MiB stack and an explicit memory maximum.
+- Stack and memory: `-Cs16777216` (16 MiB stack) and `-k--max-memory=2147483648` (a 2 GiB ceiling), set by `tools/build.sh`.
+- Still to settle in T3: optimisation level (builds use `-O1` for now) and DWARF (`-gw`) in development builds.
 
 ### 1.6 Toolchain patches
 
@@ -90,6 +95,8 @@ The toolchain image applies the patch files in `docker/toolchain/patches/` to th
 | 0001 | Upstream defect | Failed file calls (`DeleteFile`, `RenameFile`, `RemoveDir` and others) report failure instead of success |
 | 0002 | Upstream defect | `Rtti.Invoke` follows the compiler's calling convention, which PascalScript depends on |
 | 0003 | Our choice | `FindFirst` masks match without regard to case |
+| 0004 | Upstream defect | `ExpandFileName` no longer doubles the leading slash (`/g/a.dat` became `//g/a.dat`); WASI names have no drive letters in this port (`trials/T2.md`). Image `-r3`. |
+| 0005 | Upstream defect | Without a thread manager, `TThread.Synchronize` disposed of its entry twice and released a closure through freed memory, which corrupted the heap on WebAssembly. On the main thread it now runs the entry itself (`trials/T2.md`). Image `-r4`. |
 
 They are re-checked whenever the pinned compiler commit moves.
 
@@ -117,9 +124,9 @@ Same name as the unit they replace, so game files compile unchanged. Each provid
 | `Bass` | The 11 functions used | Section 8 |
 | `VorbisFile`, `Codec` | Nothing at run time | `KM_Sound` gets a `{$IFDEF KMR_WEB}` block that hands OGG bytes to the host instead |
 
-Delphi library facilities that Free Pascal trunk lacks go in one unit, `KM_DelphiCompat` (P1.3), not in stand-ins. T1 fixed its first contents: the `TProc` and `TFunc` families, which the runtime does not declare, and a do-nothing replacement for `TMonitor`, which traps on this target.
+Delphi library facilities that Free Pascal trunk lacks are declared where the game already keeps its Free Pascal equivalents, not in stand-ins: the `TProc` and `TFunc` families in `KM_CommonTypes` (P1.3). `TMonitor` needed nothing: its only user, `KM_WorkerThread`, is replaced.
 
-**Strings.** The game's strings are Unicode in Delphi and Ansi under Free Pascal, so conversions between the two happen everywhere. Without a Unicode manager they lose every non-ASCII character. The web project file therefore uses unit `fpwidestring` and calls `SetMultiByteConversionCodePage(CP_UTF8)` and `SetMultiByteRTLFileSystemCodePage(CP_UTF8)` before anything else runs (T1: `x.widestring.*`). Native flavours do the same, so text behaves identically everywhere.
+**Strings.** The game's strings are Unicode in Delphi and Ansi under Free Pascal, so conversions between the two happen everywhere. Without a Unicode manager they lose every non-ASCII character. The web project file therefore uses unit `fpwidestring` and calls `SetMultiByteConversionCodePage(CP_UTF8)` and `SetMultiByteRTLFileSystemCodePage(CP_UTF8)` before anything else runs (T1: `x.widestring.*`). The manager compares strings through a collation table, so `KM_WebInit` (the unit that does all this, first in every web program) also links the Unicode root collation, `unicodeducet`, and makes it active. Without it every locale-aware comparison failed, `TStringList.IndexOf` included (`trials/T2.md`). The table adds about 0.6 MB to the module. Native flavours do the same, so text behaves identically everywhere.
 
 ---
 
@@ -211,7 +218,7 @@ Per `kmr_frame(nowMs, visible)`:
 1. Fire due `TTimer` stand-ins.
 2. **Ticks.** `due = timeSinceTick div tickInterval`. Run up to `due` ticks, stopping early once the tick budget for this call is used (10 ms when visible, 40 ms when hidden). Advance the schedule by `due` intervals either way.
 3. **UI state.** `UpdateState` if 100 ms have passed.
-4. **Idle work.** `UpdateStateIdle` on every call. This is where networking is pumped, so it must run when hidden too. (Natively it runs inside `DoRender`, `src/KM_Main.pas:523`.)
+4. **Idle work.** `UpdateStateIdle` on every call. This is where networking is pumped, so it must run when hidden too. (Natively it runs inside `DoRender`, `src/KM_Main.pas:523`.) Then `TKMInlineThread.RunPending`, which runs the background jobs the desktop runs on threads (the scans of maps, saves and campaigns; section 1.4). Natively, their results reach the main thread through `CheckSynchronize` in the message loop.
 5. **Render** if `visible` and the game's own frame-rate cap allows.
 
 The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden **(confirm: T7a)**.
@@ -314,7 +321,7 @@ The host passes `/kmr/kmr.wasm` as the program name, which makes `ExeDir` `/kmr/
 
 ### 6.4 On-demand files
 
-Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened **(confirm: T7e)**. Maps and campaigns are **not** lazy by default: the map scanner checksums every file of every multiplayer map (`src/mission/KM_Maps.pas:392-437`), which would fetch them all anyway. Lazy loading is for speech and briefing audio. T0's size report can change this.
+Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened **(confirm: T7e)**. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos.
 
 ---
 
@@ -338,13 +345,16 @@ A pack is the listed files concatenated. Packs and lazy files are stored and fet
 
 ### 7.2 Groups
 
-| Pack | Contents | Needed for |
-|---|---|---|
-| `core` | `data/defines`, `data/text`, `data/gfx`, `data/cursors`, menu sprite packs | Main menu |
-| `game` | Unit, house, tree and tile sprite packs; sound effects | Starting any mission |
-| `maps` | `Maps`, `MapsMP`, `Tutorials`, `Campaigns`, with `.mi` cache files generated at pack time | Map lists |
-| lazy | Speech per locale, briefing audio | On use |
-| music | Not packed; streamed by path | On use |
+| Pack | Contents | Needed for | gzip, r16397 |
+|---|---|---|---|
+| `core` | `data/defines`, `data/text`, `data/gfx` without `video`, `data/cursors`, `Sounds`, `GUIMain.rxx`, `GUI_a.rxx` | Main menu | 19 MB |
+| `game` | `Houses_a.rxx`, `Trees_a.rxx`, `Units_a.rxx`, `Tileset.rxx`, `data/sfx/sounds.dat` | Starting any mission | 9 MB |
+| `maps` | Mission files of `Maps`, `MapsMP`, `Tutorials` and `Campaigns` (§6.4), campaign `info.cmp` and `images.rxx`, with `.mi` cache files generated at pack time | Map lists | 32 MB, plus 18 MB of campaign sprite packs |
+| lazy | Speech per locale; everything else in map and campaign folders; `data/gfx/video`; the four plain `.rxx` packs used with alpha shadows off | On use | 70 + 305 + 4 + 9 MB |
+| music | Not packed; streamed by path | On use | 87 MB |
+| not shipped | The release's prebuilt `.rxa` atlases (203 MB, incompressible; §7.4 builds them instead), program files | | |
+
+Sizes and the reasoning are in `trials/T0.md` ("KaM Remake release r16397").
 
 ### 7.3 Sources
 
@@ -355,7 +365,7 @@ The manifest holds paths, sizes and hashes only, so the site can publish it with
 
 ### 7.4 Generated atlases
 
-On first run the sprite packs are bin-packed as today and the result is written as `.rxa` files into the overlay (`SaveToRXAFile`, `src/res/KM_ResSpritesEdit.pas:717`). Later runs load the `.rxa` files directly (`LoadFromRXAFile`, `src/res/KM_ResSprites.pas:841`).
+On first run the sprite packs are bin-packed as today and the result is written as `.rxa` files into the overlay (`SaveToRXAFile`, `src/res/KM_ResSpritesEdit.pas:717`). Later runs load the `.rxa` files directly (`LoadFromRXAFile`, `src/res/KM_ResSprites.pas:841`). The release ships its own `.rxa` files, but they are 203 MB and do not compress, against 9 MB for the `_a.rxx` packs they are built from, so they are not packed (T0, 2026-12-02).
 
 ---
 
@@ -468,5 +478,5 @@ Measured in T1 (`trials/T1.md` has the full table). These are properties of the 
 
 - **Faults are not exceptions.** Integer division by zero and a call to an abstract method trap: the export ends and Pascal code cannot catch it. Reading through a nil pointer does not fault at all; it reads address 0. Anything that relied on catching such a fault needs an explicit check. The known case is PascalScript's interpreter, which handles a script's division by zero by catching the exception (P2.7).
 - **A trap ends the current export, not the module.** The export wrapper of 3.1 rule 7 cannot see it; the host does, as a runtime error. The host treats any trap as a crash: it reports it and stops the frame driver.
-- **Threads never start.** Creating a thread raises nothing and its `Execute` never runs.
+- **Threads never start.** Creating a thread raises nothing and its `Execute` never runs. The game's background jobs therefore run on the main thread (sections 1.4 and 4).
 - **`Extended` is 64-bit**, as in 64-bit Delphi and unlike 32-bit Delphi and x86-64 Linux.

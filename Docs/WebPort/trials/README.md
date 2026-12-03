@@ -4,9 +4,10 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 
 | Trial | Status | Report |
 |---|---|---|
-| T0 Toolchain image and inputs | Toolchain part passed; game data not yet supplied | [T0.md](T0.md) |
+| T0 Toolchain image and inputs | Passed; original game (2026-12-01) and KaM Remake release r16397 (2026-12-02) in place with size reports | [T0.md](T0.md) |
 | T1 Language and runtime smoke test | Passed: Node; Edge and Firefox by hand; Chromium, Firefox and WebKit headless | [T1.md](T1.md) |
-| T2 to T8 | Not started | |
+| T2 Free Pascal headless simulation | In progress: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Waiting for official saves and replays (P1.12) | [T2.md](T2.md) |
+| T3 to T8 | Not started | |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 
@@ -21,6 +22,15 @@ tools/toolchain.sh                                   # toolchain image, exceptio
 WASM_MODES="exnref legacy bf" tools/toolchain.sh     # all three modes, as T1 compared them
 tools/smoke.sh                                       # compile and run the T1 tests in Node; prints one line per result
 tools/browsers.sh <dir>                              # the same tests headless in Chromium, Firefox and WebKit; reports into <dir>
+KEEP=<dir> tools/build.sh headless-native            # T2: the game, natively; the program lands in <dir>
+KEEP=<dir> tools/build.sh headless-wasm              # the same for WebAssembly (HeadlessSim.wasm)
+node web/wasi/node-run.ts --mount <game>=/g <dir>/HeadlessSim.wasm -- --data /g/ --map /g/Maps/<map>/<map>.dat
+                                                     # runs it in Node (inside the toolchain image)
+PROGRAM=tests/fpc/t_fpc_fixes.lpr KEEP=<dir> tools/build.sh headless-native
+                                                     # checks of the P1.4 fixes; run as: t_fpc_fixes <repository root>
+NATIVE=<dir> WASM=<dir> tools/fixtures.sh <game folder> <out dir> [fixture...]
+                                                     # the fixtures of tests/fixtures/first-set.tsv: each natively
+                                                     # twice and as WebAssembly, compared (T2)
 ```
 
-Both scripts pipe the build context into `docker build`, so no host path is passed to the Docker daemon.
+The scripts pipe their sources into Docker, so no host path is passed to the Docker daemon.
