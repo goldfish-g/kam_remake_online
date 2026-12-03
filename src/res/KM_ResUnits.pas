@@ -206,6 +206,7 @@ var
 implementation
 uses
   TypInfo,
+  {$IFDEF FPC} StreamEx, {$ENDIF} // TStreamWriter; Delphi has it in Classes
   KromUtils, KM_ResTexts;
 
 const

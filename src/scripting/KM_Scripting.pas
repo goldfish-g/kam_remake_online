@@ -1194,6 +1194,10 @@ procedure TKMScripting.LinkRuntime;
   var
     I: Integer;
   begin
+    // A string result is not cleared on entry. Under Free Pascal it came back holding a type
+    // name left over from the caller, which failed every script with a global variable.
+    Result := '';
+
     //Check against our set of allowed types
     if not (aType.BaseType in VALID_GLOBAL_VAR_TYPES) then
     begin
@@ -2077,6 +2081,7 @@ function TKMScripting.MakePSTypeHash(aType: TPSTypeRec): Integer;
 
 var
   s: string;
+  {$IFDEF FPC}u: UnicodeString;{$ENDIF}
 begin
   if aType = nil then Exit(0);
 
@@ -2085,7 +2090,11 @@ begin
   {$IFNDEF FPC}
   Result := THashBobJenkins.GetHashValue(s);
   {$ELSE}
-  Result := BobJenkinsHash(s, Length(s), 0);
+  // Web port: hash what Delphi hashes, the UTF-16 text (its String), and pass the text itself:
+  // BobJenkinsHash takes untyped data, so passing s hashed the string variable's bytes
+  // (Docs/WebPort/trials/T2.md)
+  u := UnicodeString(s);
+  Result := BobJenkinsHash(PUnicodeChar(u)^, Length(u) * SizeOf(UnicodeChar), 0);
   {$ENDIF}
 end;
 

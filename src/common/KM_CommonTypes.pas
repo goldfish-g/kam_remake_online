@@ -65,7 +65,20 @@ type
   TCardinalEvent = procedure (aValue: Cardinal) of object;
 
   {$IFDEF FPC}
+  {$IF FPC_FULLVERSION >= 30301}
+  // Free Pascal 3.3.1 has function references, but does not declare these, which Delphi
+  // declares in System.SysUtils (web port, Docs/WebPort/trials/T1.md)
+  TProc = reference to procedure;
+  TProc<T> = reference to procedure(Arg1: T);
+  TProc<T1, T2> = reference to procedure(Arg1: T1; Arg2: T2);
+  TProc<T1, T2, T3> = reference to procedure(Arg1: T1; Arg2: T2; Arg3: T3);
+  TFunc<TResult> = reference to function: TResult;
+  TFunc<T, TResult> = reference to function(Arg1: T): TResult;
+  TFunc<T1, T2, TResult> = reference to function(Arg1: T1; Arg2: T2): TResult;
+  TPredicate<T> = reference to function(Arg1: T): Boolean;
+  {$ELSE}
   TProc = procedure;
+  {$IFEND}
   {$ENDIF}
 
   TKMAnimLoop = packed record

@@ -1997,6 +1997,7 @@ var
   posNext: TKMPoint;
   wCount, cCount, initialSize: Integer;
   W, C: TKMUnitArray;
+  posRound: TKMPoint;
 begin
   wCount := 0;
   cCount := 0;
@@ -2061,7 +2062,7 @@ begin
     if (aMaxRad = 1) and KMStepIsDiag(aLoc, posNext) then
       requiredMaxRad := 1.42; //Use diagonal radius sqrt(2) instead
 
-    var posRound := U.Position;
+    posRound := U.Position;
     if (not aTestDiagWalkable
         or CheckVertex(posRound, posNext))
       and InRange(KMLength(KMPointF(aLoc), U.PositionF), aMinRad, requiredMaxRad) //Unit's exact position must be close enough
@@ -4171,14 +4172,19 @@ end;
 function TKMTerrain.GetClosestTile(const aTargetLoc, aOriginLoc: TKMPoint; aPass: TKMTerrainPassability; aAcceptTargetLoc: Boolean; aNeedToFight: Boolean = False): TKMPoint;
 const
   TEST_DEPTH = 255;
+var
+  wcType: TKMWalkConnect;
+  walkConnectID: Byte;
+  I: Integer;
+  newTile: TKMPoint;
 begin
-  var wcType := wcWalk; // wcWalk is default
+  wcType := wcWalk; // wcWalk is default
   case aPass of
     tpWalkRoad: wcType := wcRoad;
     tpFish:     wcType := wcFish;
   end;
 
-  var walkConnectID := Land^[aOriginLoc.Y,aOriginLoc.X].WalkConnect[wcType]; //Store WalkConnect ID of origin
+  walkConnectID := Land^[aOriginLoc.Y,aOriginLoc.X].WalkConnect[wcType]; //Store WalkConnect ID of origin
 
   // If target is accessable then use it
   if aAcceptTargetLoc and CheckPassability(aTargetLoc, aPass) and (walkConnectID = Land^[aTargetLoc.Y,aTargetLoc.X].WalkConnect[wcType]) then
@@ -4186,9 +4192,9 @@ begin
 
   // If target is not accessable then choose a tile near to the target that is accessable
   // As we Cannot reach our destination we are "low priority" so do not choose a tile with another unit on it (don't bump important units)
-  for var I := 0 to TEST_DEPTH do
+  for I := 0 to TEST_DEPTH do
   begin
-    var newTile := GetPositionFromIndex(aTargetLoc, I);
+    newTile := GetPositionFromIndex(aTargetLoc, I);
 
     if not TileInMapCoords(newTile) then Continue;
 
@@ -4480,12 +4486,14 @@ end;
 
 // Flatten a list of points on mission init
 procedure TKMTerrain.FlattenTerrain(aLocList: TKMPointList);
+var
+  I: Integer;
 begin
   // Flatten terrain will extend fBoundsWC as necessary, which cannot be predicted due to EnsureWalkable effecting a larger area
   if not aLocList.GetBounds(fBoundsWC) then
     Exit;
 
-  for var I := 0 to aLocList.Count - 1 do
+  for I := 0 to aLocList.Count - 1 do
     FlattenTerrain(aLocList[I], False); // Rebuild the Walk Connect at the end, rather than every time
 
   // wcFish not affected by height
@@ -5221,6 +5229,83 @@ begin
 end;
 
 
+{$IF SizeOf(Pointer) = 8}
+{$IFNDEF FPC}{$POINTERMATH ON}{$ENDIF}
+// Web port (Docs/WebPort/trials/T2.md). Saves hold the tiles as raw records, laid out as the
+// official 32-bit build lays them out, with IsUnit (a unit's UID by then) in 4 bytes. With 8-byte
+// pointers the record is larger and the fields after IsUnit move, so a 64-bit build could not
+// read official saves, and wrote saves only it could read. It converts each row to the 32-bit
+// layout and back instead. The fields around IsUnit need at most 4-byte alignment, so the two
+// layouts differ only in IsUnit and in what follows it; the assertions fail if the record changes.
+type
+  TKMTileLayout32 = record
+    UnitOfs32, UnitOfs64: Integer; // IsUnit
+    TailOfs32, TailOfs64: Integer; // the fields after it
+    Size32: Integer;
+  end;
+
+function TileLayout32: TKMTileLayout32;
+var
+  T: TKMTerrainTile;
+  base: PByte;
+  ownerEnd, lastEnd: Integer;
+begin
+  base := @T;
+  ownerEnd := PByte(@T.TileOwner) - base + SizeOf(T.TileOwner); // the field before IsUnit
+  lastEnd := PByte(@T.WalkConnect) - base + SizeOf(T.WalkConnect); // the last field
+  Result.UnitOfs32 := (ownerEnd + 3) and not 3;
+  Result.UnitOfs64 := PByte(@T.IsUnit) - base;
+  Result.TailOfs32 := Result.UnitOfs32 + 4;
+  Result.TailOfs64 := Result.UnitOfs64 + SizeOf(Pointer);
+  Result.Size32 := (Result.TailOfs32 + lastEnd - Result.TailOfs64 + 3) and not 3;
+  Assert((Result.UnitOfs64 = (ownerEnd + 7) and not 7)
+     and (PByte(@T.IsVertexUnit) - base = Result.TailOfs64)
+     and (SizeOf(T) = (lastEnd + 7) and not 7), 'TKMTerrainTile changed: update TileLayout32');
+end;
+
+procedure WriteTilesIn32BitLayout(aStream: TKMemoryStream; aFirst: Pointer; aCount: Integer);
+var
+  L: TKMTileLayout32;
+  buf: TBytes;
+  K: Integer;
+  src, dst: PByte;
+begin
+  L := TileLayout32;
+  SetLength(buf, L.Size32 * aCount); // zero-filled, so padding is saved as zeroes
+  for K := 0 to aCount - 1 do
+  begin
+    src := PByte(aFirst) + K * SizeOf(TKMTerrainTile);
+    dst := @buf[K * L.Size32];
+    Move(src^, dst^, L.UnitOfs32);
+    PInteger(dst + L.UnitOfs32)^ := Integer(NativeInt(PPointer(src + L.UnitOfs64)^));
+    Move((src + L.TailOfs64)^, (dst + L.TailOfs32)^, L.Size32 - L.TailOfs32);
+  end;
+  aStream.Write(buf[0], Length(buf));
+end;
+
+procedure ReadTilesIn32BitLayout(aStream: TKMemoryStream; aFirst: Pointer; aCount: Integer);
+var
+  L: TKMTileLayout32;
+  buf: TBytes;
+  K: Integer;
+  src, dst: PByte;
+begin
+  L := TileLayout32;
+  SetLength(buf, L.Size32 * aCount);
+  aStream.Read(buf[0], Length(buf));
+  for K := 0 to aCount - 1 do
+  begin
+    src := @buf[K * L.Size32];
+    dst := PByte(aFirst) + K * SizeOf(TKMTerrainTile);
+    FillChar(dst^, SizeOf(TKMTerrainTile), 0);
+    Move(src^, dst^, L.UnitOfs32);
+    PPointer(dst + L.UnitOfs64)^ := Pointer(NativeInt(PInteger(src + L.UnitOfs32)^)); // a UID until SyncLoad
+    Move((src + L.TailOfs32)^, (dst + L.TailOfs64)^, L.Size32 - L.TailOfs32);
+  end;
+end;
+{$IFEND}
+
+
 procedure TKMTerrain.Save(SaveStream: TKMemoryStream);
 var
   I, K, L: Integer;
@@ -5277,7 +5362,11 @@ begin
       end;
 
     for I := 1 to fMapY do
+      {$IF SizeOf(Pointer) = 8}
+      WriteTilesIn32BitLayout(SaveStream, @Land^[I,1], fMapX); // Web port, see the procedure
+      {$ELSE}
       SaveStream.Write(Land[I,1], SizeOf(Land^[I,1]) * fMapX);
+      {$IFEND}
 
     // Restore unit pointers
     for I := 1 to fMapY do
@@ -5300,7 +5389,11 @@ begin
   FallingTrees.LoadFromStream(LoadStream);
 
   for I := 1 to fMapY do
+    {$IF SizeOf(Pointer) = 8}
+    ReadTilesIn32BitLayout(LoadStream, @Land^[I,1], fMapX); // Web port, see the procedure
+    {$ELSE}
     LoadStream.Read(Land[I,1], SizeOf(Land^[I,1]) * fMapX);
+    {$IFEND}
 
   for I := 1 to fMapY do
     for J := 1 to fMapX do

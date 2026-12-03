@@ -100,6 +100,7 @@ implementation
 uses
   {$IFDEF WDC}IOUtils,{$ENDIF}
   Classes, SysUtils,
+  {$IFDEF KMR_WEB}KM_WebThreads,{$ENDIF}
   KM_FileIO,
   KM_Defaults, KM_CommonUtils;
 
@@ -109,7 +110,7 @@ const
 
 type
   // New thread, in which old logs are deleted (used internally)
-  TKMOldLogsDeleter = class(TThread)
+  TKMOldLogsDeleter = class({$IFDEF KMR_WEB}TKMInlineThread{$ELSE}TThread{$ENDIF})
   private
     fPathToLogs: UnicodeString;
     fDeleteWhenOlderThanDays: Integer;
@@ -386,7 +387,7 @@ begin
                     FormatDateTime('hh:nn:ss.zzz', dtNow),
                     TimeSince(fFirstTick) / 1000,
                     TimeSince(fPreviousTick),
-                    TThread.CurrentThread.ThreadID,
+                    NativeUInt(TThread.CurrentThread.ThreadID), // a pointer on some targets (WASI), which %d rejects
                     aText]);
 
     if not FileExists(fLogPath) then

@@ -96,6 +96,11 @@ type
     function AddOrFindChild(const aChildNodeName: string): TKMXmlNode;
     function HasAttribute(const AttrName: String): Boolean; {$IFDEF WDC}reintroduce;{$ENDIF}
     function HasChild(const Name: String): Boolean; {$IFDEF WDC}reintroduce;{$ENDIF}
+    {$IFDEF FPC}
+    procedure Clear; // Xml.VerySimple's TXmlNode has it; the DOM does not
+    // Xml.VerySimple's SetAttribute takes any simple value; the DOM's takes only a string
+    procedure SetAttribute(const aName: string; const aValue: TKMSimpleVariant); reintroduce; overload;
+    {$ENDIF}
     property Attributes[const AttrName: String]: TKMSimpleVariant read GetAttrib write SetAttrib;
     property ChildsCount: Integer read GetChildsCount;
     property Childs[const aIndex: Integer]: TKMXmlNode read GetChild;
@@ -116,6 +121,11 @@ begin
   //todo -cPractical: This code works not as expected. Review and fix
   // On FPC this does not compile at all, since there's no TFormatSettings.Create(string) at all
   FDateFormat := TFormatSettings.Create('dd/mm/yyyy');
+  {$ENDIF}
+  {$IFDEF FPC}
+  // 'dd/mm/yyyy' is not a locale name, so Delphi falls back to the user's locale; this is
+  // Free Pascal's equivalent. Without it the format stays all zeroes.
+  FDateFormat := DefaultFormatSettings;
   {$ENDIF}
 end;
 
@@ -175,7 +185,11 @@ begin
     // When no file exists we create an empty XML and let caller handle it
     // e.g. by reading default values from it
     if FileExists(aFilename) then
+    begin
+      // ReadXMLFile creates a new document
+      FreeAndNil(fDocument);
       ReadXMLFile(fDocument, aFilename);
+    end;
   {$ENDIF}
 
   // Set document Version and Encoding again
@@ -190,11 +204,17 @@ begin
       fRoot := TKMXmlNode(fDocument.ChildNodes.Add(aRoot));
   {$ENDIF}
   {$IFDEF FPC}
-    fRoot := TKMXmlNode(fDocument.DocumentElement.FindNode(aRoot));
+    // The root is the document element itself, not one of its children
+    fRoot := nil;
+    if (fDocument.DocumentElement <> nil) and (fDocument.DocumentElement.NodeName = aRoot) then
+      fRoot := TKMXmlNode(fDocument.DocumentElement);
 
     // Create root if it's missing, so that XML could be processed and default parameters created
     if fRoot = nil then
     begin
+      // A DOM document has a single top element: one with another name is replaced
+      if fDocument.DocumentElement <> nil then
+        fDocument.DocumentElement.Free;
       fRoot := TKMXmlNode(fDocument.CreateElement(aRoot));
       fDocument.AppendChild(fRoot);
     end;
@@ -216,32 +236,60 @@ end;
 
 
 function TKMXmlDocument.GetText: String;
+{$IFDEF FPC}
+var
+  ss: TStringStream;
+{$ENDIF}
 begin
   {$IFDEF WDC}
   Result := fDocument.Xml;
   {$ENDIF}
   {$IFDEF FPC}
-  // Not implemented
+  ss := TStringStream.Create('');
+  try
+    WriteXMLFile(fDocument, ss);
+    Result := ss.DataString;
+  finally
+    ss.Free;
+  end;
   {$ENDIF}
 end;
 
 
 procedure TKMXmlDocument.SetText(const aText: string);
+{$IFDEF FPC}
+var
+  ss: TStringStream;
+{$ENDIF}
 begin
   {$IFDEF WDC}
   fDocument.Xml := aText;
   {$ENDIF}
   {$IFDEF FPC}
-  // Not implemented
+  ss := TStringStream.Create(aText);
+  try
+    // ReadXMLFile creates a new document, so the root has to be found again
+    FreeAndNil(fDocument);
+    ReadXMLFile(fDocument, ss);
+    fRoot := TKMXmlNode(fDocument.DocumentElement);
+  finally
+    ss.Free;
+  end;
   {$ENDIF}
 end;
 
 
 { TKMXmlNode }
+// Under FPC the nodes are plain DOM elements, typecast to TKMXmlNode. That works because
+// TKMXmlNode adds no fields and no virtual methods.
 function TKMXmlNode.AddChild(const Name: String): TKMXmlNode;
 begin
   {$IFDEF WDC}
   Result := TKMXmlNode(inherited AddChild(Name));
+  {$ENDIF}
+  {$IFDEF FPC}
+  Result := TKMXmlNode(OwnerDocument.CreateElement(Name));
+  AppendChild(Result);
   {$ENDIF}
 end;
 
@@ -250,6 +298,9 @@ function TKMXmlNode.FindNode(const Name: String): TKMXmlNode;
 begin
   {$IFDEF WDC}
   Result := TKMXmlNode(ChildNodes.Find(Name));
+  {$ENDIF}
+  {$IFDEF FPC}
+  Result := TKMXmlNode(inherited FindNode(Name));
   {$ENDIF}
 end;
 
@@ -269,6 +320,9 @@ begin
   {$IFDEF WDC}
   Result := inherited HasAttribute(AttrName);
   {$ENDIF}
+  {$IFDEF FPC}
+  Result := inherited HasAttribute(AttrName);
+  {$ENDIF}
 end;
 
 
@@ -276,6 +330,9 @@ function TKMXmlNode.HasChild(const Name: String): Boolean;
 begin
   {$IFDEF WDC}
   Result := inherited HasChild(Name);
+  {$ENDIF}
+  {$IFDEF FPC}
+  Result := FindNode(Name) <> nil;
   {$ENDIF}
 end;
 
@@ -290,6 +347,10 @@ begin
   sv := inherited GetAttr(AttrName);
   Result.fValue := sv.AsString;
   {$ENDIF}
+  {$IFDEF FPC}
+  // A missing attribute reads as an empty string, as in Xml.VerySimple
+  Result.fValue := GetAttribute(AttrName);
+  {$ENDIF}
 end;
 
 
@@ -298,23 +359,84 @@ begin
   {$IFDEF WDC}
   inherited SetAttr(AttrName, AttrValue.ToSimpleVariant);
   {$ENDIF}
+  {$IFDEF FPC}
+  SetAttribute(AttrName, AttrValue.fValue);
+  {$ENDIF}
 end;
 
 
+// Element children only: the DOM may also hold text and whitespace nodes
 function TKMXmlNode.GetChildsCount: Integer;
+{$IFDEF FPC}
+var
+  node: TDOMNode;
+{$ENDIF}
 begin
   {$IFDEF WDC}
   Result := ChildNodes.Count;
+  {$ENDIF}
+  {$IFDEF FPC}
+  Result := 0;
+  node := FirstChild;
+  while node <> nil do
+  begin
+    if node.NodeType = ELEMENT_NODE then
+      Inc(Result);
+    node := node.NextSibling;
+  end;
   {$ENDIF}
 end;
 
 
 function TKMXmlNode.GetChild(const aIndex: Integer): TKMXmlNode;
+{$IFDEF FPC}
+var
+  node: TDOMNode;
+  I: Integer;
+{$ENDIF}
 begin
   {$IFDEF WDC}
   Result := TKMXmlNode(ChildNodes[aIndex]);
   {$ENDIF}
+  {$IFDEF FPC}
+  Result := nil;
+  I := 0;
+  node := FirstChild;
+  while node <> nil do
+  begin
+    if node.NodeType = ELEMENT_NODE then
+    begin
+      if I = aIndex then
+        Exit(TKMXmlNode(node));
+      Inc(I);
+    end;
+    node := node.NextSibling;
+  end;
+  {$ENDIF}
 end;
+
+
+{$IFDEF FPC}
+// As TXmlNode.Clear in Xml.VerySimple: children, text and attributes all go
+procedure TKMXmlNode.Clear;
+var
+  attrs: TDOMNamedNodeMap;
+begin
+  // A node's destructor detaches it from its parent
+  while FirstChild <> nil do
+    FirstChild.Free;
+
+  attrs := TDOMElement(Self).Attributes;
+  while attrs.Length > 0 do
+    RemoveAttributeNode(TDOMAttr(attrs[0])).Free;
+end;
+
+
+procedure TKMXmlNode.SetAttribute(const aName: string; const aValue: TKMSimpleVariant);
+begin
+  inherited SetAttribute(aName, aValue.fValue);
+end;
+{$ENDIF}
 
 
 { ToSimpleVariant}
@@ -433,6 +555,9 @@ var
 begin
   {$IFDEF WDC}
   fs := TFormatSettings.Create;
+  {$ENDIF}
+  {$IFDEF FPC}
+  fs := DefaultFormatSettings; // otherwise every other field is uninitialised
   {$ENDIF}
   fs.DecimalSeparator := '.';
 

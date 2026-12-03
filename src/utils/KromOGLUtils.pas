@@ -1,5 +1,8 @@
 unit KromOGLUtils;
 {$I KaM_Remake.inc}
+{$IFDEF KMR_WEB}
+  {$I KromOGLUtils.web.inc} // the web build's version of this unit, in src/web
+{$ELSE}
 interface
 uses
   dglOpenGL,
@@ -283,4 +286,5 @@ begin
 end;
 
 
+{$ENDIF}
 end.

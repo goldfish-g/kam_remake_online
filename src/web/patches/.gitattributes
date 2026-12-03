@@ -1,0 +1,2 @@
+# Patches must keep their bytes: the files they patch use Windows line endings.
+*.patch -text

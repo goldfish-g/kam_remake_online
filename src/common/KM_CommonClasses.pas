@@ -586,17 +586,13 @@ var
   Encoding: TBase64Encoding;
 begin
   Result := '';
-  {$IFDEF WDC}
+  // Web port: Free Pascal 3.3.1 has System.NetEncoding too; campaign script data needs this
   Encoding := TBase64Encoding.Create(0);
   try
     Result := Encoding.EncodeBytesToString(Memory, Size);
   finally
     Encoding.Free;
   end;
-  {$ENDIF}
-  {$IFDEF FPC}
-  // Not supported yet (no support was needed yet)
-  {$ENDIF}
 end;
 
 
@@ -616,13 +612,11 @@ end;
 
 
 procedure TKMemoryStream.LoadFromBase64(aBase64: string);
-{$IFDEF WDC}
 var
   Bytes: TBytes;
   Encoding: TBase64Encoding;
-{$ENDIF}
 begin
-  {$IFDEF WDC}
+  // Web port: as in ToBase64, both compilers run this
   Encoding := TBase64Encoding.Create(0);
   try
     Bytes := Encoding.DecodeStringToBytes(aBase64);
@@ -631,10 +625,6 @@ begin
   finally
     Encoding.Free;
   end;
-  {$ENDIF}
-  {$IFDEF FPC}
-  // Not supported yet (no support was needed yet)
-  {$ENDIF}
 end;
 
 

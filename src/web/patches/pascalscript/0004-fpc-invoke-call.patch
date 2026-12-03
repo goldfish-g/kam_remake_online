@@ -1,0 +1,344 @@
+The RTTI call path of PascalScript for Free Pascal, which the WebAssembly build uses for every
+call from a script into the game (web port, Docs/WebPort/trials/T2.md). Applied by tools/build.sh
+after patch 0003; the submodule itself is not changed.
+
+InvokeCall.inc
+ - Under Free Pascal, TPSExec.InnerfuseCall is a version of its own; Delphi's is unchanged. The
+   Delphi version does not compile under Free Pascal, and it looks up declared types with
+   TRttiContext.GetTypes, which Free Pascal does not offer.
+ - The call goes straight to Free Pascal's function call manager, the procedure Rtti.Invoke ends
+   in, with each argument a pointer to the script's own data and the result written into a
+   buffer. Through Rtti.Invoke and TValue, a scripted map on WebAssembly spent over a third of
+   its time initialising and finalising TValue records (Crystalline Falls: 37.6% of the profile).
+ - Dynamic-array results come back through an array type with the same element type: arrays of
+   1-, 2-, 4- and 8-byte integers, Single, Double, AnsiString and UnicodeString, which covers the
+   game's TIntegerArray and TAnsiStringArray. Before, such calls failed with "Could not call
+   proc" (seen with States.PlayerGetAllUnits).
+ - Record, static-array and large set results come back, on wasm32, through a hidden pointer to
+   the caller's buffer, into which the function writes its own result. A buffer type that comes
+   back the same way and is at least as large serves: a record of 65 or 4097 bytes, or a set of
+   Byte. Before, a record result failed with "Could not call proc", and for a set of more than 4
+   bytes the function was not called at all while the call reported success. Shipped maps call
+   such functions often: Utils.KMPoint, States.AIStartPosition, HousePosition and UnitPosition
+   return TKMPoint, States.AIDefencePositionGetByIndex a record, States.AAIAttackHouseTypesGet a
+   set. A record of one field of 1, 2, 4 or 8 bytes may come back by value: still not supported.
+ - Open-array arguments by value are built with CreateOpenArray and freed with DestroyOpenArray
+   after the call, as the native x86 and x64 paths do. For an array of const the script's own
+   array is not TVarRec records, so the game raised "Unexpected type" (seen with
+   Actions.OverlayTextAppendFormatted).
+ - A routine without Self gets the static flag also when it returns nothing; the Delphi version
+   passes the flag only along with a result type.
+
+--- a/Source/InvokeCall.inc
++++ b/Source/InvokeCall.inc
+@@ -1,3 +1,305 @@
++{$IFDEF FPC}
++// KaM Remake web port (Docs/WebPort/trials/T2.md): the RTTI call path under Free Pascal, which
++// the WebAssembly build uses. The Delphi version below does not compile under Free Pascal and
++// looks up declared types with TRttiContext.GetTypes, which Free Pascal does not offer.
++//
++// This version hands the call straight to Free Pascal's function call manager, the procedure
++// Rtti.Invoke ends in, with each argument given as a pointer to the script's own data and the
++// result written into a buffer. Going through Rtti.Invoke and TValue instead spent over a third
++// of a scripted map's time on WebAssembly initialising and finalising TValue records.
++//
++// Results whose declared type cannot be looked up are received through a stand-in of the same
++// kind: a dynamic array with the same element type (every dynamic array comes back the same
++// way), and for records, static arrays and sets of more than 4 bytes a type that also comes
++// back through a hidden pointer to the caller's buffer and is at least as large (the function
++// writes its own result there). Open-array arguments are built with CreateOpenArray, as the
++// native x86 and x64 paths do: for an array of const the script's own array is not TVarRec
++// records. A record of one field of 1, 2, 4 or 8 bytes may come back by value: not supported.
++type
++  TPSInvokeByteArray = array of Byte;
++  TPSInvokeWordArray = array of Word;
++  TPSInvokeLongintArray = array of Longint;
++  TPSInvokeInt64Array = array of Int64;
++  TPSInvokeSingleArray = array of Single;
++  TPSInvokeDoubleArray = array of Double;
++  TPSInvokeAnsiStringArray = array of tbtString;
++  TPSInvokeUnicodeStringArray = array of tbtUnicodeString;
++  TPSInvokeResultBuffer64 = record
++    Data: array [0..63] of Byte;
++    Spare: Byte; // a second field: a record of one field of 1, 2, 4 or 8 bytes comes back by value
++  end;
++  TPSInvokeResultBuffer4K = record
++    Data: array [0..4095] of Byte;
++    Spare: Byte;
++  end;
++  TPSInvokeLargeSet = set of Byte; // 32 bytes, the largest set
++
++function PSDynArrayResultType(aArrayType: TPSTypeRec): PTypeInfo;
++begin
++  case TPSTypeRec_Array(aArrayType).ArrayType.BaseType of
++    btU8, btS8:      Result := TypeInfo(TPSInvokeByteArray);
++    btU16, btS16:    Result := TypeInfo(TPSInvokeWordArray);
++    btU32, btS32:    Result := TypeInfo(TPSInvokeLongintArray);
++    {$IFNDEF PS_NOINT64}
++    btS64:           Result := TypeInfo(TPSInvokeInt64Array);
++    {$ENDIF}
++    btSingle:        Result := TypeInfo(TPSInvokeSingleArray);
++    btDouble:        Result := TypeInfo(TPSInvokeDoubleArray);
++    btString:        Result := TypeInfo(TPSInvokeAnsiStringArray);
++    btUnicodeString: Result := TypeInfo(TPSInvokeUnicodeStringArray);
++  else
++    Result := nil; // arrays of records, sets, arrays and the rest: not supported
++  end;
++end;
++
++function TPSExec.InnerfuseCall(_Self, Address: Pointer; CallingConv: TPSCallingConvention; Params: TPSList; res: PPSVariantIFC): Boolean;
++var
++  SysCalConv: TCallConv;
++  Mgr: TFunctionCallManager;
++  Flags: TFunctionCallFlags;
++  Args: TFunctionCallParameterArray;
++  ArgCount: Integer;
++  Slots: array of Int64; // values made up for the call: pointers, an open array's high bound
++  OpenArrays: array of POpenArray;
++  OA: POpenArray;
++  fvar: PPSVariantIFC;
++  I: Integer;
++  ResType: PTypeInfo;
++  ResBuf: array [0..3] of Int64; // results of up to 32 bytes, zero-filled as managed ones expect
++  ResData: Pointer;
++  BigBuf: Pointer;
++  BigSize: Integer;
++
++  // aData points at the value; for a managed type, at the variable holding it
++  procedure AddArg(aData: Pointer; aType: PTypeInfo; aSize: SizeInt);
++  begin
++    Args[ArgCount].ValueRef := aData;
++    Args[ArgCount].ValueSize := aSize;
++    Args[ArgCount].Info.ParamType := aType;
++    Args[ArgCount].Info.ParamFlags := [];
++    Args[ArgCount].Info.ParaLocs := nil;
++    Inc(ArgCount);
++  end;
++
++  procedure AddPointer(aValue: Pointer);
++  begin
++    Slots[ArgCount] := PtrUInt(aValue);
++    AddArg(@Slots[ArgCount], TypeInfo(Pointer), SizeOf(Pointer));
++  end;
++
++begin
++  Result := False;
++  case CallingConv of
++    cdRegister : SysCalConv := ccReg;
++    cdPascal : SysCalConv := ccPascal;
++    cdCdecl : SysCalConv := ccCdecl;
++    cdStdCall : SysCalConv := ccStdCall;
++    cdSafeCall : SysCalConv := ccSafeCall;
++  else
++    SysCalConv := ccReg;
++  end;
++  GetFunctionCallManager(SysCalConv, Mgr);
++  if not Assigned(Mgr.Invoke) then
++    Exit;
++
++  SetLength(Args, Params.Count * 2 + 1); // an open array takes two, Self one
++  SetLength(Slots, Length(Args));
++  ArgCount := 0;
++  OpenArrays := nil;
++  ResType := nil;
++  ResData := @ResBuf[0];
++  FillChar(ResBuf, SizeOf(ResBuf), 0);
++  BigBuf := nil;
++  try
++    if _Self <> nil then
++    begin
++      {$IFDEF CPUX86}
++      if CallingConv <> cdPascal then
++      {$ENDIF CPUX86}
++        AddPointer(_Self);
++    end;
++
++    for I := 0 to Params.Count - 1 do
++    begin
++      fvar := Params[I];
++      if fvar = nil then
++        Exit;
++
++      if fvar.varparam then
++      begin
++        case fvar.aType.BaseType of
++          btArray, btVariant, btSet, btStaticArray, btRecord, btInterface, btClass, {$IFNDEF PS_NOWIDESTRING} btWideString, btWideChar, {$ENDIF}
++          btU8, btS8, btU16, btS16, btU32, btS32, btSingle, btDouble, btExtended, btString, btPChar, btChar, btCurrency,
++          btUnicodeString
++          {$IFNDEF PS_NOINT64}, bts64{$ENDIF}:
++            AddPointer(fvar.dta);
++        else
++          Exit;
++        end;
++      end
++      else
++      begin
++        case fvar.aType.BaseType of
++          btString:        AddArg(fvar.dta, TypeInfo(tbtString), SizeOf(Pointer));
++          {$IFNDEF PS_NOWIDESTRING}
++          btUnicodeString: AddArg(fvar.dta, TypeInfo(tbtUnicodeString), SizeOf(Pointer));
++          btWideString:    AddArg(fvar.dta, TypeInfo(tbtWideString), SizeOf(Pointer));
++          {$ENDIF}
++          btU8, btS8:      AddArg(fvar.dta, TypeInfo(Byte), SizeOf(Byte));
++          btU16, btS16:    AddArg(fvar.dta, TypeInfo(Word), SizeOf(Word));
++          btU32, btS32:    AddArg(fvar.dta, TypeInfo(Cardinal), SizeOf(Cardinal));
++          {$IFNDEF PS_NOINT64}
++          bts64:           AddArg(fvar.dta, TypeInfo(Int64), SizeOf(Int64));
++          {$ENDIF}
++          btSingle:        AddArg(fvar.dta, TypeInfo(Single), SizeOf(Single));
++          btDouble:        AddArg(fvar.dta, TypeInfo(Double), SizeOf(Double));
++          btExtended:      AddArg(fvar.dta, TypeInfo(Extended), SizeOf(Extended));
++          btPChar:         AddArg(fvar.dta, TypeInfo(PChar), SizeOf(PChar));
++          btChar:          AddArg(fvar.dta, TypeInfo(Char), SizeOf(Char));
++          btClass:         AddArg(fvar.dta, TypeInfo(TObject), SizeOf(TObject));
++          btVariant:       AddArg(fvar.dta, TypeInfo(Variant), SizeOf(Variant));
++          btRecord,
++          btStaticArray:   AddPointer(fvar.dta);
++          btArray:
++            if Copy(fvar.aType.ExportName, 1, 10) = '!OPENARRAY' then
++            begin
++              // The data and the high bound, freed after the call
++              OA := CreateOpenArray(False, Self, fvar);
++              if OA = nil then
++                Exit;
++              OpenArrays := OpenArrays + [OA];
++              AddPointer(OA^.Data);
++              Slots[ArgCount] := OA^.ItemCount - 1;
++              AddArg(@Slots[ArgCount], TypeInfo(Integer), SizeOf(Integer));
++            end
++            else
++              AddPointer(fvar.dta);
++          btSet:
++            case TPSTypeRec_Set(fvar.aType).aByteSize of
++              1:    AddArg(fvar.dta, TypeInfo(Byte), SizeOf(Byte));
++              2:    AddArg(fvar.dta, TypeInfo(Word), SizeOf(Word));
++              3, 4: AddArg(fvar.dta, TypeInfo(Cardinal), SizeOf(Cardinal));
++            else
++              AddPointer(fvar.dta);
++            end;
++        else
++          Exit;
++        end;
++      end;
++    end;
++
++    {$IFDEF CPUX86}
++    if (_Self <> nil) and (CallingConv = cdPascal) then
++      AddPointer(_Self);
++    {$ENDIF CPUX86}
++
++    if res <> nil then
++    begin
++      case res.aType.BaseType of
++        btString:        ResType := TypeInfo(tbtString);
++        {$IFNDEF PS_NOWIDESTRING}
++        btUnicodeString: ResType := TypeInfo(tbtUnicodeString);
++        btWideString:    ResType := TypeInfo(tbtWideString);
++        {$ENDIF}
++        btU8, btS8:      ResType := TypeInfo(Byte);
++        btU16, btS16:    ResType := TypeInfo(Word);
++        btU32, btS32:    ResType := TypeInfo(Cardinal);
++        {$IFNDEF PS_NOINT64}
++        bts64:           ResType := TypeInfo(Int64);
++        {$ENDIF}
++        btSingle:        ResType := TypeInfo(Single);
++        btDouble:        ResType := TypeInfo(Double);
++        btExtended:      ResType := TypeInfo(Extended);
++        btPChar:         ResType := TypeInfo(PChar);
++        btChar:          ResType := TypeInfo(Char);
++        btClass:         ResType := TypeInfo(TObject);
++        btVariant:       ResType := TypeInfo(Variant);
++        btSet:
++          case TPSTypeRec_Set(res.aType).aByteSize of
++            1:    ResType := TypeInfo(Byte);
++            2:    ResType := TypeInfo(Word);
++            3, 4: ResType := TypeInfo(Cardinal);
++          else
++            ResType := TypeInfo(TPSInvokeLargeSet);
++          end;
++        btArray:
++          ResType := PSDynArrayResultType(res.aType);
++        btRecord, btStaticArray:
++          begin
++            if (res.aType.BaseType = btRecord) and (TPSTypeRec_Record(res.aType).FieldTypes.Count = 1)
++              and (res.aType.RealSize in [1, 2, 4, 8]) then
++              Exit;
++            if res.aType.RealSize <= SizeOf(TPSInvokeResultBuffer64) then
++            begin
++              ResType := TypeInfo(TPSInvokeResultBuffer64);
++              BigSize := SizeOf(TPSInvokeResultBuffer64);
++            end
++            else
++            if res.aType.RealSize <= SizeOf(TPSInvokeResultBuffer4K) then
++            begin
++              ResType := TypeInfo(TPSInvokeResultBuffer4K);
++              BigSize := SizeOf(TPSInvokeResultBuffer4K);
++            end;
++            if ResType <> nil then
++            begin
++              BigBuf := AllocMem(BigSize); // zero-filled
++              ResData := BigBuf;
++            end;
++          end;
++      end;
++      if ResType = nil then
++        Exit;
++    end;
++
++    SetLength(Args, ArgCount);
++    Flags := [];
++    if _Self = nil then
++      Include(Flags, fcfStatic);
++    Mgr.Invoke(Address, Args, SysCalConv, ResType, ResData, Flags);
++
++    if res <> nil then
++      case res.aType.BaseType of
++        btString:        tbtString(res.dta^) := tbtString(ResData^);
++        {$IFNDEF PS_NOWIDESTRING}
++        btUnicodeString: tbtUnicodeString(res.dta^) := tbtUnicodeString(ResData^);
++        btWideString:    tbtWideString(res.dta^) := tbtWideString(ResData^);
++        {$ENDIF}
++        btU8, btS8:      PByte(res.dta)^ := PByte(ResData)^;
++        btU16, btS16:    PWord(res.dta)^ := PWord(ResData)^;
++        btU32, btS32:    PCardinal(res.dta)^ := PCardinal(ResData)^;
++        {$IFNDEF PS_NOINT64}
++        bts64:           PInt64(res.dta)^ := PInt64(ResData)^;
++        {$ENDIF}
++        btSingle:        PSingle(res.dta)^ := PSingle(ResData)^;
++        btDouble:        PDouble(res.dta)^ := PDouble(ResData)^;
++        btExtended:      PExtended(res.dta)^ := PExtended(ResData)^;
++        btPChar,
++        btClass:         PPointer(res.dta)^ := PPointer(ResData)^;
++        btChar:          PChar(res.dta)^ := PChar(ResData)^;
++        btVariant:       PVariant(res.dta)^ := PVariant(ResData)^;
++        btSet:           Move(ResData^, res.dta^, TPSTypeRec_Set(res.aType).aByteSize);
++        btArray,
++        btRecord:        CopyArrayContents(res.dta, ResData, 1, res.aType);
++        btStaticArray:   CopyArrayContents(res.dta, ResData, TPSTypeRec_StaticArray(res.aType).Size,
++                           TPSTypeRec_StaticArray(res.aType).ArrayType);
++      end;
++
++    Result := True;
++  finally
++    // Release what the function stored in the buffer; the script's variable holds its own copy
++    if BigBuf <> nil then
++    begin
++      FinalizeVariant(BigBuf, res.aType);
++      FreeMem(BigBuf);
++    end
++    else
++    if ResType <> nil then
++      FinalizeArray(ResData, ResType, 1);
++    for I := High(OpenArrays) downto 0 do
++      DestroyOpenArray(Self, OpenArrays[I]);
++  end;
++end;
++{$ELSE}
+ function TPSExec.InnerfuseCall(_Self, Address: Pointer; CallingConv: TPSCallingConvention; Params: TPSList; res: PPSVariantIFC): Boolean;
+ var SysCalConv : TCallConv;
+     Args: TArray<TValue>;
+@@ -212,3 +514,4 @@
+ 
+   Result := True;
+ end;
++{$ENDIF}

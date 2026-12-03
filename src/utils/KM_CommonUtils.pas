@@ -1893,25 +1893,32 @@ end;
 
 
 {$IFDEF FPC}
+// Web port: behaves as Delphi's SplitString in the branch above, which scripts reach through
+// Actions.MapTilesArraySetF and MapTilesArraySetS: each character of aDelimiters is a delimiter, and
+// an empty string gives no items (Docs/WebPort/trials/T2.md)
 function StrSplitA(const aStr, aDelimiters: string): TAnsiStringArray;
 var
-  I: integer;
-  PosDel: integer;
-  CopyOfText: string;
+  I, K, start: Integer;
 begin
-  CopyOfText := aStr;
-  i := 0;
-  SetLength(Result, 1);
-  PosDel := Pos(aDelimiters, aStr);
-  while PosDel > 0 do
+  Result := nil;
+  if aStr = '' then Exit;
+
+  K := 1;
+  for I := 1 to Length(aStr) do
+    if Pos(aStr[I], aDelimiters) > 0 then
+      Inc(K);
+  SetLength(Result, K);
+
+  K := 0;
+  start := 1;
+  for I := 1 to Length(aStr) do
+    if Pos(aStr[I], aDelimiters) > 0 then
     begin
-      Result[I] := Copy(CopyOfText, 1, PosDel - 1);
-      Delete(CopyOfText, 1, Length(Result[I]) + 1);
-      PosDel := Pos(aDelimiters, CopyOfText);
-      inc(I);
-      SetLength(Result, I + 1);
+      Result[K] := Copy(aStr, start, I - start);
+      Inc(K);
+      start := I + 1;
     end;
-  Result[I] := Copy(CopyOfText, 1, Length(CopyOfText));
+  Result[K] := Copy(aStr, start, Length(aStr) - start + 1);
 end;
 {$ENDIF}
 

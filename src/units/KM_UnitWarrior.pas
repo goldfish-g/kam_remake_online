@@ -289,7 +289,7 @@ end;
 //Order some food for troops
 procedure TKMUnitWarrior.OrderFood;
 begin
-  if (fCondition < (UNIT_MAX_CONDITION * TROOPS_FEED_MAX)) and not fRequestedFood then
+  if (fCondition < TROOPS_FEED_MAX_CONDITION) and not fRequestedFood then
   begin
     gHands[Owner].Deliveries.Queue.AddDemand(nil, Self, wtFood, 1, dtOnce, diHigh2);
     fRequestedFood := True;

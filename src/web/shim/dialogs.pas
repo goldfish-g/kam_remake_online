@@ -1,0 +1,77 @@
+unit Dialogs;
+{ Stand-in for the LCL's Dialogs (Docs/WebPort/DESIGN.md 2 and 18).
+  Nothing here blocks. A message goes to OnMessageDlg, which the platform layer sets; until
+  then it is written to standard error and the answer is the safest button offered. }
+{$MODE Delphi}{$H+}
+
+interface
+
+uses
+  Classes, Controls;
+
+type
+  TMsgDlgType = (mtWarning, mtError, mtInformation, mtConfirmation, mtCustom);
+  TMsgDlgBtn = (mbYes, mbNo, mbOK, mbCancel, mbAbort, mbRetry, mbIgnore, mbAll, mbNoToAll, mbYesToAll, mbHelp, mbClose);
+  TMsgDlgButtons = set of TMsgDlgBtn;
+
+  TMessageDlgHandler = function(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons): TModalResult;
+
+  // File dialogs have no web equivalent; Execute reports that nothing was chosen
+  TCommonFileDialog = class(TComponent)
+  private
+    fFileName, fFilter, fInitialDir, fTitle, fDefaultExt: string;
+  public
+    function Execute: Boolean;
+    property FileName: string read fFileName write fFileName;
+    property Filter: string read fFilter write fFilter;
+    property InitialDir: string read fInitialDir write fInitialDir;
+    property Title: string read fTitle write fTitle;
+    property DefaultExt: string read fDefaultExt write fDefaultExt;
+  end;
+  TOpenDialog = class(TCommonFileDialog);
+  TSaveDialog = class(TCommonFileDialog);
+
+var
+  OnMessageDlg: TMessageDlgHandler;
+
+function MessageDlg(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons; aHelpCtx: Longint): TModalResult;
+procedure ShowMessage(const aMsg: string);
+
+implementation
+
+uses
+  SysUtils;
+
+
+function TCommonFileDialog.Execute: Boolean;
+begin
+  Result := False;
+end;
+
+
+function DefaultHandler(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons): TModalResult;
+begin
+  WriteLn(StdErr, 'Dialog: ', aMsg);
+  // Prefer the answer that changes least
+  if mbOK in aButtons then Exit(mrOK);
+  if mbCancel in aButtons then Exit(mrCancel);
+  if mbNo in aButtons then Exit(mrNo);
+  Result := mrNone;
+end;
+
+
+function MessageDlg(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons; aHelpCtx: Longint): TModalResult;
+begin
+  if Assigned(OnMessageDlg) then
+    Result := OnMessageDlg(aMsg, aDlgType, aButtons)
+  else
+    Result := DefaultHandler(aMsg, aDlgType, aButtons);
+end;
+
+
+procedure ShowMessage(const aMsg: string);
+begin
+  MessageDlg(aMsg, mtInformation, [mbOK], 0);
+end;
+
+end.

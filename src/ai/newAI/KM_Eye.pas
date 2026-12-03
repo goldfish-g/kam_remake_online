@@ -1125,6 +1125,9 @@ begin
   Cnt := 0;
   for HT in SCANNED_HOUSES do
     Inc(Cnt, gHands[fOwner].Stats.GetHouseQty(HT));
+  // A managed result is not cleared on entry. With no such house the single point below is never
+  // written: clear first, so it is (0;0) every time rather than whatever the caller's variable held
+  SetLength(Result, 0);
   SetLength(Result, 1 + (Cnt-1) * Ord(aMultiplePoints));
 
   // Exit if we have 0 houses

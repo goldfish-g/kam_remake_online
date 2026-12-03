@@ -3,6 +3,7 @@ unit KM_Maps;
 interface
 uses
   Classes, SyncObjs,
+  {$IFDEF KMR_WEB}KM_WebThreads,{$ENDIF}
   KM_MapTypes,
   KM_CommonTypes, KM_CommonClasses, KM_Defaults, KM_Pics, KM_ResTexts, KM_Points;
 
@@ -214,7 +215,7 @@ type
   end;
 
 
-  TTCustomMapsScanner = class(TThread)
+  TTCustomMapsScanner = class({$IFDEF KMR_WEB}TKMInlineThread{$ELSE}TThread{$ENDIF})
   private
     fMapKinds: TKMMapKindSet;
     fOnComplete: TNotifyEvent;

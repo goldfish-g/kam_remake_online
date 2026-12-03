@@ -1,5 +1,8 @@
 unit KM_IoPNG;
 {$I KaM_Remake.inc}
+{$IFDEF KMR_WEB}
+  {$I KM_IoPNG.web.inc} // the web build's version of this unit, in src/web
+{$ELSE}
 interface
 uses
   KM_CommonTypes,
@@ -124,4 +127,5 @@ begin
 end;
 
 
+{$ENDIF}
 end.

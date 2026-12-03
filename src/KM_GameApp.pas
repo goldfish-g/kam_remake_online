@@ -728,11 +728,12 @@ const
   SAVE_SUFFIX_DEBUG = '_dbg';
 var
   loadError: String;
+  savegamePath, replayPath: String;
 begin
   // Note that when strings (i.e. aSavegamePath, aReplayPath) come from the game they are passed by a reference,
   // hence when the game is destroyed the strings are killed too. Hence we MUST! make a local copy.
-  var savegamePath := aSavegamePath;
-  var replayPath := aReplayPath;
+  savegamePath := aSavegamePath;
+  replayPath := aReplayPath;
 
   InstantiateGame(aGameMode);
 
@@ -771,11 +772,12 @@ procedure TKMGameApp.InstantiateGameFromScript(const aMissionFullFilePath, aGame
                                         aDifficulty: TKMMissionDifficulty = mdNone; aAIType: TKMAIType = aitNone);
 var
   loadError: String;
+  missionFullFilePath, gameName: String;
 begin
   // Note that when strings (i.e. aMissionFullFilePath, aGameName) come from the game they are passed by a reference,
   // hence when the game is destroyed the strings are killed too. Hence we MUST! make a local copy.
-  var missionFullFilePath := aMissionFullFilePath;
-  var gameName := aGameName;
+  missionFullFilePath := aMissionFullFilePath;
+  gameName := aGameName;
 
   InstantiateGame(aGameMode);
 
@@ -1407,7 +1409,7 @@ begin
 
   //Some PCs seem to change 8087CW randomly between events like Timers and OnMouse*,
   //so we need to set it right before we do game logic processing
-  Set8087CW($133F);
+  {$IFNDEF CPUWASM32}Set8087CW($133F);{$ENDIF} // no x87 control word on WebAssembly
 
   Inc(fGlobalTickCount);
   //Always update networking for auto reconnection and query timeouts

@@ -1,5 +1,8 @@
 unit KM_WorkerThread;
 {$I KaM_Remake.inc}
+{$IFDEF KMR_WEB}
+  {$I KM_WorkerThread.web.inc} // the web build's version of this unit, in src/web
+{$ELSE}
 interface
 uses
   Classes, SysUtils, Generics.Collections;
@@ -297,5 +300,6 @@ end;
 {$ENDIF}
 
 
+{$ENDIF}
 end.
 

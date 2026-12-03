@@ -11,7 +11,9 @@ uses
 
 
 const
-  FLOAT_PARAM_NONE = MaxSingle;
+  // MaxSingle written out: Free Pascal's Math.MaxSingle is 3.4028234664e+38, which a Single
+  // parameter rounds, so it never compared equal and every event got a float argument
+  FLOAT_PARAM_NONE = 340282346638528859811704183484516925440.0;
 
 type
   TKMScriptEntity = class
@@ -540,10 +542,28 @@ end;
 
 
 procedure TKMScriptEvents.CallEventProc(const aProc: TKMCustomEventHandler; const aIntParams: array of Integer; aFloatParam: Single);
+{$IFDEF FPC}
+var
+  I: Integer;
+  args: array of Pointer;
+{$ENDIF}
 begin
   if not MethodAssigned(aProc.Handler) then Exit;
 
   try
+    {$IFDEF FPC}
+    // No native call thunk under Free Pascal: call through PascalScript's portable entry
+    // (src/web/patches/pascalscript/0003-fpc-script-calls.patch)
+    if aFloatParam <> FLOAT_PARAM_NONE then
+      PSCallScriptMethod(aProc.Handler, [@aFloatParam])
+    else
+    begin
+      SetLength(args, Length(aIntParams));
+      for I := 0 to High(aIntParams) do
+        args[I] := @aIntParams[I];
+      PSCallScriptMethod(aProc.Handler, args);
+    end;
+    {$ELSE}
     if aFloatParam <> FLOAT_PARAM_NONE then
       TKMScriptEventProc1S(aProc.Handler)(aFloatParam)
     else
@@ -556,6 +576,7 @@ begin
       5: TKMScriptEventProc5I(aProc.Handler)(aIntParams[0], aIntParams[1], aIntParams[2], aIntParams[3], aIntParams[4]);
       else raise Exception.Create('Unexpected Length(aParams)');
     end;
+    {$ENDIF}
   except
     HandleScriptProcCallError('script event handler ''' + aProc.ProcName + '''');
   end;
@@ -934,6 +955,7 @@ procedure TKMScriptEvents.ProcGroupBeforeOrderSplit(aGroup: TKMUnitGroup; var aN
 var
   I: Integer;
   handler: TMethod;
+  {$IFDEF FPC}groupUID: Integer;{$ENDIF}
 begin
   {$IFDEF DBG_PERFLOG}
   gPerfLogs.SectionEnter(psScripting);
@@ -947,7 +969,12 @@ begin
         handler := fEventHandlers[evtGroupBeforeOrderSplit][I].Handler;
         if MethodAssigned(handler) then
           try
+            {$IFDEF FPC}
+            groupUID := aGroup.UID; // passed by address, so it needs a variable
+            PSCallScriptMethod(handler, [@groupUID, @aNewType, @aNewCnt, @aMixed]);
+            {$ELSE}
             TKMScriptBeforeOrderSplitEvent(handler)(aGroup.UID, aNewType, aNewCnt, aMixed);
+            {$ENDIF}
           except
             HandleScriptProcCallError('script event handler ''' + fEventHandlers[evtGroupBeforeOrderSplit][I].ProcName + '''');
           end;

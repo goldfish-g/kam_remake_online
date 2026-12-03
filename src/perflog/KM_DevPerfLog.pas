@@ -1,5 +1,8 @@
 unit KM_DevPerfLog;
 {$I KaM_Remake.inc}
+{$IFDEF KMR_WEB}
+  {$I KM_DevPerfLog.web.inc} // the web build's version of this unit, in src/web
+{$ELSE}
 interface
 uses
   Classes, Math, StrUtils, SysUtils,
@@ -401,4 +404,5 @@ begin
 end;
 
 
+{$ENDIF}
 end.

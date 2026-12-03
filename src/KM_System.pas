@@ -1,5 +1,8 @@
 unit KM_System;
 {$I KaM_Remake.inc}
+{$IFDEF KMR_WEB}
+  {$I KM_System.web.inc} // the web build's version of this unit, in src/web
+{$ELSE}
 interface
 uses
   {$IFDEF MSWindows} Windows, {$ENDIF}
@@ -241,4 +244,5 @@ begin
 end;
 
 
+{$ENDIF}
 end.

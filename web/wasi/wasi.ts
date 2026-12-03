@@ -159,6 +159,17 @@ export class Wasi {
     dv.setBigUint64(buf + 56, node.mtime, true); // ctim
   }
 
+  /** Passes on any unfinished last line of standard output and standard error. */
+  flush(): void {
+    for (const fd of [1, 2]) {
+      const open = this.fds.get(fd);
+      if (open && open.kind === 'stdio' && open.pending !== '') {
+        open.sink?.(open.pending);
+        open.pending = '';
+      }
+    }
+  }
+
   private emit(open: OpenStdio, text: string): void {
     open.pending += text;
     let nl = open.pending.indexOf('\n');

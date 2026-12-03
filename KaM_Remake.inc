@@ -28,6 +28,14 @@
   // Allow advanced records in Lazarus
   {$modeSwitch advancedRecords}
 
+  // Web port (Docs/WebPort/DESIGN.md 1.2): WebAssembly is neither Windows nor Unix. The code's
+  // platform branches come in Windows/Unix pairs, and the Unix ones are what the web build needs.
+  {$IFDEF KMR_WEB}
+    {$IFNDEF UNIX}{$DEFINE UNIX}{$ENDIF}
+    // OGG sounds are decoded by the browser, not by the native Vorbis library (DESIGN.md 8.1)
+    {$DEFINE NO_OGG_SOUND}
+  {$ENDIF}
+
   // Currently FPC does not define UNICODE define because in Delphi it means more than just a
   // default string type but a full RTL implementation : using Windows 'W' functions instead of 'A',
   // another class declarations(TStringStream for example).

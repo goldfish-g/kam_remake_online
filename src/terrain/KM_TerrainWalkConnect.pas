@@ -254,38 +254,62 @@ class procedure TKMTerrainWalkConnect.FloodFill(aWC: TKMWalkConnect; aPass: TKMT
 var
   areaId: Byte;
   Count: Integer;
+  // Tiles still to test. A fill used to recurse once per tile, so one large area nested as many
+  // calls as it has tiles; in a browser that exhausts the engine's call stack (Docs/WebPort/trials/T2.md).
+  // Which tiles an area gets does not depend on the order they are tested in, so results are unchanged.
+  pending: array of TKMPointW;
+  pendingCount: Integer;
 
-  procedure FillArea(X,Y: Word);
+  procedure Push(X,Y: Word);
   begin
-    with gTerrain do
-      if (Land^[Y,X].WalkConnect[aWC] = 0) //Untested area
-      and (aPass in Land^[Y,X].Passability) then //Matches passability
-      begin
-        Land^[Y,X].WalkConnect[aWC] := areaId;
-        Inc(Count);
-        //Using custom TileInMapCoords replacement gives ~40% speed improvement
-        //Using custom CanWalkDiagonally is also much faster
-        if X-1 >= 1 then
-        begin
-          if aAllowDiag and (Y-1 >= 1) and not gMapElements[Land^[Y,X].Obj].DiagonalBlocked then
-            FillArea(X-1, Y-1);
-          FillArea(X-1, Y);
-          if aAllowDiag and (Y+1 <= MapY) and not gMapElements[Land^[Y+1,X].Obj].DiagonalBlocked then
-            FillArea(X-1,Y+1);
-        end;
+    if pendingCount = Length(pending) then
+      SetLength(pending, pendingCount * 2 + 256);
+    pending[pendingCount].X := X;
+    pending[pendingCount].Y := Y;
+    Inc(pendingCount);
+  end;
 
-        if Y-1 >= 1 then    FillArea(X, Y-1);
-        if Y+1 <= MapY then FillArea(X, Y+1);
-
-        if X+1 <= MapX then
+  procedure FillArea(aX,aY: Word);
+  var
+    X,Y: Word;
+  begin
+    pendingCount := 0;
+    Push(aX, aY);
+    while pendingCount > 0 do
+    begin
+      Dec(pendingCount);
+      X := pending[pendingCount].X;
+      Y := pending[pendingCount].Y;
+      with gTerrain do
+        if (Land^[Y,X].WalkConnect[aWC] = 0) //Untested area
+        and (aPass in Land^[Y,X].Passability) then //Matches passability
         begin
-          if aAllowDiag and (Y-1 >= 1) and not gMapElements[Land^[Y,X+1].Obj].DiagonalBlocked then
-            FillArea(X+1, Y-1);
-          FillArea(X+1, Y);
-          if aAllowDiag and (Y+1 <= MapY) and not gMapElements[Land^[Y+1,X+1].Obj].DiagonalBlocked then
-            FillArea(X+1, Y+1);
+          Land^[Y,X].WalkConnect[aWC] := areaId;
+          Inc(Count);
+          //Using custom TileInMapCoords replacement gives ~40% speed improvement
+          //Using custom CanWalkDiagonally is also much faster
+          if X-1 >= 1 then
+          begin
+            if aAllowDiag and (Y-1 >= 1) and not gMapElements[Land^[Y,X].Obj].DiagonalBlocked then
+              Push(X-1, Y-1);
+            Push(X-1, Y);
+            if aAllowDiag and (Y+1 <= MapY) and not gMapElements[Land^[Y+1,X].Obj].DiagonalBlocked then
+              Push(X-1,Y+1);
+          end;
+
+          if Y-1 >= 1 then    Push(X, Y-1);
+          if Y+1 <= MapY then Push(X, Y+1);
+
+          if X+1 <= MapX then
+          begin
+            if aAllowDiag and (Y-1 >= 1) and not gMapElements[Land^[Y,X+1].Obj].DiagonalBlocked then
+              Push(X+1, Y-1);
+            Push(X+1, Y);
+            if aAllowDiag and (Y+1 <= MapY) and not gMapElements[Land^[Y+1,X+1].Obj].DiagonalBlocked then
+              Push(X+1, Y+1);
+          end;
         end;
-      end;
+    end;
   end;
 //const MinSize = 1; //Minimum size that is treated as new area
 var

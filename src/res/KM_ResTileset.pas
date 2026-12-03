@@ -683,6 +683,38 @@ var
   nRoot, nAnimLayer: TJsonObject;
   nTiles, nTerKinds, nAnimLayers, nAnims: TJsonArray;
 {$ENDIF}
+{$IFDEF FPC}
+// Web port: JsonDataObjects is Delphi-only. The tileset CRC (part of gRes.GetDATCRC, which saves,
+// replays and the multiplayer data check compare) is taken over this text, so this writes what
+// JsonDataObjects writes in compact form, byte for byte: no whitespace, keys in the order the Delphi
+// branch adds them, UTF-8 without a byte-order mark. Without aCompact, zero and False values are left
+// out as they are there, but the text stays compact (Docs/WebPort/trials/T2.md).
+const
+  JSON_BOOL: array [Boolean] of string = ('false', 'true');
+var
+  json: TStream;
+
+  procedure Put(const aText: string);
+  begin
+    if aText <> '' then
+      json.WriteBuffer(aText[1], Length(aText));
+  end;
+
+  procedure AddTileBAttr(const aName: string; aValue: Boolean);
+  begin
+    if aValue or aCompact then
+      Put(',"' + aName + '":' + JSON_BOOL[aValue]);
+  end;
+
+  procedure AddTileIAttr(const aName: string; aValue: Integer);
+  begin
+    if (aValue <> 0) or aCompact then
+      Put(',"' + aName + '":' + IntToStr(aValue));
+  end;
+
+var
+  I, J, K: Integer;
+{$ENDIF}
 begin
   {$IFDEF WDC}
   JsonSerializationConfig.InlinedByDefault := True;
@@ -749,6 +781,82 @@ begin
     nRoot.SaveToFile(GetTilesJsonPath, aCompact, TEncoding.UTF8)
   else
     nRoot.SaveToStream(aSaveStream, aCompact, TEncoding.UTF8);
+  {$ENDIF}
+  {$IFDEF FPC}
+  if aSaveStream <> nil then
+    json := aSaveStream
+  else
+    json := TMemoryStream.Create;
+  try
+    Put('{"Tiles":[');
+    for I := 0 to TILES_CNT - 1 do
+    begin
+      if I > 0 then
+        Put(',');
+      Put('{"ID":' + IntToStr(I));
+      Put(',"Walkable":' + JSON_BOOL[fTiles[I].Walkable]);
+      Put(',"Roadable":' + JSON_BOOL[fTiles[I].Roadable]);
+
+      AddTileIAttr('Stone', fTiles[I].Stone);
+      AddTileIAttr('Coal',  fTiles[I].Coal);
+      AddTileIAttr('Iron',  fTiles[I].Iron);
+      AddTileIAttr('Gold',  fTiles[I].Gold);
+
+      AddTileBAttr('IronMinable', fTiles[I].IronMinable);
+      AddTileBAttr('GoldMinable', fTiles[I].GoldMinable);
+
+      AddTileBAttr('Water',    fTiles[I].Water);
+      AddTileBAttr('HasWater', fTiles[I].HasWater);
+      AddTileBAttr('Ice',      fTiles[I].Ice);
+      AddTileBAttr('Snow',     fTiles[I].Snow);
+      AddTileBAttr('Sand',     fTiles[I].Sand);
+      AddTileBAttr('Soil',     fTiles[I].Soil);
+      AddTileBAttr('Corn',     fTiles[I].Corn);
+      AddTileBAttr('Wine',     fTiles[I].Wine);
+
+      Put(',"CornersTerKinds":[');
+      for K := 0 to 3 do
+      begin
+        if K > 0 then
+          Put(',');
+        Put('"' + GetEnumName(TypeInfo(TKMTerrainKind), Integer(fTiles[I].TerKinds[K])) + '"');
+      end;
+      Put(']');
+
+      // As in the Delphi branch, "AnimLayers" and "Anims" appear only when their loops run
+      if fTiles[I].Animation.HasAnim and (Length(fTiles[I].Animation.Layers) > 0) then
+      begin
+        Put(',"AnimLayers":[');
+        for J := Low(fTiles[I].Animation.Layers) to High(fTiles[I].Animation.Layers) do
+        begin
+          if J > Low(fTiles[I].Animation.Layers) then
+            Put(',');
+          Put('{"Frames":' + IntToStr(fTiles[I].Animation.Layers[J].Frames));
+          if Length(fTiles[I].Animation.Layers[J].Anims) > 0 then
+          begin
+            Put(',"Anims":[');
+            for K := Low(fTiles[I].Animation.Layers[J].Anims) to High(fTiles[I].Animation.Layers[J].Anims) do
+            begin
+              if K > Low(fTiles[I].Animation.Layers[J].Anims) then
+                Put(',');
+              Put(IntToStr(fTiles[I].Animation.Layers[J].Anims[K]));
+            end;
+            Put(']');
+          end;
+          Put('}');
+        end;
+        Put(']');
+      end;
+      Put('}');
+    end;
+    Put(']}');
+
+    if aSaveStream = nil then
+      TMemoryStream(json).SaveToFile(GetTilesJsonPath);
+  finally
+    if aSaveStream = nil then
+      json.Free;
+  end;
   {$ENDIF}
 end;
 

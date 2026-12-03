@@ -140,7 +140,9 @@ type
     procedure MultiplayerRig(aNewGame: Boolean);
 
     procedure PrepareSaveFolder(const aPathName: string; aSaveByPlayer: Boolean; aSaveWorkerThread: TKMWorkerThread);
+  public // Utils/HeadlessSim dumps the save stream to compare builds (Docs/WebPort T2)
     procedure SaveGameToStream(aTimestamp: TDateTime; aSaveStream: TKMemoryStream); overload;
+  private
     procedure SaveGameToStream(aTimestamp: TDateTime; aHeaderStream, aBodyStream: TKMemoryStream); overload;
     procedure SaveGameToFile(const aPathName: string; aSaveByPlayer: Boolean; aSaveWorkerThread: TKMWorkerThread; aTimestamp: TDateTime; const aMPLocalDataPathName: string = '');
 
@@ -1065,14 +1067,17 @@ end;
 
 // Get list of hands that can hear the script sounds
 function TKMGame.GetListenersHandIDs: TKMByteSet;
+var
+  I: Integer;
+  roomSlot: TKMNetRoomSlot;
 begin
   Result := [];
 
   if fParams.IsMultiPlayerOrSpec then
   begin
-    for var I := 1 to gNetworking.Room.Count do
+    for I := 1 to gNetworking.Room.Count do
     begin
-      var roomSlot := gNetworking.Room[I];
+      roomSlot := gNetworking.Room[I];
       if not roomSlot.IsHuman
       or roomSlot.IsSpectator
       or not roomSlot.Connected
@@ -3235,7 +3240,7 @@ begin
   Result := False;
   // Some PCs seem to change 8087CW randomly between events like Timers and OnMouse*,
   // so we need to set it right before we do game logic processing
-  Set8087CW($133F);
+  {$IFNDEF CPUWASM32}Set8087CW($133F);{$ENDIF} // no x87 control word on WebAssembly
 
   if fIsPaused or ReadyToStop then
     Exit;
@@ -3318,9 +3323,9 @@ end;
 function TKMGame.GetReplayAutosaveEffectiveFrequency: Integer;
 begin
   Assert(fParams.IsReplay, 'Wrong game mode');
-  Result := Math.Max(gGameSettings.ReplaySavepointFrequency,
+  Result := Math.Max(Int64(gGameSettings.ReplaySavepointFrequency), // Int64, as Delphi resolves Max(Integer, Cardinal)
                      // Do not save too often, that could cause OUT_OF_MEMORY error
-                     fGameInputProcess.GetLastTick div (REPLAY_SAVEPOINT_CNT_MAX - 2)); // - 2 for starting one and for PT
+                     Int64(fGameInputProcess.GetLastTick div (REPLAY_SAVEPOINT_CNT_MAX - 2))); // - 2 for starting one and for PT
   Result := Ceil(Result / 300)*300; // Ceil to every 30 sec
 end;
 

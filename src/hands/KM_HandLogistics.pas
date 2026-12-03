@@ -3,6 +3,9 @@ unit KM_HandLogistics;
 interface
 uses
   {$IF Defined(FPC) or Defined(VER230)}
+    // Free Pascal 3.3.1 has System.Hash. The cache changes which deliveries are chosen, so the web
+    // build must take the same path as current Delphi builds (Docs/WebPort/trials/T2.md)
+    {$IFDEF FPC}{$IF FPC_FULLVERSION >= 30301}{$DEFINE USE_HASH}{$IFEND}{$ENDIF}
   {$ELSE}
     {$DEFINE USE_HASH}
   {$IFEND}
@@ -10,9 +13,9 @@ uses
   {$IFDEF USE_VIRTUAL_TREEVIEW}VirtualTrees, {$ENDIF}
 
   {$IFDEF USE_HASH}
-  System.Generics.Collections, System.Generics.Defaults, System.Hash,
+  Generics.Collections, Generics.Defaults, System.Hash,
   {$ENDIF}
-  System.Math,
+  Math,
   KM_Units, KM_Houses,
   KM_HandEntity, KM_HandTypes,
   KM_CommonClasses, KM_Defaults, KM_Points,
@@ -118,7 +121,7 @@ type
   //Custom key comparator. Probably TDictionary can handle it himself, but lets try our custom comparator
   TKMDeliveryRouteBidKeyEqualityComparer = class(TEqualityComparer<TKMDeliveryRouteBidKey>)
     function Equals(const Left, Right: TKMDeliveryRouteBidKey): Boolean; override;
-    function GetHashCode(const Value: TKMDeliveryRouteBidKey): Integer; override;
+    function GetHashCode(const Value: TKMDeliveryRouteBidKey): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF}; override; // FPC returns UInt32
   end;
 
   //Comparer just to make some order by keys
@@ -357,12 +360,14 @@ type
 
 const
   // This const is used in the inline method, thus it should be placed in the interface section
-  NOT_REACHABLE_DEST_VALUE = MaxSingle;
+  // MaxSingle written out: Free Pascal's Math.MaxSingle is 3.4028234664e+38, which a Single
+  // rounds, so a stored value never compared equal and unreachable routes counted as reachable
+  NOT_REACHABLE_DEST_VALUE = 340282346638528859811704183484516925440.0;
 
 
 implementation
 uses
-  System.Classes, System.SysUtils, System.TypInfo,
+  Classes, SysUtils, TypInfo,
   KM_Entity,
   KM_Terrain,
   KM_FormLogistics, KM_UnitTaskDelivery,
@@ -1643,7 +1648,7 @@ begin
       if fOffer[oWT,iO].Count = 0 then
         aBidCost.IncAddition(KaMRandom(5 + 150{$IFDEF DBG_RNG_SPY}, 'TKMDeliveries.TryCalculateBidBasic 4'{$ENDIF}))
       else
-        aBidCost.IncAddition(KaMRandom(5 + (100 div fOffer[oWT,iO].Count){$IFDEF DBG_RNG_SPY}, 'TKMDeliveries.TryCalculateBidBasic 5'{$ENDIF}));
+        aBidCost.IncAddition(KaMRandom(Cardinal(5 + (100 div fOffer[oWT,iO].Count)){$IFDEF DBG_RNG_SPY}, 'TKMDeliveries.TryCalculateBidBasic 5'{$ENDIF}));
     end;
   finally
     {$IFDEF DBG_PERFLOG}
@@ -2630,7 +2635,7 @@ end;
 // Hash function should be match to equals function, so
 // if A equals B, then Hash(A) = Hash(B)
 // For our task we need that From / To end could be swapped, since we don't care where is the starting point of the path
-function TKMDeliveryRouteBidKeyEqualityComparer.GetHashCode(const Value: TKMDeliveryRouteBidKey): Integer;
+function TKMDeliveryRouteBidKeyEqualityComparer.GetHashCode(const Value: TKMDeliveryRouteBidKey): {$IFDEF FPC}UInt32{$ELSE}Integer{$ENDIF};
 begin
   Result := Value.GetHashCode;
 end;
@@ -2900,14 +2905,18 @@ begin
   CleanCache; // Don't save expired cache records
   SaveStream.PlaceMarker('DeliveryRouteEvaluator');
   SaveStream.Write(fUpdatesCnt);
-  SaveStream.Write(fBidsRoutesCache.Count);
+  SaveStream.Write(Integer(fBidsRoutesCache.Count)); // Integer: Count is 8 bytes in 64-bit Free Pascal builds; saves hold 4, as Load reads
 
   if fBidsRoutesCache.Count > 0 then
   begin
     comparer := TKMDeliveryRouteBidKeyComparer.Create;
     try
       cacheKeyArray := fBidsRoutesCache.Keys.ToArray;
+      {$IFDEF FPC}
+      TArrayHelper<TKMDeliveryRouteBidKey>.Sort(cacheKeyArray, comparer); // Free Pascal has no TArray.Sort<T>
+      {$ELSE}
       TArray.Sort<TKMDeliveryRouteBidKey>(cacheKeyArray, comparer);
+      {$ENDIF}
 
       for key in cacheKeyArray do
       begin

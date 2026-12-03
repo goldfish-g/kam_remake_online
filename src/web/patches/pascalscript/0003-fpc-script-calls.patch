@@ -1,0 +1,152 @@
+Lets the game call PascalScript under Free Pascal on 64-bit and WebAssembly targets (web port,
+Docs/WebPort/WORK.md P1.9 and P2.7). Applied by tools/build.sh to the submodule's files inside
+the build container; the submodule itself is not changed.
+
+uPSRuntime.pas
+ - PSCallScriptMethod: calls a script procedure taken from GetProcAsMethodN with its arguments
+   given as pointers. The game calls script event handlers by casting that method to a typed
+   method pointer, which lands in MyAllMethodsHandler: CPU-specific assembly that Free Pascal
+   builds compile empty on 64-bit targets and that WebAssembly cannot have at all. The game uses
+   this entry instead under Free Pascal. It mirrors MyAllMethodsHandler2 step by step.
+ - MyAllMethodsHandler compiles empty on WebAssembly too, instead of failing on x86 assembly.
+
+The RTTI call path (InvokeCall.inc), which Free Pascal builds on ARM and WebAssembly use, did
+not compile under Free Pascal; patch 0004 gives Free Pascal its own.
+
+--- a/Source/uPSRuntime.pas
++++ b/Source/uPSRuntime.pas
+@@ -1102,6 +1102,15 @@
+ {$ENDIF}
+ 
+ 
++{ KaM Remake web port (Docs/WebPort/WORK.md P1.9): calls a script procedure taken from
++  TPSExec.GetProcAsMethod or GetProcAsMethodN without MyAllMethodsHandler, the CPU-specific
++  thunk that Free Pascal builds leave empty on 64-bit and WebAssembly targets.
++  aArgs holds one pointer per declared parameter, in declaration order: the address of the
++  value, or of the variable for a var parameter. A function result is discarded. Script
++  exceptions reach the caller as they do through MyAllMethodsHandler. }
++procedure PSCallScriptMethod(const aMethod: TMethod; const aArgs: array of Pointer);
++
++
+ implementation
+ uses
+   TypInfo {$IFDEF DELPHI3UP}
+@@ -11949,7 +11958,7 @@
+ {$ENDIF}
+ 
+ {$ifdef fpc}
+-  {$if defined(cpupowerpc) or defined(cpuarm) or defined(cpu64)}
++  {$if defined(cpupowerpc) or defined(cpuarm) or defined(cpu64) or defined(cpuwasm32)}
+     {$define empty_methods_handler}
+   {$ifend}
+ {$endif}
+@@ -12478,6 +12487,109 @@
+   end;
+ end;
+ {$endif}
++// KaM Remake web port: the parameter rule of AlwaysAsVariable, which is compiled only with
++// MyAllMethodsHandler
++function PSPassedByAddress(aType: TPSTypeRec): Boolean;
++begin
++  case aType.BaseType of
++    btVariant: Result := True;
++    btSet: Result := aType.RealSize > PointerSize;
++    btRecord: Result := aType.RealSize > PointerSize;
++    btStaticArray: Result := aType.RealSize > PointerSize;
++  else
++    Result := False;
++  end;
++end;
++
++// KaM Remake web port: see the declaration. Builds the parameters as MyAllMethodsHandler2 does,
++// taking each one from aArgs instead of from registers and the stack.
++procedure PSCallScriptMethod(const aMethod: TMethod; const aArgs: array of Pointer);
++var
++  info: PScriptMethodInfo;
++  s, e: tbtString;
++  fmod: tbtChar;
++  i, c: Integer;
++  params: TPSList;
++  tmp: PIFVariant;
++  cpt: PIFTypeRec;
++  ex: TPSExceptionHandler;
++  exObj: TObject;
++begin
++  info := PScriptMethodInfo(aMethod.Data);
++  params := TPSList.Create;
++  try
++    s := TPSInternalProcRec(info^.Se.FProcs[info^.ProcNo]).ExportDecl;
++    e := grfw(s); // result type, or -1
++    c := 0;
++    while s <> '' do
++    begin
++      Inc(c);
++      grfw(s);
++    end;
++    if c > Length(aArgs) then raise Exception.Create(RPS_NotEnoughParameters);
++    if c < Length(aArgs) then raise Exception.Create(RPS_TooManyParameters);
++
++    // The runtime takes the last parameter first
++    s := TPSInternalProcRec(info^.Se.FProcs[info^.ProcNo]).ExportDecl;
++    grfw(s);
++    for i := c - 1 downto 0 do
++    begin
++      e := grlw(s);
++      fmod := e[1];
++      Delete(e, 1, 1);
++      cpt := info^.Se.GetTypeNo(StrToInt(e));
++      if (fmod = '%') or (fmod = '!') or PSPassedByAddress(cpt) then
++      begin
++        tmp := CreateHeapVariant(info^.Se.FindType2(btPointer));
++        PPSVariantPointer(tmp).DestType := cpt;
++        PPSVariantPointer(tmp).DataDest := aArgs[i];
++      end
++      else
++      begin
++        tmp := CreateHeapVariant(cpt);
++        CopyArrayContents(@PPSVariantData(tmp)^.Data, aArgs[i], 1, cpt);
++      end;
++      params.Add(tmp);
++    end;
++
++    s := TPSInternalProcRec(info^.Se.FProcs[info^.ProcNo]).ExportDecl;
++    e := grfw(s);
++    if e <> '-1' then
++      params.Add(CreateHeapVariant(info^.Se.GetTypeNo(StrToInt(e))));
++
++    ex := TPSExceptionHandler.Create;
++    ex.FinallyOffset := InvalidVal;
++    ex.ExceptOffset := InvalidVal;
++    ex.Finally2Offset := InvalidVal;
++    ex.EndOfBlock := InvalidVal;
++    ex.CurrProc := nil;
++    ex.BasePtr := info^.Se.FCurrStackBase;
++    ex.StackSize := info^.Se.FStack.Count;
++    i := info^.Se.FExceptionStack.Add(ex);
++    info^.Se.RunProc(params, info^.ProcNo);
++    if info^.Se.FExceptionStack[i] = ex then
++    begin
++      info^.Se.FExceptionStack.Remove(ex);
++      ex.Free;
++    end;
++  finally
++    for i := 0 to params.Count - 1 do
++      DestroyHeapVariant(params[i]);
++    params.Free;
++  end;
++
++  if info^.Se.ExEx <> erNoError then
++  begin
++    if info^.Se.ExObject <> nil then
++    begin
++      exObj := info^.Se.ExObject;
++      info^.Se.ExObject := nil;
++      raise exObj;
++    end else
++      raise EPSException.Create(PSErrorToString(info^.Se.ExceptionCode, info^.Se.ExceptionString), info^.Se, info^.Se.ExProc, info^.Se.ExPos);
++  end;
++end;
++
+ function TPSRuntimeClassImporter.FindClass(const Name: tbtString): TPSRuntimeClass;
+ var
+   h, i: Longint;

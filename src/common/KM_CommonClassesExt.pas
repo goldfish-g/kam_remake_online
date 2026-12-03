@@ -425,7 +425,7 @@ var
   I: Integer;
 begin
   aSaveStream.PlaceMarker('VarValueList');
-  aSaveStream.Write(Count);
+  aSaveStream.Write(Integer(Count)); // Integer: Count is 8 bytes in 64-bit Free Pascal builds; saves hold 4, as Load reads
   for I := 0 to Count - 1 do
     Items[I].Save(aSaveStream);
 end;

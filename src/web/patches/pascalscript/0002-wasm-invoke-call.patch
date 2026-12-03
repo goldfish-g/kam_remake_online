@@ -1,0 +1,14 @@
+Makes PascalScript call registered routines through Rtti.Invoke on WebAssembly, the way the
+fork already does on ARM under Free Pascal (web port, Docs/WebPort/WORK.md P2.7). There is no
+hand-written call path for WebAssembly; the toolchain image patches Rtti.Invoke for wasm32.
+Applied by tools/build.sh to the submodule's files inside the build container; the submodule
+itself is not changed.
+
+--- a/Source/PascalScriptFPC.inc
++++ b/Source/PascalScriptFPC.inc
+@@ -1,4 +1,4 @@
+-  {$IF (defined(cpuaarch64) or defined(cpuarm))}
++  {$IF (defined(cpuaarch64) or defined(cpuarm) or defined(cpuwasm32))}
+     {$DEFINE USEINVOKECALL}
+   {$IFEND}
+ 

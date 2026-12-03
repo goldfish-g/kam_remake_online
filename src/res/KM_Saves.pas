@@ -3,6 +3,7 @@ unit KM_Saves;
 interface
 uses
   Classes, SyncObjs,
+  {$IFDEF KMR_WEB}KM_WebThreads,{$ENDIF}
   KM_GameOptions, KM_GameInfo, KM_Minimap;
 
 
@@ -60,7 +61,7 @@ type
     function LoadMinimap(aMinimap: TKMMinimap; aChoosenStartLoc: Integer): Boolean; overload;
   end;
 
-  TKMSavesScanner = class(TThread)
+  TKMSavesScanner = class({$IFDEF KMR_WEB}TKMInlineThread{$ELSE}TThread{$ENDIF})
   private
     fMultiplayerPath: Boolean;
     fOnSaveAdd: TKMSaveEvent;

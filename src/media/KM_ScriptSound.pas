@@ -176,8 +176,11 @@ end;
 
 
 function TKMScriptSoundsManager.CanPlay(aIndex: Integer): Boolean;
+var
+  scriptSound: TKMScriptSound;
+  distanceSqr: Single;
 begin
-  var scriptSound := fScriptSounds[aIndex];
+  scriptSound := fScriptSounds[aIndex];
 
   Result := ((scriptSound.HandIndex = gMySpectator.HandID) or (scriptSound.HandIndex = HAND_NONE))
              and (not scriptSound.Attenuate
@@ -187,7 +190,7 @@ begin
 
   if scriptSound.Attenuate then
   begin
-    var distanceSqr := KMDistanceSqr(KMPointF(scriptSound.Loc), fListener);
+    distanceSqr := KMDistanceSqr(KMPointF(scriptSound.Loc), fListener);
     Result := Result and (distanceSqr < Sqr(scriptSound.Radius));
   end;
 end;
@@ -196,8 +199,9 @@ end;
 function TKMScriptSoundsManager.StartSound(aIndex: Integer): Integer;
 var
   soundFile: UnicodeString;
+  scriptSound: TKMScriptSound;
 begin
-  var scriptSound := fScriptSounds[aIndex];
+  scriptSound := fScriptSounds[aIndex];
 
   Result := -1;
   soundFile := gGame.GetScriptSoundFilePath(scriptSound.SoundName, scriptSound.AudioFormat);
@@ -227,12 +231,14 @@ function TKMScriptSoundsManager.AddSound(aHandIndex: TKMHandID; const aSoundName
                                          aLoc: TKMPoint; aAttenuate: Boolean; aVolume: Single; aRadius: Single; aFadeMusic, aLooped: Boolean): Integer;
 const
   ERROR_EXIT_CODE = -1;
+var
+  newSound: TKMScriptSound;
 begin
   if Self = nil then Exit(ERROR_EXIT_CODE);
 
   Inc(fLastScriptUID); // fLastScriptUID always increases
 
-  var newSound := TKMScriptSound.Create;
+  newSound := TKMScriptSound.Create;
   newSound.ScriptUID := fLastScriptUID;
   newSound.PlayingIndex := -1;
   newSound.Looped := aLooped;
@@ -310,7 +316,7 @@ var
 begin
   SaveStream.PlaceMarker('ScriptSoundsManager');
   SaveStream.Write(fLastScriptUID);
-  SaveStream.Write(fScriptSounds.Count);
+  SaveStream.Write(Integer(fScriptSounds.Count)); // Integer: Count is 8 bytes in 64-bit Free Pascal builds; saves hold 4, as Load reads
 
   for I := 0 to fScriptSounds.Count - 1 do
   begin
@@ -327,11 +333,13 @@ begin
   end;
 
   SaveStream.PlaceMarker('ScriptSoundsRemoveRq');
-  SaveStream.Write(fSoundRemoveRequests.Count);
+  SaveStream.Write(Integer(fSoundRemoveRequests.Count)); // Integer: Count is 8 bytes in 64-bit Free Pascal builds; saves hold 4, as Load reads
 
   keyArray := fSoundRemoveRequests.Keys.ToArray;
   {$IFDEF FPC}
-  SortCustom(keyArray, Low(keyArray), High(keyArray), SizeOf(keyArray[0]), CompareKeys);
+  // Web port: SortCustom takes untyped data, so it needs keyArray[0], not the array variable;
+  // this sorts like the Delphi branch (Docs/WebPort/trials/T2.md)
+  TArrayHelper<Integer>.Sort(keyArray);
   {$ELSE}
   TArray.Sort<Integer>(keyArray);
   {$ENDIF}

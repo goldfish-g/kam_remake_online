@@ -1,0 +1,83 @@
+#!/bin/sh
+# Builds one flavour of the game inside the toolchain image (Docs/WebPort/DESIGN.md 1.1).
+#
+#   tools/build.sh headless-native|headless-wasm [extra compiler options]
+#
+# Prints the compiler output on standard error. With KEEP=<dir>, the built program is copied
+# into <dir>.
+# The sources are piped into the container, so no host path reaches the Docker daemon.
+#
+# The compiler is called directly, not through the image's fpc-native wrapper, so the unit
+# search order is ours: stand-in units first, then the game, then only the Free Pascal
+# packages the game needs. The wrapper would put every package first, and Free Pascal ships
+# units named mouse, openal and opengl that must not be picked up instead of ours.
+set -eu
+cd "$(dirname "$0")/.."
+FLAVOUR=${1:?usage: tools/build.sh <flavour> [compiler options]}
+shift
+IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+OUTTAR=$(mktemp)
+trap 'rm -f "$OUTTAR" "$OUTTAR.rc"' EXIT
+
+case "$FLAVOUR" in
+  headless-native)
+    TARGET=native
+    PROGRAM=${PROGRAM:-Utils/HeadlessSim/HeadlessSim.lpr}
+    DEFINES="-dKMR_WEB -dKMR_HEADLESS -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
+    ;;
+  headless-wasm)
+    TARGET=wasm
+    PROGRAM=${PROGRAM:-Utils/HeadlessSim/HeadlessSim.lpr}
+    DEFINES="-dKMR_WEB -dKMR_HEADLESS -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
+    ;;
+  *)
+    echo "unknown flavour $FLAVOUR" >&2; exit 2;;
+esac
+
+# Third-party code the web build never compiles stays out of the context
+tar -c \
+  --exclude='src/ext/Overbyte ICS 8' --exclude=src/ext/Virtual-TreeView --exclude=src/ext/BGRABitmap \
+  --exclude=src/ext/pascalscript_submodule/Samples --exclude=src/ext/pascalscript_submodule/Help \
+  --exclude=src/forms \
+  KaM_Remake.inc KM_Revision.inc KM_NetProtocolRevision.inc KM_TextIDs.inc src Utils/HeadlessSim tests/fpc \
+| { rc=0; docker run --rm -i -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" "$IMAGE" sh -c '
+  set -u
+  mkdir -p /w && cd /w && tar -x
+  # Sources are written for Windows, where file names ignore case. The compiler tries the name as
+  # written and in lower case, so give every source a lower-case link (this copy only).
+  find src Utils -type f \( -name "*.pas" -o -name "*.pp" -o -name "*.inc" \) | while read -r f; do
+    b=${f##*/}; l=$(printf "%s" "$b" | tr "A-Z" "a-z")
+    [ "$b" = "$l" ] || [ -e "${f%/*}/$l" ] || ln -s "$b" "${f%/*}/$l"
+  done
+  # Patches to the PascalScript submodule (src/web/patches/pascalscript), applied to this copy only
+  for p in src/web/patches/pascalscript/*.patch; do
+    [ -f "$p" ] || continue
+    patch -s -p1 -d src/ext/pascalscript_submodule < "$p" || { echo "patch failed: $p" >&2; exit 3; }
+  done
+  if [ "$TARGET" = native ]; then
+    V=$(dirname /opt/fpc/lib/fpc/*/ppcx64); PP=$V/ppcx64; UNITS=$V/units/x86_64-linux; TOPT="-g -gl"
+  else
+    V=$(dirname /opt/fpcwasm/exnref/lib/fpc/*/ppcrosswasm32); PP=$V/ppcrosswasm32; UNITS=$V/units/wasm32-wasip1
+    # 16 MiB stack and a 2 GiB memory ceiling (PLAN.md D19): a runaway allocation fails inside
+    # the module instead of growing up to the 4 GiB an engine allows
+    TOPT="-Twasip1 -CTwasmexceptions -Cs16777216 -k--max-memory=2147483648"
+  fi
+  PATHS=""
+  # WebAssembly only: stand-ins for the Unix units that WASI lacks
+  [ "$TARGET" = wasm ] && PATHS="-Fusrc/web/shim/wasm"
+  for d in src/web/shim src/web/net src/web; do [ -d "$d" ] && PATHS="$PATHS -Fu$d -Fi$d"; done
+  for d in $(find src -type d -not -path "src/ext*" -not -path "src/web*" | sort); do PATHS="$PATHS -Fu$d -Fi$d"; done
+  PATHS="$PATHS -Fusrc/ext -Fisrc/ext -Fusrc/ext/pascalscript_submodule/Source -Fisrc/ext/pascalscript_submodule/Source -Fi."
+  for p in rtl rtl-objpas rtl-extra rtl-generics rtl-unicode fcl-base fcl-image fcl-json fcl-xml fcl-hash hash paszlib pasjpeg regexpr vcl-compat fcl-res fcl-process fcl-web pthreads libffi; do
+    [ -d "$UNITS/$p" ] && PATHS="$PATHS -Fu$UNITS/$p"
+  done
+  mkdir -p out/units out/bin
+  # Compiler messages go to standard error; standard output carries the built program when KEEP is set
+  $PP -n $TOPT -Mdelphi -FNsystem $DEFINES -O1 -Se1000 -ve -FUout/units -FEout/bin $PATHS $EXTRA "$PROGRAM" >&2
+  rc=$?
+  if [ -n "$KEEP" ] && [ $rc = 0 ]; then tar -c -C out/bin --exclude="*.o" --exclude="*.ppu" .; fi
+  exit $rc
+' > "$OUTTAR" || rc=$?; echo $rc > "$OUTTAR.rc"; }
+rc=$(cat "$OUTTAR.rc")
+if [ "$rc" = 0 ] && [ -n "${KEEP:-}" ]; then mkdir -p "$KEEP" && tar -x -C "$KEEP" -f "$OUTTAR"; fi
+exit "$rc"

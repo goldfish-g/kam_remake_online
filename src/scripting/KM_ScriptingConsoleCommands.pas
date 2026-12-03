@@ -71,6 +71,7 @@ type
 implementation
 uses
   TypInfo, StrUtils,
+  {$IFDEF FPC}uPSRuntime,{$ENDIF}
   KM_MethodParser, KM_ResTexts,
   KM_CommonUtils;
 
@@ -648,6 +649,30 @@ end;
 
 
 procedure TKMConsoleCommand.TryCallProcedure(aHandID: TKMHandID; const P: TKMScriptCommandParamsArray);
+{$IFDEF FPC}
+// No native call thunk under Free Pascal: the arguments are converted as below and passed through
+// PascalScript's portable entry (src/web/patches/pascalscript/0003-fpc-script-calls.patch)
+var
+  I, handID: Integer;
+  bVals: array [0..MAX_SCRIPT_CONSOLE_COMMAND_PARAMS - 1] of Boolean;
+  iVals: array [0..MAX_SCRIPT_CONSOLE_COMMAND_PARAMS - 1] of Integer;
+  sVals: array [0..MAX_SCRIPT_CONSOLE_COMMAND_PARAMS - 1] of Single;
+  uVals: array [0..MAX_SCRIPT_CONSOLE_COMMAND_PARAMS - 1] of String;
+  args: array of Pointer;
+begin
+  handID := aHandID;
+  args := [@handID];
+  for I := 0 to MAX_SCRIPT_CONSOLE_COMMAND_PARAMS - 1 do
+    case fPT[I] of
+      cpkNone:  Break;
+      cpkBool:  begin bVals[I] := P2B(P[I]); args := args + [@bVals[I]]; end;
+      cpkIntg:  begin iVals[I] := P2I(P[I]); args := args + [@iVals[I]]; end;
+      cpkSngl:  begin sVals[I] := P2S(P[I]); args := args + [@sVals[I]]; end;
+      cpkUStr:  begin uVals[I] := P2U(P[I]); args := args + [@uVals[I]]; end;
+    end;
+  PSCallScriptMethod(Handler, args);
+end;
+{$ELSE}
 begin
   case fPT[0] of
     cpkUStr:  case fPT[1] of
@@ -1161,6 +1186,7 @@ begin
     cpkNone:  TKMScriptCmdProc(Handler)(aHandId);
   end;
 end;
+{$ENDIF}
 
 
 procedure TKMConsoleCommand.Save(SaveStream: TKMemoryStream);

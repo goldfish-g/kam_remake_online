@@ -146,12 +146,14 @@ begin
   fDefencePositions.Save(SaveStream);
 
   SaveStream.PlaceMarker('AIGeneral_unitsEquipOrdered');
-  SaveStream.Write(fUnitsEquipOrdered.Count);
+  SaveStream.Write(Integer(fUnitsEquipOrdered.Count)); // Integer: Count is 8 bytes in 64-bit Free Pascal builds; saves hold 4, as Load reads
   keyArray := fUnitsEquipOrdered.Keys.ToArray;
   {$IFNDEF FPC}
   TArray.Sort<Integer>(keyArray);
   {$ELSE}
-  SortCustom(keyArray, Low(keyArray), High(keyArray), SizeOf(keyArray[0]), CompareKeys);
+  // Web port: SortCustom takes untyped data, so it needs keyArray[0], not the array variable;
+  // this sorts like the Delphi branch (Docs/WebPort/trials/T2.md)
+  TArrayHelper<Integer>.Sort(keyArray);
   {$ENDIF}
 
   for uid in keyArray do

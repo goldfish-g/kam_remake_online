@@ -755,6 +755,12 @@ begin
   fOwner := aOwner;
   fPolygonCnt := aPolygonCnt;
   fDefLinesRequired := True;
+  // A managed result is not cleared on entry, and FilterDefenceLine leaves it untouched when the
+  // city-centre check fails: clear it, so no line count is left over from the caller's variable
+  Result.Mark := 0;
+  Result.Count := 0;
+  Result.PolyCnt := 0;
+  SetLength(Result.Lines, 0);
   BackwardFlood([aOwner]);
   fFilterFF.FilterDefenceLine(fBestDefLines, Result);
 end;

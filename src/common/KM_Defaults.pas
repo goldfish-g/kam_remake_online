@@ -105,9 +105,11 @@ var
   FEAT_VIDEOS_UNDER_WINE          :Boolean = False; // Enable videos under Wine
   FEAT_WARFARE_ORDER_PROPORTIONAL :Boolean = False; //New proportional approach (looks like a bad idea)
 
-  {$IFDEF WDC} //Work only in Delphi
+  // Work only in Delphi, and in Free Pascal 3.3.1 (web port: same delivery cache as Delphi, KM_HandLogistics)
+  {$IFDEF FPC}{$IF FPC_FULLVERSION >= 30301}{$DEFINE KM_DELIVERY_CACHE}{$IFEND}{$ENDIF}
+  {$IF Defined(WDC) or Defined(KM_DELIVERY_CACHE)}
   CACHE_DELIVERY_BIDS: Boolean = True; //Cache delivery bids cost. Must be turned ON if we want to use pathfinding for bid calc, huge impact on performance in that case
-  {$ENDIF}
+  {$IFEND}
 
   //These are debug things, should be False
   {Runner}
@@ -371,6 +373,9 @@ const
   UNIT_MAX_CONDITION            = 45*60;      // Minutes of life. In KaM it's 45min
   UNIT_MIN_CONDITION            = 6*60;       // If unit condition is less it will look for Inn. In KaM it's 6min
   TROOPS_FEED_MAX               = 0.55;       // Maximum amount of condition a troop can have to order food (more than this means they won't order food)
+  // The same as a condition. The product is exactly 1485, but 0.55 has no exact binary form: Delphi's 80-bit
+  // arithmetic gives 1485, 64-bit arithmetic (WebAssembly) a hair more, so a warrior at 1485 ordered food there only
+  TROOPS_FEED_MAX_CONDITION     = Round(UNIT_MAX_CONDITION * TROOPS_FEED_MAX);
   UNIT_CONDITION_BASE           = 0.6;        // Base amount of health a unit starts with (measured in KaM)
   UNIT_CONDITION_RANDOM         = 0.1;        // Random jitter of unit's starting health (KaM did not have this, all units started the same)
   TROOPS_TRAINED_CONDITION      = 0.6;        // Condition troops start with when trained (measured from KaM)
