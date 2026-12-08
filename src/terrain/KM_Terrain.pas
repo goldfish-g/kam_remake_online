@@ -5229,81 +5229,91 @@ begin
 end;
 
 
-{$IF SizeOf(Pointer) = 8}
-{$IFNDEF FPC}{$POINTERMATH ON}{$ENDIF}
-// Web port (Docs/WebPort/trials/T2.md). Saves hold the tiles as raw records, laid out as the
-// official 32-bit build lays them out, with IsUnit (a unit's UID by then) in 4 bytes. With 8-byte
-// pointers the record is larger and the fields after IsUnit move, so a 64-bit build could not
-// read official saves, and wrote saves only it could read. It converts each row to the 32-bit
-// layout and back instead. The fields around IsUnit need at most 4-byte alignment, so the two
-// layouts differ only in IsUnit and in what follows it; the assertions fail if the record changes.
+{$IFDEF FPC}
+// Web port (Docs/WebPort/trials/T5.md). Saves hold the tiles as raw records, laid out as the
+// official build (Delphi, 32-bit) lays them out. Free Pascal lays the record out differently
+// after TileOwner, so its builds convert each row to the official layout and back:
+// - IsUnit, a unit's UID by then, takes 4 bytes there; 8 in a 64-bit build;
+// - Delphi aligns a set on a byte boundary, Free Pascal aligns a 2-byte set on 2, so Passability
+//   and WalkConnect sit one byte earlier in official saves than in the Free Pascal record. Read
+//   raw, every tile's passability came out shifted by a byte, and the game went its own way.
+// Up to TileOwner the offsets are the same in both; the assertion fails if the record changes.
 type
-  TKMTileLayout32 = record
-    UnitOfs32, UnitOfs64: Integer; // IsUnit
-    TailOfs32, TailOfs64: Integer; // the fields after it
-    Size32: Integer;
+  TKMTileLayoutOfficial = record
+    OwnerEnd: Integer; // the fields up to TileOwner, copied as they are
+    UnitOfs, VertexOfs, PassOfs, WalkOfs: Integer;
+    Size: Integer;
   end;
 
-function TileLayout32: TKMTileLayout32;
+function TileLayoutOfficial: TKMTileLayoutOfficial;
 var
   T: TKMTerrainTile;
   base: PByte;
-  ownerEnd, lastEnd: Integer;
 begin
   base := @T;
-  ownerEnd := PByte(@T.TileOwner) - base + SizeOf(T.TileOwner); // the field before IsUnit
-  lastEnd := PByte(@T.WalkConnect) - base + SizeOf(T.WalkConnect); // the last field
-  Result.UnitOfs32 := (ownerEnd + 3) and not 3;
-  Result.UnitOfs64 := PByte(@T.IsUnit) - base;
-  Result.TailOfs32 := Result.UnitOfs32 + 4;
-  Result.TailOfs64 := Result.UnitOfs64 + SizeOf(Pointer);
-  Result.Size32 := (Result.TailOfs32 + lastEnd - Result.TailOfs64 + 3) and not 3;
-  Assert((Result.UnitOfs64 = (ownerEnd + 7) and not 7)
-     and (PByte(@T.IsVertexUnit) - base = Result.TailOfs64)
-     and (SizeOf(T) = (lastEnd + 7) and not 7), 'TKMTerrainTile changed: update TileLayout32');
+  Result.OwnerEnd := PByte(@T.TileOwner) - base + SizeOf(T.TileOwner);
+  Result.UnitOfs := (Result.OwnerEnd + 3) and not 3;
+  Result.VertexOfs := Result.UnitOfs + 4;
+  Result.PassOfs := Result.VertexOfs + SizeOf(T.IsVertexUnit);
+  Result.WalkOfs := Result.PassOfs + SizeOf(T.Passability);
+  Result.Size := (Result.WalkOfs + SizeOf(T.WalkConnect) + 3) and not 3;
+  // IsUnit, IsVertexUnit, Passability and WalkConnect follow TileOwner in this order, with
+  // nothing but padding between them
+  Assert((PByte(@T.IsUnit) - base < Result.OwnerEnd + SizeOf(Pointer))
+     and (PByte(@T.IsVertexUnit) - base = PByte(@T.IsUnit) - base + SizeOf(Pointer))
+     and (PByte(@T.Passability) - base <= PByte(@T.IsVertexUnit) - base + SizeOf(Pointer))
+     and (PByte(@T.WalkConnect) - base = PByte(@T.Passability) - base + SizeOf(T.Passability))
+     and (SizeOf(T) < PByte(@T.WalkConnect) - base + SizeOf(T.WalkConnect) + SizeOf(Pointer)),
+     'TKMTerrainTile changed: update TileLayoutOfficial');
 end;
 
-procedure WriteTilesIn32BitLayout(aStream: TKMemoryStream; aFirst: Pointer; aCount: Integer);
+procedure WriteTilesInOfficialLayout(aStream: TKMemoryStream; aFirst: Pointer; aCount: Integer);
 var
-  L: TKMTileLayout32;
+  L: TKMTileLayoutOfficial;
   buf: TBytes;
   K: Integer;
-  src, dst: PByte;
+  tile: ^TKMTerrainTile;
+  dst: PByte;
 begin
-  L := TileLayout32;
-  SetLength(buf, L.Size32 * aCount); // zero-filled, so padding is saved as zeroes
+  L := TileLayoutOfficial;
+  SetLength(buf, L.Size * aCount); // zero-filled, so padding after TileOwner is saved as zeroes
   for K := 0 to aCount - 1 do
   begin
-    src := PByte(aFirst) + K * SizeOf(TKMTerrainTile);
-    dst := @buf[K * L.Size32];
-    Move(src^, dst^, L.UnitOfs32);
-    PInteger(dst + L.UnitOfs32)^ := Integer(NativeInt(PPointer(src + L.UnitOfs64)^));
-    Move((src + L.TailOfs64)^, (dst + L.TailOfs32)^, L.Size32 - L.TailOfs32);
+    tile := Pointer(PByte(aFirst) + K * SizeOf(TKMTerrainTile));
+    dst := @buf[K * L.Size];
+    Move(tile^, dst^, L.OwnerEnd);
+    PInteger(dst + L.UnitOfs)^ := Integer(NativeInt(tile^.IsUnit));
+    Move(tile^.IsVertexUnit, (dst + L.VertexOfs)^, SizeOf(tile^.IsVertexUnit));
+    Move(tile^.Passability, (dst + L.PassOfs)^, SizeOf(tile^.Passability));
+    Move(tile^.WalkConnect, (dst + L.WalkOfs)^, SizeOf(tile^.WalkConnect));
   end;
   aStream.Write(buf[0], Length(buf));
 end;
 
-procedure ReadTilesIn32BitLayout(aStream: TKMemoryStream; aFirst: Pointer; aCount: Integer);
+procedure ReadTilesInOfficialLayout(aStream: TKMemoryStream; aFirst: Pointer; aCount: Integer);
 var
-  L: TKMTileLayout32;
+  L: TKMTileLayoutOfficial;
   buf: TBytes;
   K: Integer;
-  src, dst: PByte;
+  tile: ^TKMTerrainTile;
+  src: PByte;
 begin
-  L := TileLayout32;
-  SetLength(buf, L.Size32 * aCount);
+  L := TileLayoutOfficial;
+  SetLength(buf, L.Size * aCount);
   aStream.Read(buf[0], Length(buf));
   for K := 0 to aCount - 1 do
   begin
-    src := @buf[K * L.Size32];
-    dst := PByte(aFirst) + K * SizeOf(TKMTerrainTile);
-    FillChar(dst^, SizeOf(TKMTerrainTile), 0);
-    Move(src^, dst^, L.UnitOfs32);
-    PPointer(dst + L.UnitOfs64)^ := Pointer(NativeInt(PInteger(src + L.UnitOfs32)^)); // a UID until SyncLoad
-    Move((src + L.TailOfs32)^, (dst + L.TailOfs64)^, L.Size32 - L.TailOfs32);
+    src := @buf[K * L.Size];
+    tile := Pointer(PByte(aFirst) + K * SizeOf(TKMTerrainTile));
+    FillChar(tile^, SizeOf(TKMTerrainTile), 0);
+    Move(src^, tile^, L.OwnerEnd);
+    tile^.IsUnit := Pointer(NativeInt(PInteger(src + L.UnitOfs)^)); // a UID until SyncLoad
+    Move((src + L.VertexOfs)^, tile^.IsVertexUnit, SizeOf(tile^.IsVertexUnit));
+    Move((src + L.PassOfs)^, tile^.Passability, SizeOf(tile^.Passability));
+    Move((src + L.WalkOfs)^, tile^.WalkConnect, SizeOf(tile^.WalkConnect));
   end;
 end;
-{$IFEND}
+{$ENDIF}
 
 
 procedure TKMTerrain.Save(SaveStream: TKMemoryStream);
@@ -5362,11 +5372,11 @@ begin
       end;
 
     for I := 1 to fMapY do
-      {$IF SizeOf(Pointer) = 8}
-      WriteTilesIn32BitLayout(SaveStream, @Land^[I,1], fMapX); // Web port, see the procedure
+      {$IFDEF FPC}
+      WriteTilesInOfficialLayout(SaveStream, @Land^[I,1], fMapX); // Web port, see the procedure
       {$ELSE}
       SaveStream.Write(Land[I,1], SizeOf(Land^[I,1]) * fMapX);
-      {$IFEND}
+      {$ENDIF}
 
     // Restore unit pointers
     for I := 1 to fMapY do
@@ -5389,11 +5399,11 @@ begin
   FallingTrees.LoadFromStream(LoadStream);
 
   for I := 1 to fMapY do
-    {$IF SizeOf(Pointer) = 8}
-    ReadTilesIn32BitLayout(LoadStream, @Land^[I,1], fMapX); // Web port, see the procedure
+    {$IFDEF FPC}
+    ReadTilesInOfficialLayout(LoadStream, @Land^[I,1], fMapX); // Web port, see the procedure
     {$ELSE}
     LoadStream.Read(Land[I,1], SizeOf(Land^[I,1]) * fMapX);
-    {$IFEND}
+    {$ENDIF}
 
   for I := 1 to fMapY do
     for J := 1 to fMapX do
