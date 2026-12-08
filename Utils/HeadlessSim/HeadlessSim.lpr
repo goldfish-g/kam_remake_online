@@ -307,6 +307,9 @@ begin
 
   if gGame = nil then
     Fail('the game did not start; see the game log (--log)');
+  // A save keeps the speed it was made at, and above x5 each update plays several ticks, so a check
+  // line could only land every few ticks (Docs/WebPort/trials/T5.md). Speed does not affect the game.
+  gGame.SetSpeedActual(GAME_SPEED_NORMAL);
 
   WriteLn(gOut, '# tick', #9, 'seed', #9, 'save-crc');
   WriteCheck(gGame.Params.Tick);
