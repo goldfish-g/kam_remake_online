@@ -16,6 +16,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Does: adds the `upstream` remote; finds the upstream commit of the release chosen as base by its `KM_Revision.inc` value; tags it `base-r<number>`.
 - Done when: the tag exists and `Docs/WebPort/trials/README.md` records the base revision.
 - Needs: the owner's choice of base release (`PLAN.md` §9).
+- State (2026-12-08): the branch sits on upstream `b20588b68`, master at r16437. The release r16397 is upstream `6ba0a2e97`, 40 commits earlier, and those commits change the simulation. Built from the branch, the port leaves the official game within 11 ticks; built from `6ba0a2e97` with the port's changes, it stays in step (`trials/T5.md`). Cross-play and official replays need the port to build the release's revision. The owner decided on 2026-12-08 that development follows the latest upstream commit. That was already the branch's base: upstream `master` had nothing newer than `b20588b68`, so the rebase changed nothing. As decision D16 has it, a web release for play with official clients, and every T5 comparison, is built from the upstream commit of the public release: `6ba0a2e97` for r16397. Still to do: the `base-r<number>` tag.
 
 **P0.2 Toolchain image (T0)** — done 2026-11-26
 - Does: Dockerfile that bootstraps with the latest stable Free Pascal, builds trunk at the pinned commit for x86_64-linux, cross-installs wasm32-wasip1 with the runtime compiled for the chosen exception mode, and adds Node 25+, wabt, Binaryen, Mesa software OpenGL, Xvfb, SDL2, Wine or an AArch64 emulator for `headless-ref`.
@@ -129,11 +130,11 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: five fixtures run for 36,000 ticks each, twice, with identical logs.
 - State: five fixtures in `tests/fixtures/first-set.tsv`: the first mission of each original campaign, two multiplayer maps as Advanced AI skirmishes (one scripted) and a scripted single-player map. `tools/fixtures.sh` runs them natively twice and on WebAssembly and compares. All five repeat exactly natively; WebAssembly matches native on all but `tsk01` (`trials/T2.md`). The simulation starts without sprite packs. 2026-12-03: a sixth, `age-old-rivalry` (a scripted single-player map in eight files). All six repeat exactly natively and match on WebAssembly, save CRC included. Maps with terrain layers need the tile sprites (`HeadlessSim` loads them, as `Utils/Runner` does), and a map with difficulty levels starts on the level the menu would pick.
 
-**P1.12 Files from the official build**
+**P1.12 Files from the official build** — done 2026-12-08 for saves and single-player replays
 - Does: loads saves, replays and maps written by the official Windows build of the base revision. Fixes layout differences with packing directives in `KaM_Remake.inc` and a converter for 10-byte `Extended` values if any are found in files.
 - Done when: an official save loads and continues; an official replay plays to its end.
-- Needs: P0.6, replays from the owner.
-- State: waiting for the owner's saves and replays, expected from about 2026-12-09. The official r16397 build is a 32-bit Windows program (`trials/T0.md`), so its pointer-dependent layout is the WebAssembly one. Since 2026-12-03 64-bit builds write and read that layout too, and each build loads the other's saves (`trials/T2.md`). No `Extended` value is written into saves.
+- Needs: P0.6. (Replays from the owner are no longer needed: `tools/official.sh` runs the official release under Wine and records them.)
+- State: until 2026-12-08 this waited for saves and replays from the owner. The official r16397 build is a 32-bit Windows program (`trials/T0.md`), so its pointer-dependent layout is the WebAssembly one. Since 2026-12-03 64-bit builds write and read that layout too, and each build loads the other's saves (`trials/T2.md`). No `Extended` value is written into saves. 2026-12-08: official saves and replays, recorded by the release itself under Wine. They load and play on both targets and stay in step with the official game, field by field after 14,700 ticks, once the port is built from the release's revision (`trials/T5.md`). One layout difference was found and fixed: Delphi aligns a set on a byte boundary, so official terrain rows hold `Passability` and `WalkConnect` a byte earlier than Free Pascal's record. Loading reported nothing, since the record size is the same. `KM_Terrain` now converts rows to and from the official layout on every Free Pascal target. Packing directives were not needed. Multiplayer saves and replays are still to try.
 
 **P1.13 T2 report** — started: `trials/T2.md`
 - Done when: `Docs/WebPort/trials/T2.md` records the compile-error categories found, the layout findings, and the verdict.
@@ -164,6 +165,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Does: builds `HeadlessSim` for a target with 64-bit `Extended` and runs it (Wine or emulator). Adds a tool that compares two check logs and reports the first differing tick.
 - Touches: `tools/compare-logs`.
 - Done when: `headless-ref` and `headless-wasm` logs are compared for every fixture, and `headless-ref` against `headless-native` as the early read on T5.
+- State (2026-12-08): the official executable itself is now the reference. It runs under Wine (`tools/official.sh`), its autosaves give states and replays, and a copy patched to autosave every tick locates a divergence to the tick (`trials/T5.md`). A Free Pascal reference build may no longer be needed.
 
 **P2.5 Divergence tooling**
 - Does: wires the existing random-number call logging (`DBG_RNG_SPY`, `src/game/misc/KM_RandomChecks.pas`) into `HeadlessSim` so that, for a differing tick, the first differing call site can be named.
@@ -352,7 +354,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 **P7.6 Hidden tabs in multiplayer** — the hidden-mode driver under real lockstep load. Done when: a player hidden for five minutes does not stall the others.
 
-**P7.7 Parity with the official build (T5)** — runs the owner's replays through `headless-ref` and `headless-wasm`; triages divergences; then either enables cross-play or applies the revision segregation of D15. Done when: `Docs/WebPort/trials/T5.md` states outcome A, B or C and what was done.
+**P7.7 Parity with the official build (T5)** — runs the owner's replays through `headless-ref` and `headless-wasm`; triages divergences; then either enables cross-play or applies the revision segregation of D15. Done when: `Docs/WebPort/trials/T5.md` states outcome A, B or C and what was done. Started 2026-12-08 with replays recorded by the official build under Wine. Early read: outcome A on one single-player recording, for both targets. Comparisons build the release's own upstream commit with the port's changes applied (D16, P0.1).
 
 **P7.8 T8 and G3** — the checks of T8. Done when: `T8.md` and `G3.md` are filed.
 

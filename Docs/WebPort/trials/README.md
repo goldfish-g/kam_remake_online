@@ -6,8 +6,10 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 |---|---|---|
 | T0 Toolchain image and inputs | Passed; original game (2026-12-01) and KaM Remake release r16397 (2026-12-02) in place with size reports | [T0.md](T0.md) |
 | T1 Language and runtime smoke test | Passed: Node; Edge and Firefox by hand; Chromium, Firefox and WebKit headless | [T1.md](T1.md) |
-| T2 Free Pascal headless simulation | In progress: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Waiting for official saves and replays (P1.12) | [T2.md](T2.md) |
-| T3 to T8 | Not started | |
+| T2 Free Pascal headless simulation | In progress: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Official saves load and continue, and an official replay plays to its end (2026-12-08) | [T2.md](T2.md) |
+| T3, T4 | Not started | |
+| T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not | [T5.md](T5.md) |
+| T6 to T8 | Not started | |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 
@@ -31,6 +33,8 @@ PROGRAM=tests/fpc/t_fpc_fixes.lpr KEEP=<dir> tools/build.sh headless-native
 NATIVE=<dir> WASM=<dir> tools/fixtures.sh <game folder> <out dir> [fixture...]
                                                      # the fixtures of tests/fixtures/first-set.tsv: each natively
                                                      # twice and as WebAssembly, compared (T2)
+tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
+                                                     # replays; see T5.md for driving it and comparing
 ```
 
 The scripts pipe their sources into Docker, so no host path is passed to the Docker daemon.
