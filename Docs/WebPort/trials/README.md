@@ -7,15 +7,16 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T0 Toolchain image and inputs | Passed; original game (2026-12-01) and KaM Remake release r16397 (2026-12-02) in place with size reports | [T0.md](T0.md) |
 | T1 Language and runtime smoke test | Passed: Node; Edge and Firefox by hand; Chromium, Firefox and WebKit headless | [T1.md](T1.md) |
 | T2 Free Pascal headless simulation | In progress: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Official saves load and continue, and an official replay plays to its end (2026-12-08) | [T2.md](T2.md) |
-| T3, T4 | Not started | |
-| T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not | [T5.md](T5.md) |
+| T3 The simulation on WebAssembly | **Passed** 2026-12-19 on the reference phone (Galaxy Z Fold7, Chrome): the same game as native; criterion set by the owner, parity with the PC game. Replaying the PC's own hour of the heaviest fixture, the phone took 1.35 times as long per tick as the official build | [T3.md](T3.md) |
+| T4 | Not started | |
+| T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
 | T6 to T8 | Not started | |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 
 ## Where measurements were taken
 
-Everything so far ran in Docker on the build host: AMD Ryzen 7 3700X (8 cores, 16 threads), 31 GB of memory, Node 26.13.1 (V8 14.6). This is a desktop processor, not the reference laptop the plan asks for. The pass criteria that depend on a reference machine (T3, T7f) still need one named.
+Everything so far ran in Docker on the build host: AMD Ryzen 7 3700X (8 cores, 16 threads), 31 GB of memory, Node 26.13.1 (V8 14.6). This is a desktop processor. The reference device, named on 2026-12-19, is a Samsung Galaxy Z Fold7 (`../PLAN.md` section 9 item 4); the pass criteria that depend on it (T3, T7f) are measured there through a test page (`T3.md`).
 
 ## How to rerun
 
@@ -33,6 +34,8 @@ PROGRAM=tests/fpc/t_fpc_fixes.lpr KEEP=<dir> tools/build.sh headless-native
 NATIVE=<dir> WASM=<dir> tools/fixtures.sh <game folder> <out dir> [fixture...]
                                                      # the fixtures of tests/fixtures/first-set.tsv: each natively
                                                      # twice and as WebAssembly, compared (T2)
+TIMING=1 NATIVE=<dir> WASM=<dir> tools/fixtures.sh ...  # T3: the fixtures with per-tick times
+WASM=<dir> tools/bench-web.sh start <game folder>    # T3: the speed test page for the reference phone, port 8766
 tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
                                                      # replays; see T5.md for driving it and comparing
 ```

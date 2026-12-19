@@ -172,9 +172,10 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Does: wires the existing random-number call logging (`DBG_RNG_SPY`, `src/game/misc/KM_RandomChecks.pas`) into `HeadlessSim` so that, for a differing tick, the first differing call site can be named.
 - Done when: a deliberately injected difference is located to its call site.
 
-**P2.6 Measurements (T3)**
+**P2.6 Measurements (T3)** — done 2026-12-19: T3 passed (parity with the official PC build, the owner's criterion)
 - Does: tick time (mean and 95th percentile), peak memory, module size raw and compressed, mission load time, autosave duration, deepest recursion, effect of optimisation switches and `wasm-opt`.
 - Done when: `Docs/WebPort/trials/T3.md` holds the numbers against the pass criteria.
+- State: `trials/T3.md`. `HeadlessSim --timing`, `TIMING=1 tools/fixtures.sh` and the phone page (`tools/bench-web.sh`). Native `-O3` computes a different game from `-O1` (80-bit intermediates), so native stays at `-O1`; WebAssembly gives the same game at `-O3` with `wasm-opt`, 3% faster and half the size. Deepest recursion not measured.
 
 **P2.7 PascalScript on the RTTI call path (T4)**
 - Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). (2026-12-03: still to do; a map script that divides by zero ends the WebAssembly program, `trials/T2.md`.) Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
