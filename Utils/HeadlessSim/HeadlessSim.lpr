@@ -6,7 +6,7 @@ program HeadlessSim;
   Work package P1.10 of Docs/WebPort/WORK.md. Modelled on Utils/Runner/Unit_Runner.pas.
 
   Usage:
-    HeadlessSim --data <game folder> (--map <mission .dat> | --save <save name> | --replay <.sav path>)
+    HeadlessSim --data <game folder> (--map <mission .dat> | --save <save name> | --replay <.sav path> | --sav <.sav path>)
                 [--loc N] [--ai none|classic|advanced] [--difficulty <level>] [--seed N] [--ticks N] [--log-every N]
                 [--out <file>] [--log <file>] [--dump <prefix> [--dump-tick N]] [--save-at N] [--scan]
 
@@ -21,6 +21,11 @@ program HeadlessSim;
                none for a map without levels. Scripts may rely on a level being set
   --save       load this single-player save, by name, from <data>/Saves
   --replay     play back the replay that belongs to this .sav file
+  --sav        load this save, of any kind (a multiplayer save too), and play on from it as a replay
+               with the .rpl beside it, as the game's own replay viewer does (NewGameSaveAndReplay)
+  --trap-errors  turn a runtime error (range check, overflow, access violation...) into a crash with
+               a call stack. On WebAssembly an exception carries no stack trace, but a trap does: Node
+               prints the WebAssembly call stack, with function names
   --seed       random seed for a --map game (default 4, as Utils/Runner uses); saves and replays keep
                their own. A fixed seed is what makes two runs comparable.
   --ticks      how many ticks to run (default 600, one minute of game time)
@@ -67,6 +72,9 @@ type
 
 var
   gArgData, gArgMap, gArgSave, gArgReplay, gArgOut, gArgLog, gArgDump: string;
+  gArgSavPath: string = '';
+  gArgTrapErrors: Boolean = False;
+  gTrapZero: Integer = 0;
   gArgLoc: Integer = -1;
   gArgAI: TKMAIType = aitNone;
   gArgDumpTick: Integer = 0;
@@ -110,6 +118,14 @@ end;
 {$ENDIF}
 
 
+// --trap-errors: integer division by zero traps on WebAssembly, and a trap shows its call stack
+procedure TrapOnRuntimeError(ErrNo: Longint; Address: CodePointer; Frame: Pointer);
+begin
+  WriteLn(StdErr, 'HeadlessSim: runtime error ', ErrNo, '; trapping for a call stack');
+  gTrapZero := 1 div gTrapZero;
+end;
+
+
 procedure Fail(const aMessage: string);
 begin
   WriteLn(StdErr, 'HeadlessSim: ', aMessage);
@@ -140,6 +156,8 @@ begin
     else if ParamStr(I) = '--map' then       gArgMap := Next
     else if ParamStr(I) = '--save' then      gArgSave := Next
     else if ParamStr(I) = '--replay' then    gArgReplay := Next
+    else if ParamStr(I) = '--sav' then       gArgSavPath := Next
+    else if ParamStr(I) = '--trap-errors' then gArgTrapErrors := True
     else if ParamStr(I) = '--loc' then       gArgLoc := StrToInt(Next)
     else if ParamStr(I) = '--ai' then
     begin
@@ -164,8 +182,8 @@ begin
     else
       Fail('unknown argument ' + ParamStr(I));
   end;
-  if Ord(gArgMap <> '') + Ord(gArgSave <> '') + Ord(gArgReplay <> '') <> 1 then
-    Fail('give exactly one of --map, --save, --replay');
+  if Ord(gArgMap <> '') + Ord(gArgSave <> '') + Ord(gArgReplay <> '') + Ord(gArgSavPath <> '') <> 1 then
+    Fail('give exactly one of --map, --save, --replay, --sav');
   if gArgLogEvery < 1 then
     Fail('--log-every must be at least 1');
   if gArgSeed < 1 then
@@ -176,6 +194,11 @@ begin
   if not FileExists(gArgData + 'data' + PathDelim + 'defines' + PathDelim + 'unit.dat') then
     Fail('no game data in ' + gArgData + ' (data' + PathDelim + 'defines' + PathDelim + 'unit.dat is missing). ' +
          '--data must point at a KaM Remake install.');
+  // Without the terrain tiles a map with terrain layers fails natively, and on WebAssembly, where
+  // reading through nil does not fault, plays on with passability computed from zeroes: a wrong
+  // game with no error (trial T4)
+  if not FileExists(gArgData + 'data' + PathDelim + 'Sprites' + PathDelim + 'Tileset.rxx') then
+    Fail('data' + PathDelim + 'Sprites' + PathDelim + 'Tileset.rxx is missing in ' + gArgData + '; the simulation needs the terrain tiles');
 end;
 
 
@@ -484,6 +507,8 @@ begin
     gGameApp.NewGameSingleMap(ExpandFileName(gArgMap), 'HeadlessSim', gArgLoc, NO_OVERWRITE_COLOR, MapDifficulty, gArgAI)
   else if gArgSave <> '' then
     gGameApp.NewGameSingleSave(gArgSave)
+  else if gArgSavPath <> '' then
+    gGameApp.NewGameSaveAndReplay(ExpandFileName(gArgSavPath), ChangeFileExt(ExpandFileName(gArgSavPath), '.rpl'))
   else
     gGameApp.NewGameReplay(ExpandFileName(gArgReplay));
 
@@ -546,6 +571,8 @@ begin
     Rewrite(gOut);
   end;
 
+  if gArgTrapErrors then
+    ErrorProc := @TrapOnRuntimeError;
   gSetUpUsec := NowUsec;
   SetUp;
   gSetUpUsec := NowUsec - gSetUpUsec;

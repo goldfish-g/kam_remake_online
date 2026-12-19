@@ -96,13 +96,22 @@ for (const [host, vfs] of mounts) {
   if (time) process.stderr.write(`node-run: mounted ${host} at ${vfs} (${n} files)\n`);
 }
 
+// For --trace: the path a path_* call names, decoded from the module's memory (pointer and length
+// are arguments 2 and 3, or 1 and 2 for the calls without lookup flags)
+function tracePath(name: string, args: unknown[]): string {
+  if (!name.startsWith('path_') || !wasi?.memory) return '';
+  const at = ['path_open', 'path_filestat_get', 'path_filestat_set_times', 'path_link'].includes(name) ? 2 : 1;
+  const bytes = new Uint8Array(wasi.memory.buffer, Number(args[at]), Number(args[at + 1]));
+  return ` [${new TextDecoder().decode(bytes)}]`;
+}
+
 const wasi = new Wasi({
   fs,
   args: [modulePath.replace(/^.*\//, ''), ...programArgs],
   env,
   stdout: (line) => process.stdout.write(line + '\n'),
   stderr: (line) => process.stderr.write(line + '\n'),
-  trace: trace ? (name, args, result) => process.stderr.write(`wasi ${name}(${args.join(', ')}) = ${result}\n`) : undefined,
+  trace: trace ? (name, args, result) => process.stderr.write(`wasi ${name}(${args.join(', ')}) = ${result}${tracePath(name, args)}\n`) : undefined,
 });
 
 const module = await WebAssembly.compile(readFileSync(modulePath));
