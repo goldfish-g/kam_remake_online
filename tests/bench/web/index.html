@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KaM Remake speed test</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f3ec; --fg: #23201b; --muted: #6f685c; --card: #fffdf8; --line: #ddd5c6;
+    --grid: #e7e0d2; --accent: #2f6fd6; --reference: #c2772e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17161a; --fg: #ece8e1; --muted: #a39d92; --card: #211f25; --line: #37343c;
+      --grid: #2d2a31; --accent: #6ea3ff; --reference: #e3a15c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 1rem 16px 3rem; }
+  h1 { font-size: 1.4rem; margin: .2rem 0 .4rem; }
+  h2 { font-size: 1.05rem; margin: 1.6rem 0 .5rem; }
+  p { margin: .4rem 0; }
+  .muted { color: var(--muted); font-size: .92rem; }
+  ul.buttons { list-style: none; padding: 0; margin: .8rem 0; display: grid; gap: .5rem; }
+  button { width: 100%; text-align: left; font: inherit; padding: .75rem 1rem; border-radius: 10px;
+           border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  button:not(:disabled):active { transform: translateY(1px); }
+  button:disabled { opacity: .5; }
+  #status { font-weight: 600; margin-top: .6rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-top: 1rem; }
+  .clockrow { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+  #clock { font-size: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #ticks { color: var(--muted); font-variant-numeric: tabular-nums; }
+  progress { width: 100%; height: 6px; margin: .4rem 0 .8rem; accent-color: var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; text-align: center; }
+  .stats div { font-size: .8rem; color: var(--muted); }
+  .stats strong { display: block; font-size: 1.25rem; color: var(--fg); font-variant-numeric: tabular-nums; }
+  #mine { color: var(--accent); }
+  #pc { color: var(--reference); }
+  .view { display: grid; gap: 1rem; margin-top: 1rem; }
+  @media (min-width: 700px) { .view { grid-template-columns: 1fr 1fr; align-items: start; } }
+  #minimap { width: 100%; height: auto; image-rendering: pixelated; border-radius: 8px; background: #000; display: block; }
+  #chart { width: 100%; height: 210px; display: block; }
+  .legend { display: flex; gap: 1rem; font-size: .82rem; color: var(--muted); flex-wrap: wrap; }
+  .legend span::before { content: ''; display: inline-block; width: 14px; height: 3px; border-radius: 2px;
+                         vertical-align: middle; margin-right: .35rem; background: currentColor; }
+  .legend .me { color: var(--accent); } .legend .pc { color: var(--reference); }
+  .legend span { white-space: nowrap; }
+  ul.results { padding-left: 1.2rem; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 40vh; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+<h1>KaM Remake speed test</h1>
+<p>Plays the game without its graphics, as WebAssembly in this browser, and measures how long each game tick takes.
+The result goes back to the build host by itself.</p>
+<p class="muted">Keep the screen on while a test runs: if it switches off, the times are not reliable. A long test takes about six minutes.</p>
+<ul class="buttons" id="scenarios"></ul>
+<p id="status">Loading…</p>
+
+<section class="card" id="live" hidden>
+  <div id="live-title" class="muted"></div>
+  <div class="clockrow"><span id="clock">0:00</span><span id="ticks"></span></div>
+  <progress id="progress" max="1" value="0"></progress>
+  <div class="stats">
+    <div><strong id="mine">–</strong>per tick here</div>
+    <div id="pc-label"><strong id="pc">–</strong>per tick on the PC</div>
+    <div><strong id="speed">–</strong>real-time speed</div>
+  </div>
+  <div class="view">
+    <canvas id="minimap" width="1" height="1" aria-label="Minimap of the game"></canvas>
+    <div>
+      <canvas id="chart" aria-label="Milliseconds per tick over game time"></canvas>
+      <div class="legend"><span class="me">This device</span><span class="pc" id="pc-legend">PC, official game (incl. drawing)</span></div>
+    </div>
+  </div>
+</section>
+
+<h2>Results</h2>
+<ul class="results" id="results"></ul>
+<details><summary class="muted">Output</summary><pre id="log"></pre></details>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>
