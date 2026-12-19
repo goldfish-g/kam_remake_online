@@ -1,0 +1,22 @@
+Pass a dynamic array to a game function as its pointer under Free Pascal
+
+x64.inc passed the address of the script variable when compiled by Free Pascal. Free Pascal passes
+a dynamic array value parameter as the array pointer itself on x86_64, as Delphi does, so the game
+read a length from the wrong memory: Utils.ArrayRemoveIndexI allocated without bound (trial T4).
+
+--- a/Source/x64.inc	2026-12-19 21:12:10.525170588 +0000
++++ b/Source/x64.inc	2026-12-19 21:12:10.532943569 +0000
+@@ -555,11 +555,9 @@
+               Result := True;
+               exit;
+             end else begin
+-            {$IFDEF FPC}
+-              StoreReg(IPointer(FVar.Dta));
+-            {$ELSE}
++            // Free Pascal passes a dynamic array by value, as its pointer, as Delphi does
++            // (compiler/x86_64/cpupara.pas, push_addr_param: is_dynamic_array gives False)
+               StoreReg(IPointer(FVar.Dta^));
+-            {$ENDIF}
+             end;
+           end;
+         btRecord:

@@ -4,7 +4,8 @@ unit KM_WebInit;
   The game's strings are UnicodeString under Delphi and AnsiString under Free Pascal, so
   conversions between the two happen all over the code. Without a Unicode manager they lose
   every non-ASCII character (trial T1). This unit installs Free Pascal's own manager and makes
-  UTF-8 the code page for Ansi strings and file names, before any other unit initialises.
+  UTF-8 the code page for Ansi strings and for file names (both of Free Pascal's file-system code
+  pages), before any other unit initialises.
 
   The manager compares strings through a collation table, and without one every locale-aware
   comparison failed with "Widestring manager not available": AnsiCompareText, AnsiSameText,
@@ -29,6 +30,9 @@ uses
 initialization
   SetMultiByteConversionCodePage(CP_UTF8);
   SetMultiByteRTLFileSystemCodePage(CP_UTF8);
+  // Unicode file names are converted with this one. On WebAssembly it is single-byte by default,
+  // so a non-ASCII character in a path became '?' and the file was not found (trial T4)
+  SetMultiByteFileSystemCodePage(CP_UTF8);
   SetActiveCollation('DUCET');
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
 

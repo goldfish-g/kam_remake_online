@@ -207,7 +207,7 @@ InvokeCall.inc
 +              AddArg(@Slots[ArgCount], TypeInfo(Integer), SizeOf(Integer));
 +            end
 +            else
-+              AddPointer(fvar.dta);
++              AddArg(fvar.dta, TypeInfo(Pointer), SizeOf(Pointer)); // a dynamic array goes as its own pointer
 +          btSet:
 +            case TPSTypeRec_Set(fvar.aType).aByteSize of
 +              1:    AddArg(fvar.dta, TypeInfo(Byte), SizeOf(Byte));
