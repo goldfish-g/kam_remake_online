@@ -15,7 +15,7 @@ if [ -n "$OLD" ] && [ "$OLD" != "$NEW" ]; then docker rmi "$OLD" >/dev/null 2>&1
 docker rm -f kmr-browsers-run >/dev/null 2>&1 || true
 # shared memory for the browsers without sharing the host's IPC namespace
 rc=0
-docker run --name kmr-browsers-run --init --shm-size=2g kmr-browsers:latest || rc=$?
+docker run --name kmr-browsers-run --init --shm-size=2g --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" kmr-browsers:latest || rc=$?
 mkdir -p "$OUT"
 docker cp kmr-browsers-run:/out/. "$OUT/" || true
 docker rm kmr-browsers-run >/dev/null

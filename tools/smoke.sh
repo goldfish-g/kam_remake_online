@@ -10,4 +10,4 @@ tar -c docker/smoke/Dockerfile tests/smoke web/wasi \
 NEW=$(docker images -q kmr-smoke:latest)
 # Remove the image this script built last time; nothing else is touched
 if [ -n "$OLD" ] && [ "$OLD" != "$NEW" ]; then docker rmi "$OLD" >/dev/null 2>&1 || true; fi
-docker run --rm kmr-smoke:latest
+docker run --rm --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" kmr-smoke:latest

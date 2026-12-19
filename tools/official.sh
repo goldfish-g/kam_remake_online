@@ -30,7 +30,7 @@ start)
   if [ -z "$(docker images -q $IMAGE)" ]; then
     tar -c docker/wine/Dockerfile | docker build -f docker/wine/Dockerfile -t $IMAGE - >&2
   fi
-  docker run -d --name "$NAME" --network none --shm-size 512m $IMAGE sleep infinity >/dev/null
+  docker run -d --name "$NAME" --network none --shm-size 512m --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" $IMAGE sleep infinity >/dev/null
   (cd "$release" && tar -c --exclude=./Music --exclude='./Modding graphics' .) | docker cp - "$NAME":/home/kmr/game
   inbox 'wine oalinst.exe /s >/dev/null 2>&1; wineserver -w'
   docker exec -d "$NAME" sh -c 'Xvfb :1 -screen 0 1280x800x24 +extension GLX >/tmp/xvfb.log 2>&1'

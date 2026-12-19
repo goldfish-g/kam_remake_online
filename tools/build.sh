@@ -40,7 +40,7 @@ tar -c \
   --exclude=src/ext/pascalscript_submodule/Samples --exclude=src/ext/pascalscript_submodule/Help \
   --exclude=src/forms \
   KaM_Remake.inc KM_Revision.inc KM_NetProtocolRevision.inc KM_TextIDs.inc src Utils/HeadlessSim tests/fpc \
-| { rc=0; docker run --rm -i -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" "$IMAGE" sh -c '
+| { rc=0; docker run --rm -i --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" "$IMAGE" sh -c '
   set -u
   mkdir -p /w && cd /w && tar -x
   # Sources are written for Windows, where file names ignore case. The compiler tries the name as

@@ -53,7 +53,7 @@ case "${1:-}" in
     PORT=${3:-8766}
     : "${WASM:?set WASM to the folder holding HeadlessSim.wasm}"
     docker rm -f "$NAME" >/dev/null 2>&1 || true
-    docker create --name "$NAME" -p "$PORT:$PORT" -e PORT="$PORT" "$IMAGE" sh /w/tools/bench-web.sh --inside >/dev/null
+    docker create --name "$NAME" -p "$PORT:$PORT" --memory 1g --memory-swap 1g -e PORT="$PORT" "$IMAGE" sh /w/tools/bench-web.sh --inside >/dev/null
     TAB=$(printf '\t')
     MAPS=$(grep -v '^#' tests/fixtures/first-set.tsv | while IFS="$TAB" read -r name mission opts source; do
       [ -n "$name" ] && dirname "$mission"; done)
@@ -65,7 +65,7 @@ case "${1:-}" in
       (cd "$GAME" && printf '%s\n' data/defines data/text data/gfx/fonts data/gfx/*.bbm data/locales.txt \
         data/Sprites/Tileset.rxx && printf '%s\n' "$MAPS") \
         | tar -c -C "$GAME" --transform 's,^,g/,' --exclude='*.mi' -T -
-    } | docker run --rm -i --network none "$IMAGE" sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && tar -c -C / w' \
+    } | docker run --rm -i --network none --memory 2g --memory-swap 2g "$IMAGE" sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && tar -c -C / w' \
       | docker cp - "$NAME:/"
     docker start "$NAME" >/dev/null
     sleep 2

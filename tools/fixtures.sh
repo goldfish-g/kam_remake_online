@@ -93,7 +93,7 @@ done)
   printf '%s\n' "$DIRS" | tar -c -C "$GAME" --transform 's,^,g/,' \
     --exclude='data/sfx/speech.*' --exclude=data/sfx/songs --exclude=data/gfx/video --exclude='*.mi' \
     data -T -
-} | docker run --rm -i --network none -e TICKS="$TICKS" -e EVERY="$EVERY" -e ONLY="$ONLY" -e TIMING="${TIMING:-}" "$IMAGE" \
+} | docker run --rm -i --network none --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" -e TICKS="$TICKS" -e EVERY="$EVERY" -e ONLY="$ONLY" -e TIMING="${TIMING:-}" "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/fixtures.sh --inside' \
   | tar -x -C "$OUT"
 
