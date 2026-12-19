@@ -131,13 +131,13 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: five fixtures run for 36,000 ticks each, twice, with identical logs.
 - State: five fixtures in `tests/fixtures/first-set.tsv`: the first mission of each original campaign, two multiplayer maps as Advanced AI skirmishes (one scripted) and a scripted single-player map. `tools/fixtures.sh` runs them natively twice and on WebAssembly and compares. All five repeat exactly natively; WebAssembly matches native on all but `tsk01` (`trials/T2.md`). The simulation starts without sprite packs. 2026-12-03: a sixth, `age-old-rivalry` (a scripted single-player map in eight files). All six repeat exactly natively and match on WebAssembly, save CRC included. Maps with terrain layers need the tile sprites (`HeadlessSim` loads them, as `Utils/Runner` does), and a map with difficulty levels starts on the level the menu would pick.
 
-**P1.12 Files from the official build** — done 2026-12-08 for saves and single-player replays
+**P1.12 Files from the official build** — done (single-player 2026-12-08, multiplayer 2026-12-19)
 - Does: loads saves, replays and maps written by the official Windows build of the base revision. Fixes layout differences with packing directives in `KaM_Remake.inc` and a converter for 10-byte `Extended` values if any are found in files.
 - Done when: an official save loads and continues; an official replay plays to its end.
 - Needs: P0.6. (Replays from the owner are no longer needed: `tools/official.sh` runs the official release under Wine and records them.)
 - State: until 2026-12-08 this waited for saves and replays from the owner. The official r16397 build is a 32-bit Windows program (`trials/T0.md`), so its pointer-dependent layout is the WebAssembly one. Since 2026-12-03 64-bit builds write and read that layout too, and each build loads the other's saves (`trials/T2.md`). No `Extended` value is written into saves. 2026-12-08: official saves and replays, recorded by the release itself under Wine. They load and play on both targets and stay in step with the official game, field by field after 14,700 ticks, once the port is built from the release's revision (`trials/T5.md`). One layout difference was found and fixed: Delphi aligns a set on a byte boundary, so official terrain rows hold `Passability` and `WalkConnect` a byte earlier than Free Pascal's record. Loading reported nothing, since the record size is the same. `KM_Terrain` now converts rows to and from the official layout on every Free Pascal target. Packing directives were not needed. Multiplayer saves and replays are still to try.
 
-**P1.13 T2 report** — started: `trials/T2.md`
+**P1.13 T2 report** — done 2026-12-19: `trials/T2.md`, T2 passed
 - Done when: `Docs/WebPort/trials/T2.md` records the compile-error categories found, the layout findings, and the verdict.
 
 ---
@@ -177,7 +177,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: `Docs/WebPort/trials/T3.md` holds the numbers against the pass criteria.
 - State: `trials/T3.md`. `HeadlessSim --timing`, `TIMING=1 tools/fixtures.sh` and the phone page (`tools/bench-web.sh`). Native `-O3` computes a different game from `-O1` (80-bit intermediates), so native stays at `-O1`; WebAssembly gives the same game at `-O3` with `wasm-opt`, 3% faster and half the size. Deepest recursion not measured.
 
-**P2.7 PascalScript on the RTTI call path (T4)**
+**P2.7 PascalScript on the RTTI call path (T4)** — started 2026-12-19: corpus runner `tools/corpus.sh`, 403 of 411 missions the same on both targets (`trials/T4.md`); the generated test of all 493 functions still to write
 - Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). (2026-12-03: still to do; a map script that divides by zero ends the WebAssembly program, `trials/T2.md`.) Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
 - Done when: `Docs/WebPort/trials/T4.md` shows identical compile results and check logs, native against WebAssembly.
 

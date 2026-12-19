@@ -6,9 +6,9 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 |---|---|---|
 | T0 Toolchain image and inputs | Passed; original game (2026-12-01) and KaM Remake release r16397 (2026-12-02) in place with size reports | [T0.md](T0.md) |
 | T1 Language and runtime smoke test | Passed: Node; Edge and Firefox by hand; Chromium, Firefox and WebKit headless | [T1.md](T1.md) |
-| T2 Free Pascal headless simulation | In progress: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Official saves load and continue, and an official replay plays to its end (2026-12-08) | [T2.md](T2.md) |
+| T2 Free Pascal headless simulation | **Passed** 2026-12-19: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Official saves load and continue, and an official replay plays to its end (2026-12-08). Multiplayer saves and replays of the official build load and play in step too (2026-12-19) | [T2.md](T2.md) |
 | T3 The simulation on WebAssembly | **Passed** 2026-12-19 on the reference phone (Galaxy Z Fold7, Chrome): the same game as native; criterion set by the owner, parity with the PC game. Replaying the PC's own hour of the heaviest fixture, the phone took 1.35 times as long per tick as the official build | [T3.md](T3.md) |
-| T4 | Not started | |
+| T4 Scripts on WebAssembly | In progress 2026-12-19: 403 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly. Fixed: dynamic-array arguments (both call paths; the native one exhausted the build host's memory), non-ASCII file names on WebAssembly. Open: Extended on the native call path, upstream's navigation mesh reading past its array (Cross), two missions differing from the first tick | [T4.md](T4.md) |
 | T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
 | T6 to T8 | Not started | |
 
@@ -36,6 +36,8 @@ NATIVE=<dir> WASM=<dir> tools/fixtures.sh <game folder> <out dir> [fixture...]
                                                      # twice and as WebAssembly, compared (T2)
 TIMING=1 NATIVE=<dir> WASM=<dir> tools/fixtures.sh ...  # T3: the fixtures with per-tick times
 WASM=<dir> tools/bench-web.sh start <game folder>    # T3: the speed test page for the reference phone, port 8766
+NATIVE=<dir> WASM=<dir> tools/corpus.sh <game folder> <maps repository> <out dir>
+                                                     # T4: every scripted mission of the public maps repository
 tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
                                                      # replays; see T5.md for driving it and comparing
 ```
