@@ -35,16 +35,35 @@ program HeadlessSim;
                as if never interrupted, which the check logs of the two runs show
   --scan       before the game starts, scan the map and save folders as the menus do and report
                how many were found (work package P1.7: the scanners run without threads). Writes
-               the maps' .mi cache files into the game folder, as the game does }
+               the maps' .mi cache files into the game folder, as the game does
+  --timing     write how long each tick took, in microseconds, to this file (lines: tick, time), and
+               print a summary on standard error: set-up and game load times, mean, median, 95th and
+               99th percentile and longest tick, and the heap's peak size (trial T3). Writing check
+               lines and dumps is not counted
+  --view-ms    every N milliseconds of wall-clock time, write a picture of the game to standard output,
+               for a page to show while the game runs (tests/bench/web): one line
+                 #view <tick> <width> <height> <ticks since last> <their mean usec> <their max usec> <base64 RGB>
+               with the minimap as the game draws it. A replay shows the whole map, as the replay
+               viewer can; other games show what the human player sees. Drawing only reads the game }
 {$I KaM_Remake.inc}
 
 uses
   {$IFDEF LINUX}cthreads,{$ENDIF} // native Linux builds need the thread manager for critical sections
   KM_WebInit, // must stay first after cthreads: sets up string conversion before other units initialise
-  SysUtils, Classes, TypInfo,
+  SysUtils, Classes, TypInfo, Math, Generics.Collections,
+  {$IFDEF CPUWASM32}WasiAPI,{$ELSE}Linux, UnixType,{$ENDIF}
   KM_Defaults, KM_CommonUtils, KM_CommonClasses, KM_Log,
   KM_GameApp, KM_GameAppSettings, KM_GameSettings, KM_GameTypes, KM_MapTypes,
-  KM_Game, KM_WebThreads, KM_Maps, KM_Saves;
+  KM_Game, KM_WebThreads, KM_Maps, KM_Saves,
+  KM_GameParams, KM_HandsCollection, KM_MinimapGame,
+  KM_Resource, KM_ResSprites, KM_ResTypes, KM_ResTilesetTypes, KM_CommonTypes;
+
+type
+  // The game's minimap updates only when something is rendered; this draws it regardless
+  TKMViewMinimap = class(TKMMinimapGame)
+  public
+    procedure Draw;
+  end;
 
 var
   gArgData, gArgMap, gArgSave, gArgReplay, gArgOut, gArgLog, gArgDump: string;
@@ -57,7 +76,38 @@ var
   gArgScan: Boolean = False;
   gArgSaveAt: Integer = -1;
   gArgDifficulty: string = '';
+  gArgTiming: string = '';
+  gSetUpUsec, gLoadUsec: Int64;
+  gArgViewMs: Integer = 0;
+  gView: TKMViewMinimap;
+  gViewLastUsec, gViewSum, gViewMax: Int64;
+  gViewTicks: Integer;
   gOut: TextFile;
+
+
+procedure TKMViewMinimap.Draw;
+begin
+  DoUpdate(True);
+end;
+
+
+// A monotonic clock in microseconds. The game's own TimeGetUsec goes through Now under Free Pascal.
+function NowUsec: Int64;
+{$IFDEF CPUWASM32}
+var
+  ns: __wasi_timestamp_t;
+begin
+  __wasi_clock_time_get(__WASI_CLOCKID_MONOTONIC, 1000, @ns);
+  Result := Int64(ns div 1000);
+end;
+{$ELSE}
+var
+  ts: timespec;
+begin
+  clock_gettime(CLOCK_MONOTONIC, @ts);
+  Result := Int64(ts.tv_sec) * 1000000 + ts.tv_nsec div 1000;
+end;
+{$ENDIF}
 
 
 procedure Fail(const aMessage: string);
@@ -109,6 +159,8 @@ begin
     else if ParamStr(I) = '--scan' then      gArgScan := True
     else if ParamStr(I) = '--save-at' then   gArgSaveAt := StrToInt(Next)
     else if ParamStr(I) = '--difficulty' then gArgDifficulty := Next
+    else if ParamStr(I) = '--timing' then    gArgTiming := Next
+    else if ParamStr(I) = '--view-ms' then   gArgViewMs := StrToInt(Next)
     else
       Fail('unknown argument ' + ParamStr(I));
   end;
@@ -294,10 +346,140 @@ begin
 end;
 
 
+function Base64(const aBytes: TBytes): AnsiString;
+const
+  ALPHABET: AnsiString = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var
+  I, O, N, V: Integer;
+begin
+  N := Length(aBytes);
+  SetLength(Result, ((N + 2) div 3) * 4);
+  I := 0;
+  O := 1;
+  while I < N do
+  begin
+    V := aBytes[I] shl 16;
+    if I + 1 < N then V := V or (aBytes[I + 1] shl 8);
+    if I + 2 < N then V := V or aBytes[I + 2];
+    Result[O] := ALPHABET[(V shr 18) and 63 + 1];
+    Result[O + 1] := ALPHABET[(V shr 12) and 63 + 1];
+    if I + 1 < N then Result[O + 2] := ALPHABET[(V shr 6) and 63 + 1] else Result[O + 2] := '=';
+    if I + 2 < N then Result[O + 3] := ALPHABET[V and 63 + 1] else Result[O + 3] := '=';
+    Inc(I, 3);
+    Inc(O, 4);
+  end;
+end;
+
+
+// The minimap paints terrain in each tile's average colour, which the game computes only when it
+// renders (KM_Resource). Only the minimaps use these colours.
+procedure LoadTileColors;
+var
+  pack: TKMSpritePack;
+  colors: TKMColor3bArray;
+begin
+  pack := TKMSpritePack.Create(rxTiles, True);
+  try
+    pack.LoadFromRXXFile(ExeDir + 'data' + PathDelim + 'Sprites' + PathDelim + RX_INFO[rxTiles].FileName + '.rxx');
+    colors := pack.GetAverageSpriteColors(TILES_CNT);
+    if Length(colors) = TILES_CNT then
+      gRes.Tileset.SetTileColors(colors);
+  finally
+    pack.Free;
+  end;
+end;
+
+
+// The --view-ms line: the minimap and the tick times since the previous one
+procedure WriteView(aTick: Cardinal);
+var
+  I, N: Integer;
+  rgb: TBytes;
+  col: Cardinal;
+begin
+  if gView = nil then
+  begin
+    LoadTileColors;
+    gView := TKMViewMinimap.Create(False);
+    gView.LoadFromTerrain;
+    // The replay viewer's "show everything" (it only selects what the spectator sees)
+    if gGameParams.IsReplay then
+      gMySpectator.FOWIndex := -1;
+  end;
+  gView.Draw;
+  N := gView.MapX * gView.MapY;
+  SetLength(rgb, N * 3);
+  for I := 0 to N - 1 do
+  begin
+    col := gView.Base[I];
+    rgb[I * 3] := col and $FF;
+    rgb[I * 3 + 1] := (col shr 8) and $FF;
+    rgb[I * 3 + 2] := (col shr 16) and $FF;
+  end;
+  Flush(gOut); // check lines may go to standard output too; keep them whole
+  WriteLn(Output, '#view ', aTick, ' ', gView.MapX, ' ', gView.MapY, ' ', gViewTicks, ' ',
+    gViewSum div Max(gViewTicks, 1), ' ', gViewMax, ' ', Base64(rgb));
+  Flush(Output);
+  gViewTicks := 0;
+  gViewSum := 0;
+  gViewMax := 0;
+  gViewLastUsec := NowUsec;
+end;
+
+
+// Writes the per-tick times and prints their summary
+procedure WriteTiming(const aTicks: array of Int64; aFirstTick: Cardinal);
+var
+  F: TextFile;
+  sorted: TArray<Int64>;
+  I, longest: Integer;
+  sum: Int64;
+
+  function Ms(aUsec: Double): string;
+  begin
+    Result := FormatFloat('0.000', aUsec / 1000);
+  end;
+
+  function Pct(aP: Double): Int64;
+  begin
+    Result := sorted[Min(High(sorted), Trunc(aP * Length(sorted)))];
+  end;
+
+begin
+  if (gArgTiming = '') or (Length(aTicks) = 0) then Exit;
+
+  AssignFile(F, gArgTiming);
+  Rewrite(F);
+  WriteLn(F, '# tick', #9, 'usec');
+  sum := 0;
+  longest := 0;
+  SetLength(sorted, Length(aTicks));
+  for I := 0 to High(aTicks) do
+  begin
+    WriteLn(F, aFirstTick + Cardinal(I) + 1, #9, aTicks[I]);
+    Inc(sum, aTicks[I]);
+    if aTicks[I] > aTicks[longest] then
+      longest := I;
+    sorted[I] := aTicks[I];
+  end;
+  CloseFile(F);
+  TArrayHelper<Int64>.Sort(sorted);
+
+  WriteLn(StdErr, 'HeadlessSim: timing: set-up ', Ms(gSetUpUsec), ' ms, game load ', Ms(gLoadUsec), ' ms, ',
+    Length(aTicks), ' ticks: mean ', Ms(sum / Length(aTicks)), ' ms, median ', Ms(Pct(0.5)),
+    ', p95 ', Ms(Pct(0.95)), ', p99 ', Ms(Pct(0.99)), ', longest ', Ms(aTicks[longest]),
+    ' at tick ', aFirstTick + Cardinal(longest) + 1, '; heap peak ', GetFPCHeapStatus.MaxHeapSize div 1048576, ' MiB');
+end;
+
+
 procedure Run;
 var
   I: Integer;
+  t, dt: Int64;
+  ticks: array of Int64;
+  firstTick: Cardinal;
 begin
+  t := NowUsec;
   if gArgMap <> '' then
     gGameApp.NewGameSingleMap(ExpandFileName(gArgMap), 'HeadlessSim', gArgLoc, NO_OVERWRITE_COLOR, MapDifficulty, gArgAI)
   else if gArgSave <> '' then
@@ -305,6 +487,7 @@ begin
   else
     gGameApp.NewGameReplay(ExpandFileName(gArgReplay));
 
+  gLoadUsec := NowUsec - t;
   if gGame = nil then
     Fail('the game did not start; see the game log (--log)');
   // A save keeps the speed it was made at, and above x5 each update plays several ticks, so a check
@@ -314,12 +497,29 @@ begin
   WriteLn(gOut, '# tick', #9, 'seed', #9, 'save-crc');
   WriteCheck(gGame.Params.Tick);
   WriteDump(gGame.Params.Tick);
+  firstTick := gGame.Params.Tick;
+  if gArgTiming <> '' then
+    SetLength(ticks, gArgTicks);
+  if gArgViewMs > 0 then
+    WriteView(gGame.Params.Tick);
   for I := 1 to gArgTicks do
   begin
+    t := NowUsec;
     gGameApp.DoGameTick;
     TKMInlineThread.RunPending; // as the web frame loop does
+    dt := NowUsec - t;
+    if gArgTiming <> '' then
+      ticks[I - 1] := dt;
     if gGame = nil then
       Fail('the game stopped at tick ' + IntToStr(I));
+    if gArgViewMs > 0 then
+    begin
+      Inc(gViewTicks);
+      Inc(gViewSum, dt);
+      gViewMax := Max(gViewMax, dt);
+      if NowUsec - gViewLastUsec >= Int64(gArgViewMs) * 1000 then
+        WriteView(gGame.Params.Tick);
+    end;
     // A finished mission pauses the game; carry on, as the Runner does
     if gGame.IsPaused then
       gGame.Hold(False, grWin);
@@ -329,6 +529,7 @@ begin
     if gGame.Params.Tick = Cardinal(gArgSaveAt) then
       gGame.Save('HeadlessSim');
   end;
+  WriteTiming(ticks, firstTick);
 end;
 
 
@@ -345,7 +546,9 @@ begin
     Rewrite(gOut);
   end;
 
+  gSetUpUsec := NowUsec;
   SetUp;
+  gSetUpUsec := NowUsec - gSetUpUsec;
   try
     if gArgScan then
       ScanFolders;

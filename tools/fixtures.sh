@@ -7,6 +7,8 @@
 # NATIVE and WASM are the folders holding HeadlessSim and HeadlessSim.wasm, as written by
 # KEEP=<dir> tools/build.sh headless-native|headless-wasm. TICKS (default 36000) and EVERY (default
 # 1000) set the run length and the check interval. With no names, every fixture in the list runs.
+# With TIMING=1, every run also records how long each tick took (HeadlessSim --timing): per run a
+# <name>.<run>.timing file in <out dir>, and the summary lines are printed with the results (trial T3).
 #
 # Only data/ (without speech, songs and video) and each fixture's own folder are streamed into
 # the container, which mounts them at /g for both builds, so both see the same files at the same
@@ -40,6 +42,7 @@ if [ "${1:-}" = --inside ]; then
       rm -rf /g/Saves
       s=$(date +%s%N)
       ./HeadlessSim --data /g/ --map "/g/$mission" $opts --ticks "$TICKS" --log-every "$EVERY" \
+        ${TIMING:+--timing "/out/$name.$run.timing"} \
         --out "/out/$name.$run.check" --log "/out/$name.$run.log" --dump "/out/$name.$run" --dump-tick "$TICKS" \
         > "/out/$name.$run.out" 2> "/out/$name.$run.err" \
         || echo "exit $?" >> "/out/$name.$run.err"
@@ -48,8 +51,9 @@ if [ "${1:-}" = --inside ]; then
     rm -rf /g/Saves
     s=$(date +%s%N)
     node web/wasi/node-run.ts --time --mount /g=/g --save "/g/$name.wasm.check=/out/$name.wasm.check" \
+      ${TIMING:+--save "/g/$name.wasm.timing=/out/$name.wasm.timing"} \
       --save "/g/$name.wasm.txt=/out/$name.wasm.txt" --save "/g/$name.wasm.log=/out/$name.wasm.log" HeadlessSim.wasm -- \
-      --data /g/ --map "/g/$mission" $opts --ticks "$TICKS" --log-every "$EVERY" \
+      --data /g/ --map "/g/$mission" $opts --ticks "$TICKS" --log-every "$EVERY" ${TIMING:+--timing "/g/$name.wasm.timing"} \
       --out "/g/$name.wasm.check" --log "/g/$name.wasm.log" --dump "/g/$name.wasm" --dump-tick "$TICKS" \
       > "/out/$name.wasm.out" 2> "/out/$name.wasm.err" \
       || echo "exit $?" >> "/out/$name.wasm.err"
@@ -89,7 +93,7 @@ done)
   printf '%s\n' "$DIRS" | tar -c -C "$GAME" --transform 's,^,g/,' \
     --exclude='data/sfx/speech.*' --exclude=data/sfx/songs --exclude=data/gfx/video --exclude='*.mi' \
     data -T -
-} | docker run --rm -i --network none -e TICKS="$TICKS" -e EVERY="$EVERY" -e ONLY="$ONLY" "$IMAGE" \
+} | docker run --rm -i --network none -e TICKS="$TICKS" -e EVERY="$EVERY" -e ONLY="$ONLY" -e TIMING="${TIMING:-}" "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/fixtures.sh --inside' \
   | tar -x -C "$OUT"
 
@@ -129,5 +133,10 @@ for f in "$OUT"/*.native-a.check; do
   [ "$warnn" = 0 ] && [ "$warnw" = 0 ] || script="$script; script warnings: native $warnn, wasm $warnw"
   [ "$warnn" = "$warnw" ] || status=1
   echo "$name: native twice $rep ($lines check points); native vs wasm check logs (seed, save CRC) $seeds; $dump$script"
+  if [ -n "${TIMING:-}" ]; then
+    for run in native-a native-b wasm; do
+      echo "  $run: $(grep -h -o 'timing: .*' "$OUT/$name.$run.err" 2>/dev/null || echo 'no timing line')"
+    done
+  fi
 done
 exit $status

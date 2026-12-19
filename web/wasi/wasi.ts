@@ -85,6 +85,8 @@ export class Wasi {
   nextFd = 4;
   /** How often each call was made; the smoke test reports this. */
   calls: Map<string, number> = new Map();
+  /** Every file opened, by the path the program gave (directories left out). */
+  opened: Set<string> = new Set();
   imports: Record<string, (...a: any[]) => number>;
   trace: WasiOptions["trace"];
 
@@ -407,6 +409,7 @@ export class Wasi {
           this.fs.attach(where.parent, node);
         }
         if (oflags & O_DIRECTORY && node.kind !== 'dir') return ERRNO.NOTDIR;
+        if (node.kind !== 'dir') this.opened.add(path);
         const fd = this.nextFd++;
         if (node.kind === 'dir') {
           this.fds.set(fd, { kind: 'dir', node });

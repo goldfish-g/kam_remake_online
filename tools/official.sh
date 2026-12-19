@@ -13,6 +13,9 @@
 # The container has no network. The game's settings are changed before its first start: autosave
 # every 300 ticks (the minimum), keep 50 autosaves (the maximum), top speed (F8) 40 times normal.
 # Every autosave holds a save (.sav), the base save of the game (.bas) and its replay (.rpl).
+# AUTOSAVE_EVERY, TOP_SPEED and FPS_CAP override the autosave interval in ticks (300 to 6000), the
+# F8 speed (40) and the frame cap (the game's own default, 60; 10 to 1000). Trial T3 times the
+# official game with a low frame cap, so that drawing takes as little of the processor as it can.
 set -eu
 cd "$(dirname "$0")/.."
 IMAGE=kmr-wine:r1
@@ -36,7 +39,8 @@ start)
   docker exec -d "$NAME" sh -c 'wine KaM_Remake.exe >/tmp/game.log 2>&1'
   i=0; until inbox "test -f \"$SETTINGS\"" 2>/dev/null; do i=$((i+1)); [ $i -lt 60 ] || { echo 'no settings file' >&2; exit 1; }; sleep 1; done
   sleep 3; inbox 'wineserver -k' || true; sleep 1
-  inbox "sed -i -e 's/Frequency=\"[0-9]*\" Count=\"[0-9]*\"/Frequency=\"300\" Count=\"50\"/' -e 's/VeryFast=\"[0-9.]*\"/VeryFast=\"40.0000\"/' \"$SETTINGS\""
+  inbox "sed -i -e 's/Frequency=\"[0-9]*\" Count=\"[0-9]*\"/Frequency=\"${AUTOSAVE_EVERY:-300}\" Count=\"50\"/' -e 's/VeryFast=\"[0-9.]*\"/VeryFast=\"${TOP_SPEED:-40}.0000\"/' \"$SETTINGS\""
+  [ -z "${FPS_CAP:-}" ] || inbox "sed -i -e 's/FPSCap=\"[0-9]*\"/FPSCap=\"$FPS_CAP\"/' \"$SETTINGS\""
   inbox 'rm -rf Logs Saves'
   docker exec -d "$NAME" sh -c 'wine KaM_Remake.exe >/tmp/game.log 2>&1'
   sleep 10

@@ -8,7 +8,8 @@
 //   --env NAME=VALUE               sets an environment variable
 //   --trace                        prints every WASI call on standard error
 //   --time                         prints instantiation and run times on standard error
-// Options except --trace and --time may be repeated.
+//   --opened                       prints every file the program opened on standard error
+// Options except --trace, --time and --opened may be repeated.
 //
 // The exit status is the program's own. A trap (a WebAssembly runtime error) exits with 134
 // after printing the engine's message and stack.
@@ -21,7 +22,7 @@ import { MemFS, Wasi, WasiExit } from './wasi.ts';
 import type { VNode } from './vfs.ts';
 
 function usage(message: string): never {
-  process.stderr.write(`${message}\nusage: node web/wasi/node-run.ts [--mount host=vfs] [--save vfs=host] [--env N=V] [--trace] [--time] module.wasm [-- args]\n`);
+  process.stderr.write(`${message}\nusage: node web/wasi/node-run.ts [--mount host=vfs] [--save vfs=host] [--env N=V] [--trace] [--time] [--opened] module.wasm [-- args]\n`);
   process.exit(2);
 }
 
@@ -36,6 +37,7 @@ const saves: [string, string][] = [];
 const env: Record<string, string> = {};
 let trace = false;
 let time = false;
+let opened = false;
 let modulePath: string | undefined;
 let programArgs: string[] = [];
 
@@ -52,6 +54,7 @@ for (let i = 0; i < argv.length; i++) {
     env[k] = v;
   } else if (a === '--trace') trace = true;
   else if (a === '--time') time = true;
+  else if (a === '--opened') opened = true;
   else if (a.startsWith('--')) usage(`unknown option ${a}`);
   else if (modulePath === undefined) modulePath = a;
   else usage(`unexpected argument ${a}`);
@@ -136,6 +139,7 @@ for (const [vfs, host] of saves) {
 if (wasi.unimplemented.size > 0) {
   process.stderr.write(`node-run: WASI calls answered with NOSYS: ${[...wasi.unimplemented].join(', ')}\n`);
 }
+if (opened) for (const p of [...wasi.opened].sort()) process.stderr.write(`node-run: opened ${p}\n`);
 if (time) {
   const peak = (exports.memory as WebAssembly.Memory).buffer.byteLength / 1048576;
   process.stderr.write(`node-run: load and instantiate ${(t1 - t0).toFixed(0)} ms, run ${(t2 - t1).toFixed(0)} ms, memory ${peak.toFixed(0)} MiB\n`);
