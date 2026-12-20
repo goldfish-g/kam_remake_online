@@ -8,11 +8,13 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T1 Language and runtime smoke test | Passed: Node; Edge and Firefox by hand; Chromium, Firefox and WebKit headless | [T1.md](T1.md) |
 | T2 Free Pascal headless simulation | **Passed** 2026-12-19: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Official saves load and continue, and an official replay plays to its end (2026-12-08). Multiplayer saves and replays of the official build load and play in step too (2026-12-19) | [T2.md](T2.md) |
 | T3 The simulation on WebAssembly | **Passed** 2026-12-19 on the reference phone (Galaxy Z Fold7, Chrome): the same game as native; criterion set by the owner, parity with the PC game. Replaying the PC's own hour of the heaviest fixture, the phone took 1.35 times as long per tick as the official build | [T3.md](T3.md) |
-| T4 Scripts on WebAssembly | In progress 2026-12-19: 403 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly. Fixed: dynamic-array arguments (both call paths; the native one exhausted the build host's memory), non-ASCII file names on WebAssembly. Open: Extended on the native call path, upstream's navigation mesh reading past its array (Cross), two missions differing from the first tick | [T4.md](T4.md) |
+| T4 Scripts on WebAssembly | **Passed** 2026-12-20: 410 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly (the 411th differs through the native build's case-sensitive file names), and all 493 script functions give the same results | [T4.md](T4.md) |
 | T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
 | T6 to T8 | Not started | |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
+
+**Gate G1** (is the simulation, with scripts, correct and fast enough on WebAssembly?): **go** on 2026-12-20, after T2, T3 and T4 passed ([G1.md](G1.md)).
 
 ## Where measurements were taken
 
@@ -38,6 +40,7 @@ TIMING=1 NATIVE=<dir> WASM=<dir> tools/fixtures.sh ...  # T3: the fixtures with 
 WASM=<dir> tools/bench-web.sh start <game folder>    # T3: the speed test page for the reference phone, port 8766
 NATIVE=<dir> WASM=<dir> tools/corpus.sh <game folder> <maps repository> <out dir>
                                                      # T4: every scripted mission of the public maps repository
+NATIVE=<dir> WASM=<dir> tools/scriptapi.sh <game folder> <out dir>   # T4: every script function once
 tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
                                                      # replays; see T5.md for driving it and comparing
 ```

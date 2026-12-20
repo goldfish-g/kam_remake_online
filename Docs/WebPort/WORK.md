@@ -177,15 +177,15 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: `Docs/WebPort/trials/T3.md` holds the numbers against the pass criteria.
 - State: `trials/T3.md`. `HeadlessSim --timing`, `TIMING=1 tools/fixtures.sh` and the phone page (`tools/bench-web.sh`). Native `-O3` computes a different game from `-O1` (80-bit intermediates), so native stays at `-O1`; WebAssembly gives the same game at `-O3` with `wasm-opt`, 3% faster and half the size. Deepest recursion not measured.
 
-**P2.7 PascalScript on the RTTI call path (T4)** — started 2026-12-19: corpus runner `tools/corpus.sh`, 403 of 411 missions the same on both targets (`trials/T4.md`); the generated test of all 493 functions still to write
-- Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). (2026-12-03: still to do; a map script that divides by zero ends the WebAssembly program, `trials/T2.md`.) Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
+**P2.7 PascalScript on the RTTI call path (T4)** — done 2026-12-20: T4 passed (`trials/T4.md`); `tools/corpus.sh` (410 of 411 missions the same on both targets) and `tools/scriptapi.sh` (all 493 functions); PascalScript patches 0005 (native call path) and 0006 (division by zero)
+- Does: builds PascalScript with `USEINVOKECALL` for WebAssembly (the fork enables it only for ARM under Free Pascal: `Source/PascalScriptFPC.inc`), on the patched `Rtti.Invoke` of the toolchain. Natively it keeps its x64 call path: `Rtti.Invoke` needs libffi there and fails some cases (T1). Adds an explicit zero check to the interpreter's integer division, which today relies on catching an exception that WebAssembly never raises (`Source/uPSRuntime.pas:4679, 5370, 6388`). (Done 2026-12-20: PascalScript patch 0006, `trials/T4.md`.) Adds a corpus runner (every scripted map in the public maps repository: 669 script files) and a generated test that calls each of the 493 API methods once.
 - Done when: `Docs/WebPort/trials/T4.md` shows identical compile results and check logs, native against WebAssembly.
 
 **P2.8 Call trampolines (only if P2.7 fails)**
 - Does: the generator of D13: reads the declarations in `src/scripting/KM_Scripting.pas`, groups by parameter shape, emits a `wasm.inc` beside the fork's `x86.inc` and `x64.inc`.
 - Done when: P2.7's criteria pass on it.
 
-**P2.9 G1**
+**P2.9 G1** — done 2026-12-20: go (`trials/G1.md`)
 - Done when: `Docs/WebPort/trials/G1.md` states the decision with the T2, T3 and T4 reports linked.
 
 ---
