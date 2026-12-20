@@ -79,7 +79,7 @@ type
     function HitControl(X,Y: Integer; aIncludeDisabled: Boolean = False; aIncludeNotHitable: Boolean = False): TKMControl;
 
     function KeyDown    (Key: Word; Shift: TShiftState): Boolean;
-    procedure KeyPress  (Key: Char);
+    procedure KeyPress  (Key: WideChar);
     function KeyUp      (Key: Word; Shift: TShiftState): Boolean;
     procedure MouseDown (X,Y: Integer; Shift: TShiftState; Button: TMouseButton);
     procedure MouseMove (X,Y: Integer; Shift: TShiftState);
@@ -336,7 +336,7 @@ type
     procedure SetPosCenterH;
 
     function KeyDown(Key: Word; Shift: TShiftState): Boolean; virtual;
-    procedure KeyPress(Key: Char); virtual;
+    procedure KeyPress(Key: WideChar); virtual;
     function KeyUp(Key: Word; Shift: TShiftState): Boolean; virtual;
     procedure MouseDown (X,Y: Integer; Shift: TShiftState; Button: TMouseButton); virtual;
     procedure MouseMove (X,Y: Integer; Shift: TShiftState); virtual;
@@ -533,7 +533,7 @@ begin
 end;
 
 
-procedure TKMControl.KeyPress(Key: Char);
+procedure TKMControl.KeyPress(Key: WideChar);
 //var
 //  I: Integer;
 //  keyPress: TKMKeyPress;
@@ -1949,7 +1949,7 @@ begin
 end;
 
 
-procedure TKMMasterControl.KeyPress(Key: Char);
+procedure TKMMasterControl.KeyPress(Key: WideChar);
 begin
   if Self = nil then Exit;
 

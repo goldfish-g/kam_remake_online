@@ -61,7 +61,7 @@ type
     procedure MouseMove(X,Y: Integer; Shift: TShiftState); override;
     procedure MouseUp(X,Y: Integer; Shift: TShiftState; Button: TMouseButton); override;
     function KeyDown(Key: Word; Shift: TShiftState): Boolean; override;
-    procedure KeyPress(Key: Char); override;
+    procedure KeyPress(Key: WideChar); override;
     function KeyUp(Key: Word; Shift: TShiftState): Boolean; override;
   end;
 
@@ -405,7 +405,7 @@ begin
 end;
 
 
-procedure TKMSelectableEdit.KeyPress(Key: Char);
+procedure TKMSelectableEdit.KeyPress(Key: WideChar);
 begin
   inherited;
 

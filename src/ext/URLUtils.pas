@@ -27,7 +27,8 @@ const
 //and KromUtils is not Linux compatible. Therefore this function is copied directly from KromUtils.
 function CharInSet(C: WideChar; S: TSetOfAnsiChar): Boolean;
 begin
-  Result := (Ord(C) <= High(Byte)) and (AnsiChar(C) in S);
+  // The ordinal, not AnsiChar(C): under Free Pascal that converts through the code page
+  Result := (Ord(C) <= High(Byte)) and (AnsiChar(Byte(Ord(C))) in S);
 end;
 
 

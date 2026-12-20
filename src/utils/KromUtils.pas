@@ -261,7 +261,9 @@ end;
 
 function CharInSet(C: WideChar; S: TSetOfAnsiChar): Boolean;
 begin
-  Result := (Ord(C) <= MAXBYTE) and (AnsiChar(C) in S);
+  // The ordinal, not AnsiChar(C): under Free Pascal that converts through the code page and turns
+  // every character from 128 to 255 into '?' when strings are UTF-8
+  Result := (Ord(C) <= MAXBYTE) and (AnsiChar(Byte(Ord(C))) in S);
 end;
 
 

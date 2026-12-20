@@ -116,9 +116,7 @@ type
 
     procedure ClearGameResGenTemp;
 
-    {$IFDEF LOAD_GAME_RES_ASYNC}
     procedure GenerateTexturesFromLoadedRXZ(aIsRXA: Boolean);
-    {$ENDIF}
 
     procedure ClearTemp; virtual;//Release non-required data
   end;
@@ -243,6 +241,7 @@ uses
   IOUtils,
   StrUtils,
   {$ENDIF}
+  {$IFDEF FPC} StrUtils, {$ENDIF} // IfThen
   KromUtils,
   {$IFDEF LOAD_GAME_RES_ASYNC}
 
@@ -1566,7 +1565,6 @@ begin
 end;
 
 
-{$IFDEF LOAD_GAME_RES_ASYNC}
 // Generate texture atlases from previosly prepared SpriteInfo data (loaded from RXX, Bin Packed, copied to atlas)
 // Preparation was done asynchroniously by TTGameResourceLoader thread
 // Texture generating task can be done only by main thread, as OpenGL does not work with multiple threads
@@ -1602,7 +1600,6 @@ begin
     end;
   {$ENDIF}
 end;
-{$ENDIF}
 
 
 { TKMResSprites }
@@ -2063,10 +2060,10 @@ function TKMResSprites.LoadRXASpritesAndGenTextures(aRT: TRXType): Boolean;
 begin
   Result := LoadRXASprites(aRT);
 
-  {$IFDEF LOAD_GAME_RES_ASYNC}
-  if Result then
+  // Also without the asynchronous loader (NO_ASYNC_LOAD), where nothing else makes these textures;
+  // not when nothing is drawn, as MakeGFX
+  if Result and not SKIP_RENDER then
     fSprites[aRT].GenerateTexturesFromLoadedRXZ(True);
-  {$ENDIF}
 end;
 
 

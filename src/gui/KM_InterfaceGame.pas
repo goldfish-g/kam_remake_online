@@ -69,7 +69,7 @@ type
 
     procedure KeyDown(Key: Word; Shift: TShiftState; aIsFirst: Boolean; var aHandled: Boolean); override;
     procedure KeyUp(Key: Word; Shift: TShiftState; var aHandled: Boolean); override;
-    procedure KeyPress(Key: Char); override;
+    procedure KeyPress(Key: WideChar); override;
     procedure MouseWheel(Shift: TShiftState; WheelSteps: Integer; X,Y: Integer; var aHandled: Boolean); override;
     procedure MouseMove(Shift: TShiftState; X,Y: Integer; var aHandled: Boolean); override;
     procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X,Y: Integer); override;
@@ -352,7 +352,7 @@ begin
 end;
 
 
-procedure TKMUserInterfaceGame.KeyPress(Key: Char);
+procedure TKMUserInterfaceGame.KeyPress(Key: WideChar);
 begin
   if Assigned(fOnUserAction) then
     fOnUserAction(uatKeyPress);

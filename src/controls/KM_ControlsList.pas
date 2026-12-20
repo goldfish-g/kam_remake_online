@@ -47,7 +47,7 @@ type
     property RowCount: Integer read GetRowCount;
 
     function KeyDown(Key: Word; Shift: TShiftState): Boolean; override;
-    procedure KeyPress(Key: Char); override;
+    procedure KeyPress(Key: WideChar); override;
     function KeyUp(Key: Word; Shift: TShiftState): Boolean; override;
   end;
 
@@ -342,7 +342,7 @@ type
     procedure JumpToSelected;
 
     function KeyDown(Key: Word; Shift: TShiftState): Boolean; override;
-    procedure KeyPress(Key: Char); override;
+    procedure KeyPress(Key: WideChar); override;
     function KeyUp(Key: Word; Shift: TShiftState): Boolean; override;
     procedure MouseDown(X,Y: Integer; Shift: TShiftState; Button: TMouseButton); override;
     procedure MouseMove(X,Y: Integer; Shift: TShiftState); override;
@@ -487,7 +487,7 @@ end;
 
 
 { TKMSearchableList }
-procedure TKMSearchableList.KeyPress(Key: Char);
+procedure TKMSearchableList.KeyPress(Key: WideChar);
 var
   I, oldIndex: Integer;
 begin
@@ -1695,7 +1695,7 @@ begin
 end;
 
 
-procedure TKMColumnBox.KeyPress(Key: Char);
+procedure TKMColumnBox.KeyPress(Key: WideChar);
 begin
   if PassAllKeys then
     Exit

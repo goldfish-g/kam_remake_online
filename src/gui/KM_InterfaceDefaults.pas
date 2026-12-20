@@ -85,7 +85,7 @@ type
     property ToolbarWidth: Integer read GetToolbarWidth;
 
     procedure KeyDown(Key: Word; Shift: TShiftState; aIsFirst: Boolean; var aHandled: Boolean); virtual;
-    procedure KeyPress(Key: Char); virtual;
+    procedure KeyPress(Key: WideChar); virtual;
     procedure KeyUp(Key: Word; Shift: TShiftState; var aHandled: Boolean); virtual;
     //Child classes don't pass these events to controls depending on their state
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X,Y: Integer); virtual;
@@ -241,7 +241,7 @@ begin
 end;
 
 
-procedure TKMUserInterfaceCommon.KeyPress(Key: Char);
+procedure TKMUserInterfaceCommon.KeyPress(Key: WideChar);
 begin
   fMyControls.KeyPress(Key);
 end;
