@@ -3,9 +3,10 @@
   host. The host creates the rendering context and makes it current before kmr_init, and shows
   each frame when the game swaps (sys_present).
 
-  Under the SDL host (KMR_HOST_SDL) the renderer is the real dglOpenGL, which is set up on that
-  context as the desktop's Unix build does. Headless builds pass no render control at all, so
-  none of this runs there. }
+  With the GL compatibility layer (KMR_GL_LAYER: the sdl-layer and web flavours) the game's
+  OpenGL 1.x calls go to the layer (src/web/gl), which is set up on that context here. In
+  sdl-legacy the renderer is the real dglOpenGL, set up as the desktop's Unix build does.
+  Headless builds pass no render control at all, so none of this runs there. }
 
 interface
 
@@ -32,17 +33,27 @@ type
 implementation
 {$IFNDEF KMR_HEADLESS}
 uses
-  {$IFDEF KMR_HOST_SDL}dglOpenGL,{$ENDIF}
+  SysUtils,
+  {$IFDEF KMR_GL_LAYER}KM_GLLayer,{$ELSE}{$IFDEF KMR_HOST_SDL}dglOpenGL,{$ENDIF}{$ENDIF}
   KM_HostAPI;
 {$ENDIF}
 
 procedure TKMRenderControl.CreateRenderContext;
+{$IFDEF KMR_GL_LAYER}
+var
+  err: string;
+{$ENDIF}
 begin
+  {$IFDEF KMR_GL_LAYER}
+  if not GLLayerInit(err) then
+    raise Exception.Create('The GL compatibility layer could not start: ' + err);
+  {$ELSE}
   {$IFDEF KMR_HOST_SDL}
   // As the desktop's Unix build after making the LCL context current
   InitOpenGL;
   ReadExtensions;
   ReadImplementationProperties;
+  {$ENDIF}
   {$ENDIF}
 end;
 

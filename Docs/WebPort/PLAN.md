@@ -341,7 +341,7 @@ One small Pascal library, run in Node, Chrome, Firefox and Safari.
 
 ### T7. Browser vertical slice
 
-- **Method.** Worker, OffscreenCanvas, WebGL2 back end, WASI file system, asset loading, input. Reach the main menu, start a mission, play.
+- **Method.** Worker, OffscreenCanvas, WebGL2 back end, WASI file system, asset loading, input. Reach the main menu, start a mission, play. The owner plays a campaign mission by hand from the menu to the victory screen there (moved from P3.8 on 2026-12-20, where it was reached through the storehouse cheat).
 
 | Item | Check | Pass |
 |---|---|---|

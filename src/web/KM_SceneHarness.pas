@@ -26,6 +26,8 @@ unit KM_SceneHarness;
     click <x> <y> [right]                 click at this screen position, through kmr_mouse_*
     key <vk>                              press and release a key, through kmr_key_*
     idle <n>                              n rounds of UpdateState and UpdateStateIdle(100)
+    mapimage <size>                       the shot is the game's whole-map image (SaveGameWholeMapToImage,
+                                          drawn into a framebuffer object), at most size pixels
 
   Nothing reads the clock: ticks are played one at a time as HeadlessSim plays them, drawing does
   not interpolate between ticks, idle rounds pass a fixed frame time, and while the frame is
@@ -48,11 +50,16 @@ uses
   KM_Defaults, KM_CommonTypes, KM_CommonUtils, KM_Points, KM_GameTypes, KM_MapTypes, KM_InterfaceTypes,
   KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_Render, KM_WebThreads, KM_HandsCollection,
   KM_MapEditor,
+  {$IFDEF KMR_GL_LAYER}KM_GLLayer,{$ENDIF}
   KM_IoGraphicUtils, KM_WebApp, KM_HostSDL;
 
 
 type
   EScene = class(Exception);
+
+var
+  // mapimage: the shot is the game's whole-map export at this size, instead of the screen
+  gMapImageSize: Integer = 0;
 
 
 // Splits a step into words; double quotes keep spaces in a word
@@ -368,6 +375,12 @@ begin
     kmr_key_up(IntArg(w, 1), 0);
   end
   else
+  if cmd = 'mapimage' then
+  begin
+    NeedGame(cmd);
+    gMapImageSize := IntArg(w, 1);
+  end
+  else
   if cmd = 'idle' then
     for I := 1 to IntArg(w, 1) do
     begin
@@ -381,6 +394,89 @@ begin
   if not kmr_running then
     raise EScene.Create('the game crashed (see the host''s standard error)');
 end;
+
+
+// The game's whole-map export: it draws into a framebuffer object and reads that back. It names
+// the file itself, after the date, under 'screenshots\'; that file is moved to the shot's place
+procedure CaptureMapImage(const aShotFile: string);
+var
+  sr: TSearchRec;
+  found: string;
+begin
+  TimeGetFrozenValue := 0;
+  TimeGetFrozen := True;
+  SDLHostHoldPresent(True);
+  try
+    gGameApp.SaveGameWholeMapToImage(itPng, gMapImageSize);
+  finally
+    SDLHostHoldPresent(False);
+    TimeGetFrozen := False;
+  end;
+  // On Unix the backslash is not a separator to the file system, so the game makes an empty
+  // folder screenshots and writes a file named screenshots\<name>.png beside it; Free Pascal's
+  // search reports only the part after the backslash
+  found := '';
+  if FindFirst(ExeDir + 'screenshots*.png', faAnyFile, sr) = 0 then
+  begin
+    if FileExists(ExeDir + 'screenshots\' + sr.Name) then
+      found := ExeDir + 'screenshots\' + sr.Name
+    else
+      found := ExeDir + sr.Name;
+    FindClose(sr);
+  end
+  else
+  if FindFirst(ExeDir + 'screenshots' + PathDelim + '*.png', faAnyFile, sr) = 0 then
+  begin
+    found := ExeDir + 'screenshots' + PathDelim + sr.Name;
+    FindClose(sr);
+  end;
+  if found = '' then
+    raise EScene.Create('mapimage: the game wrote no image');
+  if not RenameFile(found, aShotFile) then
+    raise EScene.CreateFmt('mapimage: cannot move %s to %s', [found, aShotFile]);
+end;
+
+
+{$IFDEF KMR_GL_LAYER}
+// The layer's own processor time per frame (trial T6): the captured frame drawn a few times as it
+// is, then with the layer dry, where vertex and draw calls return at once. Layer time is the
+// first less the time inside the back end less the second, which is what the game's own drawing
+// code costs
+procedure MeasureLayer;
+const
+  FRAMES = 5;
+var
+  I: Integer;
+  t, wet, dry, backend: Int64;
+begin
+  TimeGetFrozen := True;
+  SDLHostHoldPresent(True);
+  try
+    backend := 0;
+    t := GLLayerClockUsec;
+    for I := 1 to FRAMES do
+    begin
+      gGameApp.Render(True);
+      Inc(backend, GLLayerLastFrame.BackendUsec);
+    end;
+    wet := GLLayerClockUsec - t;
+    GLLayerSetDry(True);
+    try
+      t := GLLayerClockUsec;
+      for I := 1 to FRAMES do
+        gGameApp.Render(True);
+      dry := GLLayerClockUsec - t;
+    finally
+      GLLayerSetDry(False);
+    end;
+  finally
+    SDLHostHoldPresent(False);
+    TimeGetFrozen := False;
+  end;
+  WriteLn(StdErr, Format('GL layer, time per frame: layer %d us (frame %d us, back end %d us, frame drawn dry %d us)',
+    [(wet - backend - dry) div FRAMES, wet div FRAMES, backend div FRAMES, dry div FRAMES]));
+end;
+{$ENDIF}
 
 
 procedure Capture(const aShotFile: string);
@@ -407,6 +503,11 @@ begin
     TimeGetFrozen := False;
   end;
   SavePixelDataToFile(aShotFile, itPng, w, h, pixels);
+  {$IFDEF KMR_GL_LAYER}
+  // The counters of the captured frame (DESIGN.md 5.7), which trial T6 reads
+  WriteLn(StdErr, 'GL layer, captured frame: ', GLLayerStatsText(GLLayerLastFrame));
+  MeasureLayer;
+  {$ENDIF}
 end;
 
 
@@ -434,7 +535,10 @@ begin
       RunStep(step);
     end;
     step := 'capture';
-    Capture(aShotFile);
+    if gMapImageSize > 0 then
+      CaptureMapImage(aShotFile)
+    else
+      Capture(aShotFile);
   except
     on E: Exception do
       aError := Format('step "%s": %s: %s', [step, E.ClassName, E.Message]);

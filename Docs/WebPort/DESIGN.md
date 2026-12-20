@@ -30,6 +30,7 @@ All six compile the whole game except `src/forms`. Even the headless flavours co
 | `KMR_WEB` | command line, every flavour | Selects the web platform layer and the stand-in units |
 | `KMR_HEADLESS` | command line, headless flavours | `KM_Main` web variant compiles to stubs; no host interface is linked |
 | `KMR_HOST_SDL` | command line, sdl flavours | Host interface bound to SDL2 instead of imports |
+| `KMR_GL_LAYER` | command line, `sdl-layer` and `web` | The game's OpenGL calls go to the GL compatibility layer (`src/web/gl`, section 5) through the `dglOpenGL` stand-in; without it `sdl-legacy` uses the real `dglOpenGL` and headless builds draw nothing |
 | `NO_ASYNC_LOAD` | command line, every flavour | Existing switch (`KaM_Remake.inc:80-82`): sprites load on the calling thread |
 | `USEINVOKECALL` | `PascalScriptFPC.inc` for WebAssembly (patch 0002 in `src/web/patches/pascalscript/`); native builds keep the x64 path (T1) | PascalScript's RTTI call path. Under Free Pascal it is patch 0004's own version, which calls the function call manager directly (`trials/T2.md`) |
 
@@ -243,11 +244,11 @@ Consequence: a batch that ends on every texture change would mean two draw calls
 
 ### 5.2 Batcher
 
-- **Vertex.** Position (3 × float32, already in clip space), texture coordinate (2 × float32), colour (4 × uint8), texture slot (uint8), flags (uint8: alpha-only texture). 28 bytes with padding.
-- **Coordinates.** Immediate-mode vertices are multiplied by the current model-view and projection matrices on the processor at submit time. Matrix changes therefore never end a batch, and lines can be widened in screen space with no shader work.
+- **Vertex.** Position (4 × float32, already in clip space; w is kept so the debug-only 3D view, `RENDER_3D`, stays correct), texture coordinate (2 × float32), colour (4 × uint8), texture slot (uint8), flags (uint8: alpha-only texture). 32 bytes with padding.
+- **Coordinates.** Immediate-mode vertices are multiplied by the current model-view and projection matrices on the processor at submit time. Matrix changes therefore never end a batch, and lines can be widened in screen space with no shader work. Each row of the product is computed as Mesa's vertex stage computes it: the first product, then each further term as a fused multiply-add (emulated in double precision, which is exact for the product of two singles), terms with a zero coefficient skipped. Where texel edges fall exactly on pixel centres (a 32-texel tile drawn 40 pixels wide puts one there every fifth column), the last bit decides which texel a pixel shows; with plain multiply-and-add the terrain layers differed from the legacy renderer in streaks, with this order they match it to the pixel (T6).
 - **Texture slots.** Eight per batch. Slot 0 is a 1×1 white texture, used when no texture is bound. A texture not yet in the batch takes the next free slot.
-- **Primitives.** Everything becomes triangles: quads and quad strips split in two; fans and polygons fanned from the first vertex; lines, line strips and loops expanded to quads of the current width; points to squares. Stippled lines are cut into dashes at submit (pattern bit = 2 pixels, matching the factor of 2 the game always passes).
-- **A batch ends when:** a ninth texture is needed; blend function, depth, stencil, colour-mask, scissor or alpha-test state differs from the batch's; the vertex-array path is used; pixels are read or the framebuffer changes; the frame ends; the buffer is full.
+- **Primitives.** Everything becomes triangles: quads and quad strips split in two; fans and polygons fanned from the first vertex; lines, line strips and loops expanded to quads of the current width (at least 1 pixel) in window space, widened along the minor axis as OpenGL widens aliased lines (an x-major line grows up and down), and half-open along the major axis in the direction drawn, as OpenGL's diamond-exit rule draws a line's first pixel and not its last (a line drawn towards lower coordinates is moved by 1/256 of a pixel, given a rasterizer that counts left and bottom edges as inside, as Mesa's does; whether browsers' GPUs agree is for T7); points to squares. Stippled lines are cut into dashes at submit (pattern bit = 2 pixels, matching the factor of 2 the game always passes).
+- **A batch ends when:** a ninth texture is needed; blend function, depth, stencil, colour-mask, scissor or alpha-test state differs from the batch's; the vertex-array path is used; a texture in the batch is changed or deleted; the screen is cleared or the viewport changes; pixels are read or the framebuffer changes; the frame ends (`glFinish`, which the game calls once per frame); the buffer is full (98,304 vertices).
 - **State is compared lazily.** `glEnable`, `glBlendFunc` and the rest only update a shadow copy. The comparison happens when the next vertex arrives, so state that is changed and changed back costs nothing.
 
 ### 5.3 Shader
@@ -265,7 +266,7 @@ The vertex-array path (terrain) uses a second program that differs only in takin
 ### 5.4 State the layer keeps
 
 - Model-view stack (depth 32) and projection stack (depth 2); `glTranslatef`, `glRotatef`, `glScalef`, `glLoadIdentity`, `glOrtho`.
-- Current colour and texture coordinate. `glTexCoord1f` sets the second coordinate to 0.5.
+- Current colour and texture coordinate. `glTexCoord1f` sets the second coordinate to 0, as OpenGL does; the one-row gradient textures it is used with are sampled nearest, so any second coordinate reads the same row.
 - Shadow of enables, blend function, depth function, stencil function and operation, colour mask, line width, point size, stipple pattern, alpha threshold.
 - Attribute stack for `glPushAttrib`/`glPopAttrib`, covering exactly the four groups the game saves: line, point, depth buffer, colour buffer.
 - **Clip planes.** The game uses planes 0 to 3 only as left, right, top and bottom limits for UI controls (`src/render/KM_RenderUI.pas:84-110`). Each `glClipPlane` is converted through the current matrices to a window-space limit; the four limits form a scissor rectangle. If the current matrix contains a rotation the layer logs an error; a per-fragment fallback is added only if that ever fires.
@@ -289,7 +290,7 @@ Wrap mode `GL_CLAMP` becomes clamp-to-edge. Filters pass through. Texture names 
 
 ### 5.7 Counters
 
-Per frame: draw calls, batches ended by each cause, vertices, bytes uploaded, texture uploads. Shown in a development overlay and written to the log; T6 and T7f read them.
+Per frame (`GLLayerLastFrame`, from one `glFinish` to the next): draw calls, batches ended by each cause, vertices, bytes uploaded, texture uploads, and the time spent inside the back end's draw, upload, clear and flush calls. The scene harness prints them for the frame it captures. The layer's own processor time is measured by difference rather than counted per call, since 80,000 primitives a frame would make the clock reads cost more than the layer: the harness draws the frame five times as it is and five times with the layer dry (`GLLayerSetDry`: vertex, draw, clear and buffer calls return at once, so what remains is the game's own drawing code), and the layer's time is the first less the back end's time less the second. A development overlay that shows them during play comes with T7f.
 
 ---
 

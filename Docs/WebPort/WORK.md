@@ -230,7 +230,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: all twelve scenes capture reproducibly (two runs, identical files) under software OpenGL.
 - State: `KM_SceneHarness` runs a scene's steps in the SDL build (`--scene <steps> --shot <file.png>`): menu pages, campaign missions, maps, saves, replays, the map editor, ticks, view, zoom, layers, and clicks and keys through the same exports the host uses. It captures with `TKMRender.SaveBufferToFile`, which now has a branch for the web build (RGBA, the one layout WebGL2 reads back), and writes PNG (`SavePixelDataToFile`). The twelve scenes are in `tests/scenes/scenes.tsv`; `tools/scenes.sh` runs each twice under Xvfb and llvmpipe, and all twelve give identical files. What makes them repeatable: ticks played one at a time as `HeadlessSim` plays them, seed 4 for maps, no interpolation between ticks, the buffer swap held so the frame is read before it, and `TimeGet` frozen while the frame is brought up to date and drawn (the minimap's battle alert pulses by the clock, and made `mission-start` differ). The lobby shows unconnected until P7.1 brings connections. The replays start from the Canyon game's `.bas`: given the `.sav`, the game opens the replay at a late savepoint. Open: a replay the harness kept unpausing far past its end hung while drawing; that path (`Hold(False, grWin)` on a replay) is the harness's own, and the game's "Continue Watching" was not tried.
 
-**P3.8 Exit check** — done 2026-12-20, with the storehouse cheat; a play-through by hand is open
+**P3.8 Exit check** — done 2026-12-20, with the storehouse cheat; the play-through by hand moved to T7 (owner, 2026-12-20), where it happens in the owner's own browser
 - Done when: in `sdl-legacy`, a campaign mission is played from menu to victory screen, with nothing from `src/forms` or the desktop framework linked.
 - State: `tests/scenes/exit-check.sh` goes from the main menu through Campaigns into The Shattered Kingdom, starts mission 1 from the campaign map, reaches the victory screen (mission statistics and charts), and returns to the campaign map with mission 2 open, all by clicks through the input path with the real frame loop. The victory comes from the single-player storehouse cheat release builds have (`KM_HouseStore.ToggleNotAcceptFlag`), not from fighting the mission; the menus, the mission, the house panel, the victory path and the campaign progress are the real ones. Linked: nothing from `src/forms` (not in the build context; the one `KM_FormLogistics` is the web replacement in `src/web`), and every unit with an LCL name in the binary's debug information is a stand-in from `src/web/shim`. Found on the way: mouse-up did not carry the released button in its shift state, so the storehouse's ware buttons did nothing; the desktop form adds it, and so does `kmr_mouse_up` now, which also passes the middle button to the game as the key `VK_MBUTTON`, as the desktop does.
 
@@ -238,46 +238,57 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P4. GL compatibility layer → T6
 
-**P4.1 Back-end interface and native back end**
+**P4.1 Back-end interface and native back end** — done 2026-12-20
 - Does: the small set of ES 3.0 calls the layer needs (§3.3 `gl` list), implemented natively over an OpenGL 3.3 core context.
 - Touches: `src/web/gl/`.
+- State: `src/web/gl/KM_GLES.pas`: 64 calls shaped after WebGL (single objects, one value per query), loaded natively through `SDL_GL_GetProcAddress` from an OpenGL 3.3 core context (flavour `sdl-layer`, symbol `KMR_GL_LAYER`). The browser side is declared as imports from the module `gl`; the page implements them in P5.2.
 
-**P4.2 Shadow state and matrices**
+**P4.2 Shadow state and matrices** — done 2026-12-20
 - Does: §5.4: matrix stacks, current colour and coordinate, shadow of enables and functions, attribute stack.
+- State: in `src/web/gl/KM_GLLayer.pas`, with OpenGL's initial state. Vertices are transformed as Mesa's vertex stage computes them (fused multiply-adds, emulated exactly in double precision), which T6 showed is needed where texel edges fall on pixel centres.
 
-**P4.3 Batcher and shader**
+**P4.3 Batcher and shader** — done 2026-12-20
 - Does: §5.2 and §5.3: vertex format, clip-space transform at submit, eight texture slots, lazy state comparison, end-of-batch rules.
 - Done when: the main menu matches its reference scene.
 - Needs: P4.1, P4.2.
+- State: the main menu matches its reference (99.999% of pixels within ±2/255, the renderer's name in the version label left out).
 
-**P4.4 Triangle primitives**
+**P4.4 Triangle primitives** — done 2026-12-20
 - Does: quads, quad strips, fans, polygons, triangles.
+- State: all of them, triangle strips included.
 
-**P4.5 Lines and points**
+**P4.5 Lines and points** — done 2026-12-20
 - Does: width expansion in screen space, loops and strips, stipple dashes, point squares.
 - Done when: the map-editor overlay and statistics-chart scenes match.
+- State: widened along the minor axis and drawn half-open in the direction of drawing, as OpenGL draws aliased lines; the map-editor and statistics scenes match (99.980% and 99.999%).
 
-**P4.6 Textures**
+**P4.6 Textures** — done 2026-12-20
 - Does: §5.5: the three formats, alpha-only flag, wrap and filter mapping, texture names.
+- State: a `GL_ALPHA` texture keeps the alpha byte of the RGBA data the game uploads (the one channel fixed-function OpenGL uses), as a one-channel texture flagged for the shader.
 
-**P4.7 Vertex-array path**
+**P4.7 Vertex-array path** — done 2026-12-20
 - Does: `glVertexPointer`, `glTexCoordPointer` (including the one-component case used by the lighting pass), `glDrawElements`, client-state switches, on the second shader program.
 - Done when: terrain scenes match, including fog of war, lighting and shadows.
+- State: `mission-start` and `fog-edge` are identical to the legacy renderer to the pixel, lighting, shadows and fog of war included.
 
-**P4.8 Stencil, alpha test, clipping**
+**P4.8 Stencil, alpha test, clipping** — done 2026-12-20
 - Does: stencil and colour-mask pass-through, alpha threshold in the shader, clip planes as scissor.
 - Done when: the house-under-construction scene (`src/render/KM_RenderPool.pas:1268-1341`) and scrolling lists inside clipped panels match.
+- State: the house-under-construction scene matches (99.999%), and so do the lobby's and options page's clipped lists (99.999% and 100.000%).
 
-**P4.9 Read-back, stubs, limits**
+**P4.9 Read-back, stubs, limits** — done 2026-12-20
 - Does: framebuffer objects and `glReadPixels` with channel swap; stubbed timer queries and bitmap-font text; `glGetString` and `glGetIntegerv` answers.
 - Done when: screenshots and map-image export produce correct files.
+- State: every scene capture reads back through the layer, and the game's whole-map export, drawn into a framebuffer object, is identical to the legacy renderer's (scene `map-image`; the harness step `mapimage`).
 
-**P4.10 Counters and image comparison**
+**P4.10 Counters and image comparison** — done 2026-12-20, without the CI job
 - Does: §5.7 counters; a comparison tool and CI job that render the twelve scenes with `sdl-legacy` and `sdl-layer` under software OpenGL and report differences.
 - Touches: `tools/compare-images`, CI.
+- State: `GLLayerLastFrame` (draw calls, vertices, bytes, uploads, batch ends by cause, back-end time), printed by the scene harness, which also measures the layer's processor time by difference (DESIGN.md 5.7). `tools/compare-images.sh` compares two sets of captures. There is no CI to add a job to: P0.5 was never done.
 
-**P4.11 T6 report**
+**P4.11 T6 report** — done 2026-12-20
 - Done when: `Docs/WebPort/trials/T6.md` holds per-scene differences and the counter values for the heaviest scene.
+- State: `Docs/WebPort/trials/T6.md`; T6 passed.
 
 ---
 

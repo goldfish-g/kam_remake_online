@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds one flavour of the game inside the toolchain image (Docs/WebPort/DESIGN.md 1.1).
 #
-#   tools/build.sh headless-native|headless-wasm|sdl-legacy [extra compiler options]
+#   tools/build.sh headless-native|headless-wasm|sdl-legacy|sdl-layer [extra compiler options]
 #
 # Prints the compiler output on standard error. With KEEP=<dir>, the built program is copied
 # into <dir>.
@@ -40,6 +40,14 @@ case "$FLAVOUR" in
     IMAGE=${SDL_IMAGE:-kmr-sdl:r2}
     REAL_GL=1
     ;;
+  sdl-layer)
+    # The same, drawing through the GL compatibility layer (src/web/gl) on OpenGL 3.3 core: the
+    # native stand-in for the browser's WebGL2 (DESIGN.md 5; trial T6)
+    TARGET=native
+    PROGRAM=${PROGRAM:-src/web/KaM_RemakeSDL.lpr}
+    DEFINES="-dKMR_WEB -dKMR_HOST_SDL -dKMR_GL_LAYER -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
+    IMAGE=${SDL_IMAGE:-kmr-sdl:r2}
+    ;;
   *)
     echo "unknown flavour $FLAVOUR" >&2; exit 2;;
 esac
@@ -77,7 +85,7 @@ tar -c \
   PATHS=""
   # WebAssembly only: stand-ins for the Unix units that WASI lacks
   [ "$TARGET" = wasm ] && PATHS="-Fusrc/web/shim/wasm"
-  for d in src/web/shim src/web/net src/web; do [ -d "$d" ] && PATHS="$PATHS -Fu$d -Fi$d"; done
+  for d in src/web/shim src/web/net src/web src/web/gl; do [ -d "$d" ] && PATHS="$PATHS -Fu$d -Fi$d"; done
   for d in $(find src -type d -not -path "src/ext*" -not -path "src/web*" | sort); do PATHS="$PATHS -Fu$d -Fi$d"; done
   PATHS="$PATHS -Fusrc/ext -Fisrc/ext -Fusrc/ext/pascalscript_submodule/Source -Fisrc/ext/pascalscript_submodule/Source -Fi."
   for p in rtl rtl-objpas rtl-extra rtl-generics rtl-unicode fcl-base fcl-image fcl-json fcl-xml fcl-hash hash paszlib pasjpeg regexpr vcl-compat fcl-res fcl-process fcl-web pthreads libffi x11; do

@@ -25,6 +25,7 @@ const
   SDL_GL_CONTEXT_MAJOR_VERSION = 17;
   SDL_GL_CONTEXT_MINOR_VERSION = 18;
   SDL_GL_CONTEXT_PROFILE_MASK = 21;
+  SDL_GL_CONTEXT_PROFILE_CORE = 1;
   SDL_GL_CONTEXT_PROFILE_COMPATIBILITY = 2;
 
   // Event kinds
@@ -94,6 +95,8 @@ procedure SDL_GetWindowSize(window: PSDL_Window; w, h: PInteger); cdecl; externa
 function SDL_GL_CreateContext(window: PSDL_Window): TSDL_GLContext; cdecl; external SDL_LIB;
 procedure SDL_GL_DeleteContext(context: TSDL_GLContext); cdecl; external SDL_LIB;
 function SDL_GL_MakeCurrent(window: PSDL_Window; context: TSDL_GLContext): Integer; cdecl; external SDL_LIB;
+// An OpenGL function of the current context, by name (the GL layer's back end loads its calls so)
+function SDL_GL_GetProcAddress(proc: PAnsiChar): Pointer; cdecl; external SDL_LIB;
 function SDL_GL_SetSwapInterval(interval: Integer): Integer; cdecl; external SDL_LIB;
 procedure SDL_GL_SwapWindow(window: PSDL_Window); cdecl; external SDL_LIB;
 function SDL_PollEvent(event: Pointer): Integer; cdecl; external SDL_LIB;

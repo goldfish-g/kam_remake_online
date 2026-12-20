@@ -389,22 +389,31 @@ end;
 // The frame just drawn, from the back buffer; PPM keeps the writer trivial
 procedure SaveShot(const aFileName: string; aWidth, aHeight: Integer);
 var
-  pixels: array of Byte;
+  pixels, row: array of Byte;
   F: File;
   header: AnsiString;
-  Y: Integer;
+  X, Y: Integer;
 begin
-  SetLength(pixels, aWidth * aHeight * 3);
-  glReadBuffer(GL_BACK);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, aWidth, aHeight, GL_RGB, GL_UNSIGNED_BYTE, @pixels[0]);
+  // RGBA, the one layout every renderer here reads back (the GL layer, like WebGL2, reads no
+  // other), from the default read buffer, which is the back buffer
+  SetLength(pixels, aWidth * aHeight * 4);
+  SetLength(row, aWidth * 3);
+  glReadPixels(0, 0, aWidth, aHeight, GL_RGBA, GL_UNSIGNED_BYTE, @pixels[0]);
   AssignFile(F, aFileName);
   Rewrite(F, 1);
   header := AnsiString(Format('P6'#10'%d %d'#10'255'#10, [aWidth, aHeight]));
   BlockWrite(F, header[1], Length(header));
   // OpenGL's rows run bottom to top
   for Y := aHeight - 1 downto 0 do
-    BlockWrite(F, pixels[Y * aWidth * 3], aWidth * 3);
+  begin
+    for X := 0 to aWidth - 1 do
+    begin
+      row[X * 3] := pixels[(Y * aWidth + X) * 4];
+      row[X * 3 + 1] := pixels[(Y * aWidth + X) * 4 + 1];
+      row[X * 3 + 2] := pixels[(Y * aWidth + X) * 4 + 2];
+    end;
+    BlockWrite(F, row[0], aWidth * 3);
+  end;
   CloseFile(F);
 end;
 
@@ -452,7 +461,16 @@ begin
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    {$IFDEF KMR_GL_LAYER}
+    // sdl-layer: the GL compatibility layer draws with OpenGL 3.3 core, the native stand-in for
+    // WebGL2 (DESIGN.md 5)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    {$ELSE}
+    // sdl-legacy: the game's own OpenGL 1.x calls, on a compatibility context
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+    {$ENDIF}
 
     gWindow := SDL_CreateWindow('KaM Remake', SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
                                 SDL_WINDOW_OPENGL or SDL_WINDOW_SHOWN or SDL_WINDOW_RESIZABLE);

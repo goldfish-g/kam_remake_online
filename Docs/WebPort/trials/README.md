@@ -10,7 +10,8 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T3 The simulation on WebAssembly | **Passed** 2026-12-19 on the reference phone (Galaxy Z Fold7, Chrome): the same game as native; criterion set by the owner, parity with the PC game. Replaying the PC's own hour of the heaviest fixture, the phone took 1.35 times as long per tick as the official build | [T3.md](T3.md) |
 | T4 Scripts on WebAssembly | **Passed** 2026-12-20: 410 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly (the 411th differs through the native build's case-sensitive file names), and all 493 script functions give the same results | [T4.md](T4.md) |
 | T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
-| T6 to T8 | Not started | |
+| T6 GL compatibility layer, native | **Passed** 2026-12-20: drawn through the layer on OpenGL 3.3 core, every one of the twelve scenes matches the legacy OpenGL 1.x renderer in at least 99.98 per cent of its pixels (two identical to the pixel); heaviest scene 252 draw calls and 1.5 ms of layer time per frame | [T6.md](T6.md) |
+| T7 and T8 | Not started | |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 
@@ -48,6 +49,8 @@ tools/sdl.sh start <game folder> <dir>               # runs it under Xvfb and Me
 EXTRA=<official canyon folder> tools/scenes.sh <game folder> <dir> <out dir> [scene...]
                                                      # P3.7/T6: the scenes of tests/scenes/scenes.tsv, each twice
 tests/scenes/exit-check.sh <game folder> <dir> <out dir>   # P3.8: menu to victory screen in a campaign mission
+KEEP=<dir> tools/build.sh sdl-layer                  # P4/T6: the same, drawing through the GL compatibility layer
+tools/compare-images.sh <ref dir> <dir> <out dir>    # T6: two sets of scene captures, pixel by pixel
 ```
 
 The scripts pipe their sources into Docker, so no host path is passed to the Docker daemon.
