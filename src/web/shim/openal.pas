@@ -5,9 +5,9 @@ unit OpenAL;
   never tests them for nil, and the web build implements them over the page's Web Audio
   (work package P6.1).
 
-  Until then InitOpenAL reports failure. The game then shows its "OpenAL could not be
-  initialized" notice and runs without sound effects, as on a machine with no sound device.
-  Headless builds never get that far: they set SKIP_SOUND. }
+  Until then InitOpenAL reports failure, and nothing reaches it: the hosts (KM_WebApp.kmr_init)
+  and the headless builds set SKIP_SOUND, so the game runs without sound effects and without
+  its "OpenAL could not be initialized" notice. }
 {$MODE Delphi}{$H+}
 
 interface

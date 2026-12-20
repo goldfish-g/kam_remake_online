@@ -294,20 +294,24 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P5. Browser host → T7 → G2
 
-**P5.1 Shell and worker bootstrap**
+**P5.1 Shell and worker bootstrap** — first version 2026-12-20
 - Does: the page, the worker, streaming instantiation of the module, canvas hand-over as an OffscreenCanvas, a loading screen fed by `sys_loading`.
 - Touches: `web/shell/`, `web/worker/`.
+- State: the library `src/web/KaM_RemakeWeb.lpr` (flavour `web`: the game's exports as thin wrappers, 21 exports, imports `wasi_snapshot_preview1`, `sys` and `gl` only), the page `web/shell/`, the worker `web/worker/` (streaming compile, packs unpacked into the in-memory file system under `/kmr`, the canvas handed over as an OffscreenCanvas). `tools/web.sh start` serves it on port 8767. The loading screen is a status line for now; `sys_loading` is not wired yet.
 
-**P5.2 WebGL2 back end**
+**P5.2 WebGL2 back end** — done 2026-12-20
 - Does: the `gl` imports over a WebGL2 context created with a stencil buffer; handle tables for objects.
 - Done when: the main menu draws in the browser and matches the `sdl-layer` scene.
 - Needs: P4.
+- State: `web/worker/gl.ts`, the 64 `gl` imports with handle tables. The main menu matches the `sdl-layer` scene: identical to the pixel in Firefox (Mesa, as `sdl-layer`), 99.777% within ±2/255 in Chromium (SwiftShader, never more than 9/255 off).
 
-**P5.3 Frame driver**
+**P5.3 Frame driver** — first version 2026-12-20
 - Does: animation frames when visible, a 20 ms timer when hidden, switching on visibility changes; stops on the crash flag. Each frame also calls `TKMInlineThread.RunPending`, which runs the background jobs (map, save and campaign scans) that the desktop runs on threads (P1.7).
+- State: animation frames while visible, a 20 ms timer while hidden; a change of visibility schedules afresh (a hidden page may never deliver an animation frame already asked for). `TKMInlineThread.RunPending` runs inside `kmr_frame`. T7a (10 minutes hidden) not yet measured.
 
-**P5.4 Input capture**
+**P5.4 Input capture** — first version 2026-12-20
 - Does: §10 in full: capture on the main thread, ordered forwarding, key table, wheel normalisation, pointer capture, release-all on focus loss.
+- State: §10 as written: key table by `KeyboardEvent.code`, characters, paste ahead of its Ctrl+V, pointer capture, wheel steps of 100 pixels, release-all on blur and when hidden. In Chromium and Firefox, menu clicks, starting the Town Tutorial and arrow-key scrolling work (`FLOW=tutorial tools/web.sh check`); typing and paste are not yet checked in a browser.
 
 **P5.5 WASI layer, second version**
 - Does: §6.3: overlay persistence in IndexedDB, load before start, write-back policy, log trimming, persistent-storage request.
@@ -324,8 +328,9 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 **P5.8 `sys` imports**
 - Does: cursor, title, notices, questions, fullscreen, download offers, file import requests, time zone, log, crash.
 
-**P5.9 Browser test harness** — groundwork exists: `tools/browsers.sh` runs a page headless in Chromium, Firefox and WebKit through Playwright in Docker and collects its report (built for T1)
+**P5.9 Browser test harness** — groundwork exists: `tools/browsers.sh` runs a page headless in Chromium, Firefox and WebKit through Playwright in Docker and collects its report (built for T1); first version 2026-12-20
 - Does: Playwright runs that boot the game, drive the scene harness, capture frames and compare them with the `sdl-layer` images.
+- State: `tools/web.sh check` serves the site inside `kmr-browsers` and opens it in Chromium (headless, SwiftShader), Firefox (a window under Xvfb: headless Firefox has no WebGL there) and WebKit, keeps screenshots and console output, and plays a flow of clicks and keys (`tests/web/flows/`). Playwright's WebKit offers no WebGL in a worker in any mode (Safari does from version 17), so it stops at start-up: covering WebKit needs either a way to run the game on the page's own thread or a real Safari.
 
 **P5.10 T7 and G2**
 - Does: sub-checks a to g of T7.

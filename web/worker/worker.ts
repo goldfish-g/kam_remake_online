@@ -1,0 +1,223 @@
+// The game's worker (Docs/WebPort/DESIGN.md 3 and 4; work packages P5.1, P5.3, P5.8). It loads the
+// module and the game files, gives the module its imports (WASI over the in-memory file system,
+// "sys", and "gl" over the canvas the page hands over), applies the page's input as it arrives and
+// drives the frames: animation frames while the page is visible, a 20 ms timer while it is hidden.
+// Everything the page must do (title, cursor, notices, clipboard, links) goes to it as a message.
+import { MemFS } from '../wasi/vfs.ts';
+import { Wasi, WasiExit } from '../wasi/wasi.ts';
+import { GLBackend } from './gl.ts';
+import { loadPacks } from './packs.ts';
+
+interface GameExports {
+  memory: WebAssembly.Memory;
+  _initialize(): void;
+  kmr_init(width: number, height: number): void;
+  kmr_frame(nowMs: number, visible: number): void;
+  kmr_resize(width: number, height: number): void;
+  kmr_focus(active: number): void;
+  kmr_shutdown(): void;
+  kmr_running(): number;
+  kmr_key_down(vk: number, shift: number, isFirst: number): void;
+  kmr_key_up(vk: number, shift: number): void;
+  kmr_char(codepoint: number): void;
+  kmr_mouse_down(button: number, shift: number, x: number, y: number): void;
+  kmr_mouse_up(button: number, shift: number, x: number, y: number): void;
+  kmr_mouse_move(shift: number, x: number, y: number): void;
+  kmr_mouse_wheel(shift: number, steps: number, x: number, y: number): void;
+  kmr_paste(ptr: number, len: number): void;
+  kmr_alloc(size: number): number;
+  kmr_free(ptr: number): void;
+}
+
+// What the page sends: input in the order it happened, and changes of visibility and size
+export type InputEvent =
+  | { kind: 'keyDown'; vk: number; shift: number; isFirst: boolean }
+  | { kind: 'keyUp'; vk: number; shift: number }
+  | { kind: 'char'; codepoint: number }
+  | { kind: 'mouseDown' | 'mouseUp'; button: number; shift: number; x: number; y: number }
+  | { kind: 'mouseMove'; shift: number; x: number; y: number }
+  | { kind: 'wheel'; shift: number; steps: number; x: number; y: number }
+  | { kind: 'paste'; text: string }
+  | { kind: 'focus'; active: boolean };
+
+// The site's root: this file is in its worker/ folder
+const SITE = new URL('../', import.meta.url);
+
+// Error and stack: Firefox and Safari leave the message out of the stack
+const describe = (e: unknown): string =>
+  e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e);
+
+const post = (type: string, data: Record<string, unknown> = {}, transfer: Transferable[] = []) =>
+  self.postMessage({ type, ...data }, transfer);
+
+let game: GameExports | undefined;
+let canvas: OffscreenCanvas | undefined;
+let running = false;
+let visible = true;
+let scheduled = false;
+const decoder = new TextDecoder('utf-8');
+const encoder = new TextEncoder();
+
+const text = (ptr: number, len: number): string =>
+  decoder.decode(new Uint8Array(game!.memory.buffer, ptr >>> 0, len));
+
+function stop(reason: string): void {
+  running = false;
+  post('stopped', { reason });
+}
+
+// The module's "sys" imports (DESIGN.md 3.3). None blocks.
+function sysImports(): Record<string, (...a: any[]) => any> {
+  return {
+    sys_log: (level: number, ptr: number, len: number) => console.log(`[game] ${text(ptr, len)}`),
+    sys_set_title: (ptr: number, len: number) => post('title', { text: text(ptr, len) }),
+    // The canvas is presented when the frame's task ends
+    sys_present: () => {},
+    sys_vsync: () => {},
+    sys_cursor_define: (id: number, width: number, height: number, hotX: number, hotY: number, ptr: number) => {
+      const rgba = new Uint8ClampedArray(width * height * 4);
+      rgba.set(new Uint8Array(game!.memory.buffer, ptr >>> 0, rgba.length));
+      post('cursorDefine', { id, width, height, hotX, hotY, rgba }, [rgba.buffer]);
+    },
+    sys_cursor_set: (id: number) => post('cursor', { id }),
+    sys_clipboard_write: (ptr: number, len: number) => post('clipboard', { text: text(ptr, len) }),
+    sys_notice: (kind: number, ptr: number, len: number) => post('notice', { kind, text: text(ptr, len) }),
+    sys_open_url: (ptr: number, len: number) => post('openUrl', { url: text(ptr, len) }),
+    sys_crash: (ptr: number, len: number) => {
+      const message = text(ptr, len);
+      console.error(`[game crashed] ${message}`);
+      post('crash', { text: message });
+      running = false;
+    },
+  };
+}
+
+function applyInput(e: InputEvent): void {
+  const g = game!;
+  switch (e.kind) {
+    case 'keyDown': g.kmr_key_down(e.vk, e.shift, e.isFirst ? 1 : 0); break;
+    case 'keyUp': g.kmr_key_up(e.vk, e.shift); break;
+    case 'char': g.kmr_char(e.codepoint); break;
+    case 'mouseDown': g.kmr_mouse_down(e.button, e.shift, e.x, e.y); break;
+    case 'mouseUp': g.kmr_mouse_up(e.button, e.shift, e.x, e.y); break;
+    case 'mouseMove': g.kmr_mouse_move(e.shift, e.x, e.y); break;
+    case 'wheel': g.kmr_mouse_wheel(e.shift, e.steps, e.x, e.y); break;
+    case 'focus': g.kmr_focus(e.active ? 1 : 0); break;
+    case 'paste': {
+      const data = encoder.encode(e.text);
+      const ptr = g.kmr_alloc(Math.max(data.length, 1));
+      new Uint8Array(g.memory.buffer, ptr >>> 0, data.length).set(data);
+      g.kmr_paste(ptr, data.length);
+      g.kmr_free(ptr);
+      break;
+    }
+  }
+}
+
+// One frame, then the next is scheduled: an animation frame while visible (where the worker has
+// them), otherwise a 20 ms timer (DESIGN.md 4)
+function frame(now: number): void {
+  scheduled = false;
+  if (!running || !game) return;
+  game.kmr_frame(now, visible ? 1 : 0);
+  if (running && game.kmr_running() === 0) {
+    stop('the game has quit');
+    return;
+  }
+  schedule();
+}
+
+// A hidden page may never deliver an animation frame already asked for, so a change of visibility
+// schedules afresh; the token makes the older callback do nothing when it does come
+let token = 0;
+function schedule(again = false): void {
+  if (!running || (scheduled && !again)) return;
+  scheduled = true;
+  const mine = ++token;
+  const run = (t: number) => { if (mine === token) frame(t); };
+  const raf = (self as any).requestAnimationFrame as ((cb: (t: number) => void) => number) | undefined;
+  if (visible && raf) raf(run);
+  else setTimeout(() => run(performance.now()), 20);
+}
+
+async function start(m: { canvas: OffscreenCanvas; width: number; height: number }): Promise<void> {
+  canvas = m.canvas;
+  canvas.width = m.width;
+  canvas.height = m.height;
+  // The game clears and draws every pixel each frame; alpha would only let the page show through
+  const gl = canvas.getContext('webgl2', {
+    alpha: false, depth: true, stencil: true, antialias: false,
+    premultipliedAlpha: false, preserveDrawingBuffer: false,
+  }) as WebGL2RenderingContext | null;
+  if (!gl) throw new Error('This browser offers no WebGL2 in a worker');
+
+  post('status', { text: 'Loading the game module' });
+  const modulePromise = WebAssembly.compileStreaming(fetch(new URL('kmr.wasm', SITE)));
+
+  const fs = new MemFS();
+  const files = await loadPacks(fs, '/kmr', SITE, (done, total) =>
+    post('status', { text: `Loading game files: ${(done / 1048576).toFixed(0)} of ${(total / 1048576).toFixed(0)} MB` }));
+  const module = await modulePromise;
+  post('status', { text: `${files} game files; starting` });
+
+  const wasi = new Wasi({
+    fs,
+    args: ['/kmr/kmr.wasm'],
+    env: { HOME: '/kmr' },
+    stdout: (line) => console.log(`[out] ${line}`),
+    stderr: (line) => console.warn(`[err] ${line}`),
+  });
+  const glBackend = new GLBackend(gl);
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: wasi.importsFor(module),
+    sys: sysImports(),
+    gl: glBackend.imports(),
+  } as WebAssembly.Imports);
+  game = instance.exports as unknown as GameExports;
+  wasi.bind(game.memory);
+  glBackend.bind(game.memory);
+  if (wasi.unimplemented.size > 0) console.warn(`WASI calls not implemented: ${[...wasi.unimplemented].join(' ')}`);
+
+  try {
+    game._initialize();
+    game.kmr_init(m.width, m.height);
+  } catch (e) {
+    if (e instanceof WasiExit) throw new Error(`the game exited during start-up (${e.code})`);
+    throw e;
+  }
+  if (game.kmr_running() === 0) {
+    stop('the game did not start');
+    return;
+  }
+  running = true;
+  post('started');
+  schedule();
+}
+
+self.onmessage = (ev: MessageEvent) => {
+  const m = ev.data;
+  try {
+    switch (m.type) {
+      case 'start':
+        start(m).catch((e) => post('error', { message: describe(e) }));
+        break;
+      case 'input':
+        // Between frames: a message is never handled while a frame runs
+        if (running && game) for (const e of m.events as InputEvent[]) applyInput(e);
+        break;
+      case 'visibility':
+        visible = m.visible;
+        if (running) schedule(true);
+        break;
+      case 'resize':
+        if (canvas && running && game) {
+          canvas.width = m.width;
+          canvas.height = m.height;
+          game.kmr_resize(m.width, m.height);
+        }
+        break;
+    }
+  } catch (e) {
+    post('error', { message: describe(e) });
+  }
+};

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds one flavour of the game inside the toolchain image (Docs/WebPort/DESIGN.md 1.1).
 #
-#   tools/build.sh headless-native|headless-wasm|sdl-legacy|sdl-layer [extra compiler options]
+#   tools/build.sh headless-native|headless-wasm|sdl-legacy|sdl-layer|web [extra compiler options]
 #
 # Prints the compiler output on standard error. With KEEP=<dir>, the built program is copied
 # into <dir>.
@@ -47,6 +47,13 @@ case "$FLAVOUR" in
     PROGRAM=${PROGRAM:-src/web/KaM_RemakeSDL.lpr}
     DEFINES="-dKMR_WEB -dKMR_HOST_SDL -dKMR_GL_LAYER -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
     IMAGE=${SDL_IMAGE:-kmr-sdl:r2}
+    ;;
+  web)
+    # The product: the game as a WebAssembly library for the browser host, drawing through the GL
+    # layer on WebGL2 (DESIGN.md 1.1; phase P5)
+    TARGET=wasm
+    PROGRAM=${PROGRAM:-src/web/KaM_RemakeWeb.lpr}
+    DEFINES="-dKMR_WEB -dKMR_GL_LAYER -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
     ;;
   *)
     echo "unknown flavour $FLAVOUR" >&2; exit 2;;

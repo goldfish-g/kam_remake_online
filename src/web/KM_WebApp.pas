@@ -48,7 +48,7 @@ function kmr_running: LongBool;
 implementation
 uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs,
-  KM_HostAPI, KM_Main, KM_GameApp, KM_System;
+  KM_HostAPI, KM_Main, KM_GameApp, KM_System, KM_Defaults;
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -180,6 +180,9 @@ begin
   try
     Screen.SetSize(aWidth, aHeight);
     Application.Active := True;
+    // No sound effects until the page's audio engine exists (work package P6.1). Without this the
+    // game would greet every start with a notice about a sound device the player cannot fix
+    SKIP_SOUND := True;
     // Until the first pointer event: the centre, where it does not scroll the view
     TrackPointer(aWidth div 2, aHeight div 2);
     // Before Start: the cursors are made while the resources load
