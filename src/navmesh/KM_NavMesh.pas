@@ -378,6 +378,15 @@ procedure TKMNavMesh.TieUpTilesWithPolygons();
     begin
       SecondPoint := False;
       ToIdx := fPolygons[aIdx].Nearby[K];
+      // Web port: SecondPoint turns True at the first shared node, so with one shared node only
+      // Indices[1] was never set and fNodes was read at whatever the stack held. With one shared
+      // node the neighbour point is that node
+      Indices[1] := High(Word);
+      // Web port (Docs/WebPort/trials/T4.md): the generator can leave the index of a polygon it
+      // never created, one past the end of fPolygons (Cross). Reading it took whatever memory lay
+      // there, so the result could differ between runs and targets; such a neighbour shares no
+      // edge and is dropped below, as it almost always was
+      if ToIdx < fPolyCount then
       for L := 0 to 2 do
       for M := 0 to 2 do
         if fPolygons[aIdx].Indices[L] = fPolygons[ToIdx].Indices[M] then
@@ -386,6 +395,9 @@ procedure TKMNavMesh.TieUpTilesWithPolygons();
           SecondPoint := True;
           Break;
         end;
+
+      if SecondPoint and (Indices[1] = High(Word)) then
+        Indices[1] := Indices[0];
 
       if SecondPoint then
       begin
