@@ -1,0 +1,386 @@
+unit KM_WebApp;
+{ The game's side of the host interface: the bodies of the exports (Docs/WebPort/DESIGN.md 3.2;
+  work packages P3.1, P3.3 and P3.4).
+
+  The browser library declares one thin wrapper per export in its own source file (3.1 rule 8)
+  and calls these. The SDL host calls them directly. Every body is wrapped (rule 7): an exception
+  that would escape is reported through sys_crash and stops the frame driver; after that every
+  call returns at once.
+
+  Shift state and buttons cross as small integers, KMR_SHIFT_* and KMR_BUTTON_* below. Key codes
+  are the Windows virtual-key codes the game uses (VK_*); the host translates its own. }
+{$I KaM_Remake.inc}
+
+interface
+
+const
+  KMR_SHIFT_SHIFT = 1;
+  KMR_SHIFT_ALT = 2;
+  KMR_SHIFT_CTRL = 4;
+  KMR_SHIFT_LEFT = 8;
+  KMR_SHIFT_RIGHT = 16;
+  KMR_SHIFT_MIDDLE = 32;
+
+  KMR_BUTTON_LEFT = 0;
+  KMR_BUTTON_RIGHT = 1;
+  KMR_BUTTON_MIDDLE = 2;
+
+procedure kmr_init(aWidth, aHeight: Integer);
+procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
+procedure kmr_resize(aWidth, aHeight: Integer);
+procedure kmr_focus(aActive: LongBool);
+procedure kmr_shutdown;
+
+procedure kmr_key_down(aVK, aShift: Integer; aIsFirst: LongBool);
+procedure kmr_key_up(aVK, aShift: Integer);
+procedure kmr_char(aCodepoint: Cardinal);
+procedure kmr_mouse_down(aButton, aShift, aX, aY: Integer);
+procedure kmr_mouse_up(aButton, aShift, aX, aY: Integer);
+procedure kmr_mouse_move(aShift, aX, aY: Integer);
+procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer);
+// The system clipboard's text, UTF-8. The host calls it just before it forwards the Ctrl+V that
+// pastes, so the game's own paste (KM_ControlsEdit, KM_ControlsMemo) inserts this text
+procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
+
+// False once the game has quit or crashed: the host stops calling kmr_frame
+function kmr_running: LongBool;
+
+implementation
+uses
+  Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs,
+  KM_HostAPI, KM_Main, KM_GameApp, KM_System;
+
+const
+  // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
+  VK_LBUTTON = 1;
+  VK_RBUTTON = 2;
+  VK_MBUTTON = 4;
+  VK_SHIFT = 16;
+  VK_CONTROL = 17;
+  VK_MENU = 18;
+
+type
+  // Text the game copies (Ctrl+C, Ctrl+X) goes to the system clipboard as well
+  TKMClipboardMirror = class
+    procedure TextChanged(Sender: TObject);
+  end;
+
+var
+  gCrashed: Boolean = False;
+  gClipboardMirror: TKMClipboardMirror;
+
+
+procedure TKMClipboardMirror.TextChanged(Sender: TObject);
+begin
+  HostClipboardWrite(UTF8Encode(Clipboard.AsText));
+end;
+
+
+// Cursors: KM_System builds them from the sprites once and selects them by number
+procedure DefineCursor(aId, aWidth, aHeight, aHotX, aHotY: Integer; const aPixels: array of Cardinal);
+begin
+  sys_cursor_define(aId, aWidth, aHeight, aHotX, aHotY, @aPixels[0]);
+end;
+
+
+procedure SelectCursor(aId: Integer);
+begin
+  sys_cursor_set(aId);
+end;
+
+
+// The game's MessageDlg: the host shows the text without blocking. Nothing waits for the player,
+// so a question gets the stand-in's safest answer (in the web build only the replay-mismatch
+// question in KM_Game can be asked)
+function ShowNotice(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons): TModalResult;
+const
+  KIND: array [TMsgDlgType] of Integer = (KMR_NOTICE_WARNING, KMR_NOTICE_ERROR, KMR_NOTICE_INFO,
+                                          KMR_NOTICE_INFO, KMR_NOTICE_INFO);
+begin
+  HostNotice(KIND[aDlgType], aMsg);
+  Result := SafestAnswer(aButtons);
+end;
+
+
+function OpenLink(const aURL: string): Boolean;
+begin
+  HostOpenURL(aURL);
+  Result := True;
+end;
+
+
+procedure Crash(E: Exception);
+begin
+  gCrashed := True;
+  HostCrash(E.ClassName + ': ' + E.Message);
+end;
+
+
+function ToShift(aShift: Integer): TShiftState;
+begin
+  Result := [];
+  if aShift and KMR_SHIFT_SHIFT <> 0 then Include(Result, ssShift);
+  if aShift and KMR_SHIFT_ALT <> 0 then Include(Result, ssAlt);
+  if aShift and KMR_SHIFT_CTRL <> 0 then Include(Result, ssCtrl);
+  if aShift and KMR_SHIFT_LEFT <> 0 then Include(Result, ssLeft);
+  if aShift and KMR_SHIFT_RIGHT <> 0 then Include(Result, ssRight);
+  if aShift and KMR_SHIFT_MIDDLE <> 0 then Include(Result, ssMiddle);
+end;
+
+
+function ToButton(aButton: Integer): TMouseButton;
+begin
+  case aButton of
+    KMR_BUTTON_RIGHT:  Result := mbRight;
+    KMR_BUTTON_MIDDLE: Result := mbMiddle;
+  else
+    Result := mbLeft;
+  end;
+end;
+
+
+// Edge scrolling and GetCursorPos read the pointer from Controls.Mouse (the Mouse and LCLIntf
+// stand-ins); every pointer event moves it
+procedure TrackPointer(aX, aY: Integer);
+begin
+  Mouse.CursorPos := Types.Point(aX, aY);
+end;
+
+
+// Game code asks GetKeyState whether a key or mouse button is held (Shift-click, Ctrl-click,
+// dragging); the LCLIntf stand-in answers from what the host reported last
+procedure TrackModifiers(aShift: Integer);
+begin
+  SetKeyDown(VK_SHIFT, aShift and KMR_SHIFT_SHIFT <> 0);
+  SetKeyDown(VK_CONTROL, aShift and KMR_SHIFT_CTRL <> 0);
+  SetKeyDown(VK_MENU, aShift and KMR_SHIFT_ALT <> 0);
+end;
+
+
+function ButtonVK(aButton: Integer): Integer;
+begin
+  case aButton of
+    KMR_BUTTON_RIGHT:  Result := VK_RBUTTON;
+    KMR_BUTTON_MIDDLE: Result := VK_MBUTTON;
+  else
+    Result := VK_LBUTTON;
+  end;
+end;
+
+
+function Ready: Boolean;
+begin
+  Result := not gCrashed and (gMain <> nil) and (gGameApp <> nil);
+end;
+
+
+procedure kmr_init(aWidth, aHeight: Integer);
+begin
+  if gCrashed or (gMain <> nil) then Exit;
+  try
+    Screen.SetSize(aWidth, aHeight);
+    Application.Active := True;
+    // Until the first pointer event: the centre, where it does not scroll the view
+    TrackPointer(aWidth div 2, aHeight div 2);
+    // Before Start: the cursors are made while the resources load
+    OnDefineCursor := DefineCursor;
+    OnSetCursor := SelectCursor;
+    gClipboardMirror := TKMClipboardMirror.Create;
+    Clipboard.OnTextChanged := gClipboardMirror.TextChanged;
+    OnMessageDlg := ShowNotice;
+    OnOpenURL := OpenLink;
+    gMain := TKMMain.Create;
+    if not gMain.Start(aWidth, aHeight) then
+      gCrashed := True;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
+begin
+  if not Ready then Exit;
+  try
+    gMain.Frame(aNowMs, aVisible);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_resize(aWidth, aHeight: Integer);
+begin
+  if not Ready then Exit;
+  try
+    Screen.SetSize(aWidth, aHeight);
+    gMain.Resize(aWidth, aHeight);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_focus(aActive: LongBool);
+begin
+  if not Ready then Exit;
+  try
+    Application.Active := aActive;
+    // Keys released while the window had no focus never arrive
+    if not aActive then
+      ReleaseAllKeys;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_shutdown;
+begin
+  if gMain = nil then Exit;
+  try
+    gMain.Stop(nil);
+    FreeAndNil(gMain);
+    Clipboard.OnTextChanged := nil;
+    FreeAndNil(gClipboardMirror);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_key_down(aVK, aShift: Integer; aIsFirst: LongBool);
+begin
+  if not Ready then Exit;
+  try
+    SetKeyDown(aVK, True);
+    TrackModifiers(aShift);
+    gGameApp.KeyDown(aVK, ToShift(aShift), aIsFirst);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_key_up(aVK, aShift: Integer);
+begin
+  if not Ready then Exit;
+  try
+    SetKeyDown(aVK, False);
+    TrackModifiers(aShift);
+    gGameApp.KeyUp(aVK, ToShift(aShift));
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+// The game takes typed characters as UTF-16 code units (KeyPress(WideChar), as Char is in the
+// Windows build; the text controls hold UnicodeString). A character beyond the basic plane
+// arrives as its two surrogates, one call each, as Windows sends WM_CHAR
+procedure kmr_char(aCodepoint: Cardinal);
+begin
+  if not Ready then Exit;
+  try
+    if aCodepoint < $10000 then
+      gGameApp.KeyPress(WideChar(aCodepoint))
+    else
+    if aCodepoint <= $10FFFF then
+    begin
+      gGameApp.KeyPress(WideChar($D800 + ((aCodepoint - $10000) shr 10)));
+      gGameApp.KeyPress(WideChar($DC00 + ((aCodepoint - $10000) and $3FF)));
+    end;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_mouse_down(aButton, aShift, aX, aY: Integer);
+begin
+  if not Ready then Exit;
+  try
+    TrackPointer(aX, aY);
+    SetKeyDown(ButtonVK(aButton), True);
+    TrackModifiers(aShift);
+    // As the desktop form (KM_FormMain.RenderAreaMouseDown): the middle button is a key, which
+    // drag-scrolling is bound to
+    if aButton = KMR_BUTTON_MIDDLE then
+      gGameApp.KeyDown(VK_MBUTTON, ToShift(aShift), True)
+    else
+      gGameApp.MouseDown(ToButton(aButton), ToShift(aShift), aX, aY);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_mouse_up(aButton, aShift, aX, aY: Integer);
+begin
+  if not Ready then Exit;
+  try
+    TrackPointer(aX, aY);
+    SetKeyDown(ButtonVK(aButton), False);
+    TrackModifiers(aShift);
+    // As the desktop form (KM_FormMain.RenderAreaMouseUp): the released button is part of the
+    // shift state the game sees, as clicks read it (the storehouse's ware toggles need ssLeft),
+    // and the middle button is a key
+    case aButton of
+      KMR_BUTTON_RIGHT:  gGameApp.MouseUp(mbRight, ToShift(aShift) + [ssRight], aX, aY);
+      KMR_BUTTON_MIDDLE: gGameApp.KeyUp(VK_MBUTTON, ToShift(aShift) + [ssMiddle]);
+    else
+      gGameApp.MouseUp(mbLeft, ToShift(aShift) + [ssLeft], aX, aY);
+    end;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_mouse_move(aShift, aX, aY: Integer);
+begin
+  if not Ready then Exit;
+  try
+    TrackPointer(aX, aY);
+    gGameApp.MouseMove(ToShift(aShift), aX, aY);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer);
+var
+  handled: Boolean;
+begin
+  if not Ready then Exit;
+  try
+    TrackPointer(aX, aY);
+    handled := False;
+    gGameApp.MouseWheel(ToShift(aShift), aSteps, aX, aY, handled);
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
+var
+  s: UTF8String;
+begin
+  if not Ready then Exit;
+  try
+    SetString(s, aText, aLen);
+    Clipboard.Receive(UTF8Decode(s));
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+function kmr_running: LongBool;
+begin
+  Result := not gCrashed and (gMain <> nil) and not gMain.StopRequested;
+end;
+
+end.

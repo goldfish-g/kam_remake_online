@@ -328,12 +328,12 @@ end;
 
 
 procedure TKMRender.SaveBufferToFile(aUseFBOBuffer: Boolean; var aWidth, aHeight: Integer; var aPixelData: TKMCardinalArray);
-{$IFDEF WDC}
+{$IF DEFINED(WDC) OR DEFINED(KMR_WEB)}
 var
   I, K: Integer;
-{$ENDIF}
+{$IFEND}
 begin
-{$IFDEF WDC}
+{$IF DEFINED(WDC) OR DEFINED(KMR_WEB)}
   aWidth := ScreenX;
   aHeight := ScreenY;
 
@@ -349,7 +349,15 @@ begin
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 
   SetLength(aPixelData, aWidth * aHeight + 1);
+  {$IFDEF KMR_WEB}
+  // RGBA, red in the low byte as in the game's sprites: the one layout WebGL2 reads back. The
+  // window's alpha is not part of the picture, so the result is made opaque
+  glReadPixels(0, 0, aWidth, aHeight, GL_RGBA, GL_UNSIGNED_BYTE, @aPixelData[0]);
+  for I := 0 to aWidth * aHeight - 1 do
+    aPixelData[I] := aPixelData[I] or $FF000000;
+  {$ELSE}
   glReadPixels(0, 0, aWidth, aHeight, GL_BGRA, GL_UNSIGNED_BYTE, @aPixelData[0]);
+  {$ENDIF}
 
   if aUseFBOBuffer then
     // Return to onscreen rendering:
@@ -359,7 +367,7 @@ begin
   for i := 0 to (aHeight div 2) - 1 do
     for K := 0 to aWidth - 1 do
       SwapInt(aPixelData[i * aWidth + K], aPixelData[((aHeight - 1) - i) * aWidth + K]);
-{$ENDIF}
+{$IFEND}
 end;
 
 

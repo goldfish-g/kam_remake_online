@@ -36,6 +36,8 @@ var
 
 function MessageDlg(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons; aHelpCtx: Longint): TModalResult;
 procedure ShowMessage(const aMsg: string);
+// The answer that changes least, given when nobody is asked
+function SafestAnswer(aButtons: TMsgDlgButtons): TModalResult;
 
 implementation
 
@@ -49,14 +51,19 @@ begin
 end;
 
 
-function DefaultHandler(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons): TModalResult;
+function SafestAnswer(aButtons: TMsgDlgButtons): TModalResult;
 begin
-  WriteLn(StdErr, 'Dialog: ', aMsg);
-  // Prefer the answer that changes least
   if mbOK in aButtons then Exit(mrOK);
   if mbCancel in aButtons then Exit(mrCancel);
   if mbNo in aButtons then Exit(mrNo);
   Result := mrNone;
+end;
+
+
+function DefaultHandler(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons): TModalResult;
+begin
+  WriteLn(StdErr, 'Dialog: ', aMsg);
+  Result := SafestAnswer(aButtons);
 end;
 
 

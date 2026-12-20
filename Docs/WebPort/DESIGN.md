@@ -193,6 +193,8 @@ These map one to one onto the existing entry points of `TKMGameApp` (`KeyDown`, 
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer);
 procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer);
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer);
+procedure sys_present;                                // end of a drawn frame: a buffer swap natively; nothing in the browser
+procedure sys_vsync(aEnable: LongBool);               // the game's vertical sync setting
 procedure sys_cursor_define(aId, aWidth, aHeight, aHotX, aHotY: Integer; aRGBA: Pointer);
 procedure sys_cursor_set(aId: Integer);
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer);                    // never blocks
@@ -218,8 +220,8 @@ Per `kmr_frame(nowMs, visible)`:
 1. Fire due `TTimer` stand-ins.
 2. **Ticks.** `due = timeSinceTick div tickInterval`. Run up to `due` ticks, stopping early once the tick budget for this call is used (10 ms when visible, 40 ms when hidden). Advance the schedule by `due` intervals either way.
 3. **UI state.** `UpdateState` if 100 ms have passed.
-4. **Idle work.** `UpdateStateIdle` on every call. This is where networking is pumped, so it must run when hidden too. (Natively it runs inside `DoRender`, `src/KM_Main.pas:523`.) Then `TKMInlineThread.RunPending`, which runs the background jobs the desktop runs on threads (the scans of maps, saves and campaigns; section 1.4). Natively, their results reach the main thread through `CheckSynchronize` in the message loop.
-5. **Render** if `visible` and the game's own frame-rate cap allows.
+4. **Background jobs.** `TKMInlineThread.RunPending`, which runs the jobs the desktop runs on threads (the scans of maps, saves and campaigns; section 1.4). Natively, their results reach the main thread through `CheckSynchronize` in the message loop.
+5. **Idle state and render**, on the render schedule (the game's own frame-rate cap), as the desktop's `DoRender` (`src/KM_Main.pas:523`): `UpdateStateIdle` with the time since the last slot, then `Render` if `visible`. `UpdateStateIdle` moves scrolling and zoom by the time it is given, so it runs once per slot however often the host calls; when hidden the slots still run, because networking is pumped there, and only the drawing is skipped. (P3 found the first version, which ran it on every call with the time since the last render, scrolling up to 16 times too fast under a host that calls every millisecond; a 120 Hz display with a 60 FPS cap would have doubled it.)
 
 The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden **(confirm: T7a)**.
 
@@ -457,7 +459,9 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Shift state.** Built on every event from the modifier keys and the pressed-buttons mask.
 - **Wheel.** Deltas are normalised to pixels and accumulated; one step per 100 pixels; sign flipped so that wheel-up is positive, as on Windows.
 - **Keys.** `KeyboardEvent.code` maps to a Windows virtual-key code by physical position (letters, digits, function keys, arrows, numeric pad, punctuation). `aIsFirst` is the inverse of the event's repeat flag.
-- **Text.** `kmr_char` is sent on key-down when the event's `key` is a single character and neither Ctrl nor Meta is held. Pasted text arrives through the page's paste event as `kmr_paste`.
+- **Text.** `kmr_char` is sent on key-down when the event's `key` is a single character and neither Ctrl nor Meta is held. It takes a code point; the game receives UTF-16 units (`KeyPress(WideChar)`, which is `Char` in the Windows build), a character beyond the basic plane as two calls, as Windows sends it.
+- **Paste.** `kmr_paste` sets the text the game's own paste (Ctrl+V in `KM_ControlsEdit` and `KM_ControlsMemo`) inserts; it does not echo back to the system clipboard. The host calls it just before it forwards the Ctrl+V: the page holds the key until the paste event brings the text; the SDL host reads the system clipboard on Ctrl+V. Text the game copies goes to `sys_clipboard_write`.
+- **Pointer position.** Every pointer event also sets the position the game reads outside its handlers (edge scrolling, `GetCursorPos`). Until the first one it is the centre of the screen, where it scrolls nothing.
 - **Focus.** When the canvas loses focus or the page is hidden, the shell sends key-up for every held key and button-up for every held button, then `kmr_focus(False)`.
 - **Browser shortcuts.** Default handling is prevented for every key while the canvas has focus, except a short pass-through list fixed by T7b.
 

@@ -1,0 +1,18 @@
+# The scenes of trial T6 (Docs/WebPort/PLAN.md T6; WORK.md P3.7), captured by tools/scenes.sh.
+# Tab-separated: name, steps for the scene harness (src/web/KM_SceneHarness.pas lists them).
+# Paths are relative to the game folder: the fixture folder of tests/fixtures/first-set.tsv, with
+# the official game's Canyon autosaves merged in (EXTRA=.../official-r16397/wine-mp-canyon-1). The
+# replays start from autosave01.bas, the state at the game's start, and play its commands (20,703
+# ticks); given the .sav, the replay would open at a late savepoint instead.
+main-menu	idle 1
+lobby	page gpMultiplayer ; page gpLobby HOST ; idle 1
+campaign-map	idle 1 ; page gpCampaign TSK ; idle 1
+mission-start	idle 1 ; campaign TSK 1 ; ticks 10
+late-game-zoomed-in	replay SavesMP/autosave01/autosave01.bas ; ticks 18000 ; hand 1 ; zoom 2
+zoomed-out	replay SavesMP/autosave01/autosave01.bas ; ticks 18000 ; hand 1 ; zoom 0.01
+map-editor-overlays	editor "MapsMP/Border Rivers/Border Rivers.dat" ; layers mlObjects,mlHouses,mlUnits,mlOverlays,mlFlatTerrain ; edlayers melDeposits,melDefences,melCenterScreen,melAIStart,melWaterFlow ; idle 1
+text-heavy	page gpOptions ; idle 1
+replay	replay SavesMP/autosave01/autosave01.bas ; ticks 6000 ; hand 2
+fog-edge	idle 1 ; campaign TSK 1 ; ticks 10 ; pan 0 -25
+house-under-construction	replay SavesMP/autosave01/autosave01.bas ; ticks 6000 ; hand 2 ; pan 4.4 -1.6 ; zoom 2
+statistics	replay SavesMP/autosave01/autosave01.bas ; ticks 18000 ; click 491 47 ; click 608 84 ; idle 1

@@ -20,6 +20,10 @@ type
   procedure SetupVSync(aVSync: Boolean);
 
 implementation
+{$IFNDEF KMR_HEADLESS}
+uses
+  KM_HostAPI;
+{$ENDIF}
 
 procedure glPrint(const text: AnsiString);
 begin
@@ -50,7 +54,11 @@ begin
 end;
 
 
+// The swap interval belongs to the host's context
 procedure SetupVSync(aVSync: Boolean);
 begin
+  {$IFNDEF KMR_HEADLESS}
+  sys_vsync(aVSync);
+  {$ENDIF}
 end;
 

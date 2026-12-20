@@ -1,12 +1,16 @@
 { Web build of KM_Main (Docs/WebPort/DESIGN.md 1.4, 3 and 4; work packages P1.6 and P3.3).
 
-  The desktop KM_Main owns the Windows forms and the idle loop. In the web build the host
-  owns the window and drives the game frame by frame, so this unit keeps every public member
-  other units call, with the same signatures, and replaces the form with a stand-in holding
-  only what game code touches (gMain.FormMain.*).
+  The desktop KM_Main owns the Windows forms and the idle loop. In the web build the host owns
+  the window and drives the game frame by frame (kmr_frame, KM_WebApp), so this unit keeps every
+  public member other units call, with the same signatures, replaces the form with a stand-in
+  holding only what game code touches (gMain.FormMain.*), and adds:
+  - Start(aWidth, aHeight): the start-up of the desktop Start and ReinitRender, without forms,
+    splash screen, monitors or full-screen switching, which belong to the host;
+  - Frame: one host frame of DESIGN.md 4;
+  - StopRequested: set when the game asks to quit, for the host to end its loop.
 
-  This is the headless cut: members do the least that is still correct. The frame loop,
-  resizing and focus arrive with the host interface (P3.3). }
+  Tools such as HeadlessSim and the Runner never create gMain; everything here is only reached
+  through the host interface. }
 
 interface
 uses
@@ -39,12 +43,28 @@ type
     fGameTickInterval: Cardinal;
     fResolutions: TKMResolutions;
     fFPSString: String;
+    fStopRequested: Boolean;
+    fMapCacheUpdater: TTMapsCacheUpdater;
+
+    // Frame loop (DESIGN.md 4), in the game's own milliseconds (TimeGet)
+    fTickSchedule: Cardinal;
+    fUpdateStateSchedule: Cardinal;
+    fRenderSchedule: Cardinal;
+    fLastRenderTime: Cardinal;
+    fFrameCount: Cardinal;
+    fFrameTimes: Cardinal;
+
+    procedure UpdateFPS(aFrameTime: Cardinal);
+    function GetRenderInterval: Cardinal;
   public
     constructor Create;
     destructor Destroy; override;
-    function Start: Boolean;
+    function Start: Boolean; overload;
+    function Start(aWidth, aHeight: Integer): Boolean; overload;
+    procedure Frame(aNowMs: Double; aVisible: Boolean);
     procedure CloseQuery(var aCanClose: Boolean);
     procedure Stop(Sender: TObject);
+    property StopRequested: Boolean read fStopRequested;
     procedure UpdateWindowParams(const aWindowParams: TKMWindowParamsRecord);
     procedure Move(const aWindowParams: TKMWindowParamsRecord);
     procedure ForceResize;
@@ -74,9 +94,23 @@ var
 
 implementation
 uses
-  SysUtils,
-  Forms,
-  KM_GameApp;
+  SysUtils, Math, StrUtils,
+  Forms, ExtCtrls,
+  KM_GameApp, KM_Log, KM_CommonUtils, KM_System, KM_Video, KM_WebThreads, KM_KeysSettings, KM_MapTypes
+  {$IFNDEF KMR_HEADLESS}, KM_HostAPI{$ENDIF};
+
+const
+  UI_UPDATE_INTERVAL = 100;
+  FPS_INTERVAL = 1000;
+
+
+// As the desktop unit: the millisecond clock wraps
+{$OVERFLOWCHECKS OFF}
+function AddWithOverflow(A, B: Cardinal): Cardinal; inline;
+begin
+  Result := A + B;
+end;
+{$OVERFLOWCHECKS ON}
 
 
 { TKMWebFormMain }
@@ -114,17 +148,180 @@ begin
 end;
 
 
+// The teardown of the desktop's Stop, in its order. Here it runs from kmr_shutdown, after the
+// host left its loop: Stop itself is called by the game from inside a frame (menu, Exit)
 destructor TKMMain.Destroy;
 begin
-  fResolutions.Free;
+  try
+    if gLog <> nil then
+      gLog.AddTime('Stopping game application...');
+    FreeAndNil(gSystem);
+    FreeAndNil(fResolutions);
+    if fMapCacheUpdater <> nil then
+      fMapCacheUpdater.Stop;
+    // Key settings are saved while gGameApp's resources still exist
+    if (gKeySettings <> nil) and (gGameApp <> nil) then
+      gKeySettings.SaveToXML;
+    FreeAndNil(gGameApp);
+    // After the game app, which may use the game settings while it is destroyed
+    FreeAndNil(gGameAppSettings);
+    FreeAndNil(gLog);
+    FreeAndNil(gVideoPlayer);
+  except
+    on E: Exception do
+      if gLog <> nil then
+        gLog.AddTime('Exception while closing game app: ' + E.Message);
+  end;
   fFormMain.Free;
   inherited;
 end;
 
 
+// The desktop entry point; the web host calls the overload with the canvas size
 function TKMMain.Start: Boolean;
 begin
+  Result := Start(Screen.Width, Screen.Height);
+end;
+
+
+// The desktop Start and ReinitRender without forms, splash screen, monitors and full-screen
+// switching: the host owns the window, and has made its OpenGL context current already
+function TKMMain.Start(aWidth, aHeight: Integer): Boolean;
+var
+  logsPath: UnicodeString;
+  time: Cardinal;
+begin
   Result := True;
+  time := TimeGet;
+
+  ExeDir := ExtractFilePath(ParamStr(0));
+  // Random is only used where order does not matter, e.g. shuffling music tracks
+  Randomize;
+
+  if not DBG_SKIP_WRITING_TO_DISK then
+  begin
+    logsPath := ExeDir + 'Logs' + PathDelim + 'KaM_' + FormatDateTime('yyyy-mm-dd_hh-nn-ss-zzz', Now) + '.log';
+    CreateDir(ExeDir + 'Logs' + PathDelim);
+    gLog := TKMLog.Create(logsPath);
+    gLog.DeleteOldLogs(LOGS_DELETE_WHEN_OLDER_THAN);
+  end;
+  gLog.AddTime('Game Load started');
+
+  gGameAppSettings := TKMGameAppSettings.Create(Screen.Width, Screen.Height);
+  // Videos are not part of the web build (DESIGN.md 12)
+  gVideoPlayer := TKMVideoPlayer.Create(False);
+  {$IFNDEF KMR_HEADLESS}
+  HostSetTitle('KaM Remake - ' + UnicodeString(GAME_VERSION));
+  {$ENDIF}
+
+  fFormMain.RenderArea.SetSize(aWidth, aHeight);
+  gGameApp := TKMGameApp.Create(fFormMain.RenderArea, aWidth, aHeight, gMainSettings.VSync,
+                                nil, nil, HandleStatusBarText);
+  gGameApp.AfterConstruction(False);
+  // Preload game resources while in the menu, so the first game starts sooner
+  gGameApp.PreloadGameResources;
+
+  gSystem := TKMSystem.Create(0);
+
+  // Update map cache files (*.mi), as the desktop does; the job runs from the frame loop
+  fMapCacheUpdater := TTMapsCacheUpdater.Create([mkSP, mkMP, mkDL]);
+
+  Resize(aWidth, aHeight);
+
+  fTickSchedule := TimeGet;
+  fUpdateStateSchedule := fTickSchedule;
+  fRenderSchedule := fTickSchedule;
+  fLastRenderTime := fTickSchedule;
+
+  gLog.AddTime('Game Load Done in ' + IntToStr(TimeSince(time)));
+end;
+
+
+// After an interval has passed, the schedule moves on by whole intervals: a backlog is
+// dropped, never replayed (as the desktop's DoIdle)
+function CalculateSchedule(aLastTime, aElapsed, aInterval: Cardinal): Cardinal;
+begin
+  Result := AddWithOverflow(aLastTime, (aElapsed div aInterval) * aInterval);
+end;
+
+
+function TKMMain.GetRenderInterval: Cardinal;
+begin
+  Result := 0;
+  if CAP_MAX_FPS and (gMainSettings <> nil) then
+    Result := 1000 div gMainSettings.FPSCap;
+end;
+
+
+procedure TKMMain.UpdateFPS(aFrameTime: Cardinal);
+var
+  fps: Single;
+begin
+  Inc(fFrameTimes, aFrameTime);
+  Inc(fFrameCount);
+  if fFrameTimes >= FPS_INTERVAL then
+  begin
+    fps := 1000 / (fFrameTimes / fFrameCount);
+    gGameApp.SendFPSMeasurement(Round(fps));
+    fFPSString := Format('%.1f FPS', [fps]);
+    fFrameTimes := 0;
+    fFrameCount := 0;
+  end;
+end;
+
+
+// One host frame (DESIGN.md 4). The desktop's DoIdle runs continuously and does either a tick or
+// a UI update and render; a host calls once per display frame, so each call does both, with
+// the same schedule arithmetic. A due tick goes through TKMGame.UpdateGame, which itself plays
+// the ticks the game is behind (up to MAX_TICKS_PER_GAME_UPDATE), as on the desktop.
+procedure TKMMain.Frame(aNowMs: Double; aVisible: Boolean);
+var
+  elapsed, renderInterval, frameTime: Cardinal;
+begin
+  if fStopRequested or (gGameApp = nil) then Exit;
+
+  // 1. Timers (the TTimer stand-ins count in GetTickCount64 milliseconds)
+  FireDueTimers(Cardinal(GetTickCount64));
+
+  // 2. A tick, if one is due
+  elapsed := TimeSince(fTickSchedule);
+  if elapsed >= fGameTickInterval then
+  begin
+    gGameApp.DoGameTick;
+    fTickSchedule := CalculateSchedule(fTickSchedule, elapsed, fGameTickInterval);
+  end;
+  if fStopRequested or (gGameApp = nil) then Exit;
+
+  // 3. UI state
+  elapsed := TimeSince(fUpdateStateSchedule);
+  if elapsed >= UI_UPDATE_INTERVAL then
+  begin
+    gGameApp.UpdateState;
+    fUpdateStateSchedule := CalculateSchedule(fUpdateStateSchedule, elapsed, UI_UPDATE_INTERVAL);
+  end;
+
+  // 4. The jobs the desktop runs on threads (map, save and campaign scans)
+  TKMInlineThread.RunPending;
+
+  // 5. Idle state and render, on the render schedule, as the desktop's DoRender: UpdateStateIdle
+  //    gets the time since the last render slot and moves scrolling and zoom by it, so it runs
+  //    once per slot however often the host calls. Hidden, the slots still run (networking is
+  //    pumped there) and only the drawing is skipped
+  renderInterval := GetRenderInterval;
+  elapsed := TimeSince(fRenderSchedule);
+  if (renderInterval = 0) or (elapsed >= renderInterval) then
+  begin
+    frameTime := TimeSince(fLastRenderTime);
+    fLastRenderTime := TimeGet;
+    gGameApp.UpdateStateIdle(frameTime);
+    if aVisible and not SKIP_RENDER then
+    begin
+      UpdateFPS(frameTime);
+      gGameApp.Render;
+    end;
+    if renderInterval > 0 then
+      fRenderSchedule := CalculateSchedule(fRenderSchedule, elapsed, renderInterval);
+  end;
 end;
 
 
@@ -134,10 +331,21 @@ begin
 end;
 
 
-procedure TKMMain.Stop(Sender: TObject); begin end;
+// The game asks to quit (main menu, Exit): the host ends its loop and calls kmr_shutdown
+procedure TKMMain.Stop(Sender: TObject);
+begin
+  fStopRequested := True;
+end;
+
+
 procedure TKMMain.UpdateWindowParams(const aWindowParams: TKMWindowParamsRecord); begin end;
 procedure TKMMain.Move(const aWindowParams: TKMWindowParamsRecord); begin end;
-procedure TKMMain.ForceResize; begin end;
+
+
+procedure TKMMain.ForceResize;
+begin
+  Resize(fFormMain.RenderArea.Width, fFormMain.RenderArea.Height);
+end;
 
 
 procedure TKMMain.Resize(aWidth, aHeight: Integer);
@@ -194,6 +402,8 @@ begin
 end;
 
 
+// The desktop re-creates the game app to switch full screen; the host switches the window
+// instead (sys_fullscreen, DESIGN.md 3.3), so the render needs nothing
 function TKMMain.ReinitRender(aReturnToOptions: Boolean): Boolean;
 begin
   Result := True;
@@ -224,6 +434,5 @@ procedure TKMMain.SetGameTickInterval(aInterval: Cardinal);
 begin
   if Self = nil then Exit; // Could be nil in Runner and HeadlessSim, as in the desktop unit
 
-  fGameTickInterval := aInterval;
+  fGameTickInterval := Max(aInterval, 1);
 end;
-

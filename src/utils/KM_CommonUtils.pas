@@ -97,6 +97,14 @@ uses
   function UTCNow: TDateTime;
   function UTCToLocal(Input: TDateTime): TDateTime;
 
+{$IFDEF KMR_WEB}
+var
+  // Scene harness (src/web/KM_SceneHarness.pas): while set, TimeGet answers TimeGetFrozenValue,
+  // so a captured frame does not depend on when it was drawn (pulsing alerts, blinking text)
+  TimeGetFrozen: Boolean = False;
+  TimeGetFrozenValue: Cardinal = 0;
+{$ENDIF}
+
   function MapSizeIndex(X, Y: Word): TKMMapSize;
   function MapSizeText(X,Y: Word): UnicodeString; overload;
   function MapSizeText(aMapSize: TKMMapSize): UnicodeString; overload;
@@ -476,6 +484,9 @@ end;
 //Do not remove and add KromUtils to uses, that would cause the Linux build to fail
 function TimeGet: Cardinal;
 begin
+  {$IFDEF KMR_WEB}
+  if TimeGetFrozen then Exit(TimeGetFrozenValue);
+  {$ENDIF}
   {$IFDEF MSWindows}
   Result := TimeGetTime; //Return milliseconds with ~1ms precision
   {$ENDIF}

@@ -70,6 +70,8 @@ end;
 procedure TKMSystem.SetCursor(Value: TKMCursorImageType);
 begin
   if SKIP_LOADING_CURSOR then Exit;
+  // The game sets the cursor on nearly every pointer move; the host hears only of changes
+  if Screen.Cursor = Ord(Value) + CURSOR_CNT_OFFSET then Exit;
   Screen.Cursor := Ord(Value) + CURSOR_CNT_OFFSET;
   if Assigned(OnSetCursor) then
     OnSetCursor(Ord(Value) + CURSOR_CNT_OFFSET);

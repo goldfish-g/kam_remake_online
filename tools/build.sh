@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds one flavour of the game inside the toolchain image (Docs/WebPort/DESIGN.md 1.1).
 #
-#   tools/build.sh headless-native|headless-wasm [extra compiler options]
+#   tools/build.sh headless-native|headless-wasm|sdl-legacy [extra compiler options]
 #
 # Prints the compiler output on standard error. With KEEP=<dir>, the built program is copied
 # into <dir>.
@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 FLAVOUR=${1:?usage: tools/build.sh <flavour> [compiler options]}
 shift
 IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+REAL_GL=
 OUTTAR=$(mktemp)
 trap 'rm -f "$OUTTAR" "$OUTTAR.rc"' EXIT
 
@@ -30,6 +31,15 @@ case "$FLAVOUR" in
     PROGRAM=${PROGRAM:-Utils/HeadlessSim/HeadlessSim.lpr}
     DEFINES="-dKMR_WEB -dKMR_HEADLESS -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
     ;;
+  sdl-legacy)
+    # The game on the native SDL2 host with the real OpenGL renderer (DESIGN.md 1.1, P3), built in
+    # the image that adds SDL2 (docker/sdl/Dockerfile)
+    TARGET=native
+    PROGRAM=${PROGRAM:-src/web/KaM_RemakeSDL.lpr}
+    DEFINES="-dKMR_WEB -dKMR_HOST_SDL -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
+    IMAGE=${SDL_IMAGE:-kmr-sdl:r2}
+    REAL_GL=1
+    ;;
   *)
     echo "unknown flavour $FLAVOUR" >&2; exit 2;;
 esac
@@ -40,7 +50,7 @@ tar -c \
   --exclude=src/ext/pascalscript_submodule/Samples --exclude=src/ext/pascalscript_submodule/Help \
   --exclude=src/forms \
   KaM_Remake.inc KM_Revision.inc KM_NetProtocolRevision.inc KM_TextIDs.inc src Utils/HeadlessSim tests/fpc \
-| { rc=0; docker run --rm -i --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" "$IMAGE" sh -c '
+| { rc=0; docker run --rm -i --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" -e REAL_GL="$REAL_GL" "$IMAGE" sh -c '
   set -u
   mkdir -p /w && cd /w && tar -x
   # Sources are written for Windows, where file names ignore case. The compiler tries the name as
@@ -49,6 +59,8 @@ tar -c \
     b=${f##*/}; l=$(printf "%s" "$b" | tr "A-Z" "a-z")
     [ "$b" = "$l" ] || [ -e "${f%/*}/$l" ] || ln -s "$b" "${f%/*}/$l"
   done
+  # The sdl flavours draw with the real dglOpenGL in src/ext; the others with the stand-in
+  [ "$REAL_GL" = 1 ] && rm -f src/web/shim/dglOpenGL.pas src/web/shim/dglopengl.pas
   # Patches to the PascalScript submodule (src/web/patches/pascalscript), applied to this copy only
   for p in src/web/patches/pascalscript/*.patch; do
     [ -f "$p" ] || continue
@@ -68,7 +80,7 @@ tar -c \
   for d in src/web/shim src/web/net src/web; do [ -d "$d" ] && PATHS="$PATHS -Fu$d -Fi$d"; done
   for d in $(find src -type d -not -path "src/ext*" -not -path "src/web*" | sort); do PATHS="$PATHS -Fu$d -Fi$d"; done
   PATHS="$PATHS -Fusrc/ext -Fisrc/ext -Fusrc/ext/pascalscript_submodule/Source -Fisrc/ext/pascalscript_submodule/Source -Fi."
-  for p in rtl rtl-objpas rtl-extra rtl-generics rtl-unicode fcl-base fcl-image fcl-json fcl-xml fcl-hash hash paszlib pasjpeg regexpr vcl-compat fcl-res fcl-process fcl-web pthreads libffi; do
+  for p in rtl rtl-objpas rtl-extra rtl-generics rtl-unicode fcl-base fcl-image fcl-json fcl-xml fcl-hash hash paszlib pasjpeg regexpr vcl-compat fcl-res fcl-process fcl-web pthreads libffi x11; do
     [ -d "$UNITS/$p" ] && PATHS="$PATHS -Fu$UNITS/$p"
   done
   mkdir -p out/units out/bin

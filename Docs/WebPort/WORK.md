@@ -192,39 +192,47 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P3. Platform layer on the native SDL host
 
-**P3.1 Host interface, Pascal side**
+**P3.1 Host interface, Pascal side** — done 2026-12-20 (native side)
 - Does: `KM_HostAPI` with the declarations of §3, bound to imports on WebAssembly and to `KM_HostSDL` natively. Export wrappers per §3.1 rule 7.
 - Touches: `src/web/KM_HostAPI.pas`, `src/web/KaM_RemakeWeb.lpr`.
+- State: `KM_HostAPI` binds the `sys` calls to `KM_HostSDL` under `KMR_HOST_SDL` and to imports otherwise; `KM_WebApp` holds the export bodies, each wrapped (rule 7). The library source with the thin WebAssembly wrappers (rule 8) is written with P5.1, where it is first built: a WebAssembly build that draws needs the GL layer (P4). Two calls joined §3.3: `sys_present` and `sys_vsync`.
 
-**P3.2 SDL2 host**
+**P3.2 SDL2 host** — done 2026-12-20
 - Does: window, OpenGL context (compatibility profile for now), event loop calling the exports, file access through the real file system.
 - Touches: `src/web/KM_HostSDL.pas`, vendored SDL2 headers.
 - Done when: an empty frame loop runs and receives input events.
+- State: `KM_HostSDL` over a hand-written binding of the 27 SDL2 calls it uses (`KM_SDL2`, every constant and offset printed from the SDL 2.26 headers), in the image `kmr-sdl:r2` (`docker/sdl/Dockerfile`: SDL2, Mesa, Xvfb, xdotool). `tools/build.sh sdl-legacy` builds `src/web/KaM_RemakeSDL.lpr` with the real `dglOpenGL`; `tools/sdl.sh` runs it under Xvfb with llvmpipe (OpenGL 4.5 compatibility) and drives it with xdotool; `KMR_SDL_TRACE=1` prints every event.
 
-**P3.3 `KM_Main` web variant, complete**
+**P3.3 `KM_Main` web variant, complete** — done 2026-12-20
 - Does: replaces the P1.6 stubs with the frame loop of §4, resize, focus, tick-interval control, screen bounds, and the `FormMain` stand-in.
 - Done when: the main menu draws and animates in `sdl-legacy`.
 - Needs: P3.1, P3.2.
+- State: the main menu draws and animates; missions load and play. Found on the way: the frame loop ran `UpdateStateIdle` on every call, so held keys scrolled up to 16 times too fast (§4 now follows the desktop: once per render slot); without the asynchronous loader the alpha-shadow sprites of houses, units and trees never became textures (`KM_ResSprites.LoadRXASpritesAndGenTextures`, guarded by the loader's define).
 
-**P3.4 Input path**
+**P3.4 Input path** — done 2026-12-20
 - Does: `kmr_key_*`, `kmr_char`, `kmr_mouse_*`, `kmr_paste` into `TKMGameApp`; key-state tracking for `GetKeyState`; SDL scancodes to virtual-key codes.
 - Done when: every menu is navigable; text boxes accept typing and paste; scrolling, selection and build placement work in a mission.
+- State: every main-menu branch opens and closes (Escape); typing, beyond ASCII too, and paste work in text boxes; arrow-key and edge scrolling, selection, road and house placement work in the Town Tutorial. Found on the way: the pointer position the game reads outside its handlers was never set (the view sat at the top-left edge, scrolling); `KeyPress` took a one-byte `Char` under Free Pascal, so `ů` arrived as two characters (now `WideChar`, as `Char` is in the Windows build); `CharInSet` turned every character from 128 to 255 into `?` (`KromUtils`, `URLUtils`), so file-name boxes refused `é` and ASCII-only boxes let `ß` through.
 
-**P3.5 Stand-in units, complete**
+**P3.5 Stand-in units, complete** — done 2026-12-20
 - Does: real behaviour for `TTimer` (frame loop), `Clipboard`, `Screen` and `Application` values, `Dialogs` (notices), cursor definition and selection through `sys_cursor_*`.
 - Done when: no stand-in still has a body marked as placeholder.
+- State: dialogs go to `sys_notice` (the one question the web build can ask, replay mismatch, keeps the safest answer), `OpenURL` to `sys_open_url`, text the game copies to `sys_clipboard_write`; the clipboard holds `UnicodeString`, as in the Windows build. Held keys and buttons feed `GetKeyState`, and focus loss releases them.
 
-**P3.6 Render control and system unit**
+**P3.6 Render control and system unit** — done 2026-12-20
 - Does: web variants of `KM_RenderControl` (context made by the host, swap by the host) and `KM_System` (cursors built from sprite data without the desktop bitmap types).
 - Done when: custom cursors show and change.
+- State: the game's own cursors show through `sys_cursor_define` and SDL colour cursors, and change (scroll arrows at the edges); the host hears only of changes. `tools/sdl.sh cursor` reads the pointer image back through XFixes.
 
-**P3.7 Scene harness**
+**P3.7 Scene harness** — done 2026-12-20
 - Does: command-line options that load a fixture, advance to a chosen tick or open a chosen screen, and capture the frame with `TKMRender.SaveBufferToFile` (`src/render/KM_Render.pas:330`). Defines the twelve scenes of T6.
 - Touches: `tests/scenes/`.
 - Done when: all twelve scenes capture reproducibly (two runs, identical files) under software OpenGL.
+- State: `KM_SceneHarness` runs a scene's steps in the SDL build (`--scene <steps> --shot <file.png>`): menu pages, campaign missions, maps, saves, replays, the map editor, ticks, view, zoom, layers, and clicks and keys through the same exports the host uses. It captures with `TKMRender.SaveBufferToFile`, which now has a branch for the web build (RGBA, the one layout WebGL2 reads back), and writes PNG (`SavePixelDataToFile`). The twelve scenes are in `tests/scenes/scenes.tsv`; `tools/scenes.sh` runs each twice under Xvfb and llvmpipe, and all twelve give identical files. What makes them repeatable: ticks played one at a time as `HeadlessSim` plays them, seed 4 for maps, no interpolation between ticks, the buffer swap held so the frame is read before it, and `TimeGet` frozen while the frame is brought up to date and drawn (the minimap's battle alert pulses by the clock, and made `mission-start` differ). The lobby shows unconnected until P7.1 brings connections. The replays start from the Canyon game's `.bas`: given the `.sav`, the game opens the replay at a late savepoint. Open: a replay the harness kept unpausing far past its end hung while drawing; that path (`Hold(False, grWin)` on a replay) is the harness's own, and the game's "Continue Watching" was not tried.
 
-**P3.8 Exit check**
+**P3.8 Exit check** — done 2026-12-20, with the storehouse cheat; a play-through by hand is open
 - Done when: in `sdl-legacy`, a campaign mission is played from menu to victory screen, with nothing from `src/forms` or the desktop framework linked.
+- State: `tests/scenes/exit-check.sh` goes from the main menu through Campaigns into The Shattered Kingdom, starts mission 1 from the campaign map, reaches the victory screen (mission statistics and charts), and returns to the campaign map with mission 2 open, all by clicks through the input path with the real frame loop. The victory comes from the single-player storehouse cheat release builds have (`KM_HouseStore.ToggleNotAcceptFlag`), not from fighting the mission; the menus, the mission, the house panel, the victory path and the campaign progress are the real ones. Linked: nothing from `src/forms` (not in the build context; the one `KM_FormLogistics` is the web replacement in `src/web`), and every unit with an LCL name in the binary's debug information is a stand-in from `src/web/shim`. Found on the way: mouse-up did not carry the released button in its shift state, so the storehouse's ware buttons did nothing; the desktop form adds it, and so does `kmr_mouse_up` now, which also passes the middle button to the game as the key `VK_MBUTTON`, as the desktop does.
 
 ---
 

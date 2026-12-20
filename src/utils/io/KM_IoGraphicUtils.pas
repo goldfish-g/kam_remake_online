@@ -13,6 +13,7 @@ implementation
 uses
   SysUtils, KM_FileIO
 {$IFDEF WDC}, Dialogs, KM_Log{$ENDIF}
+{$IFDEF KMR_WEB}, KM_IoPNG{$ENDIF}
   ;
 
 
@@ -74,6 +75,11 @@ begin
   finally
     mkbmp.Free;
   end;
+{$ENDIF}
+{$IFDEF KMR_WEB}
+  // The web build writes PNG only, whatever type was asked for (it carries no JPEG or BMP
+  // writer); the pixels are as TKMRender.SaveBufferToFile reads them there, red in the low byte
+  SaveToPng(aWidth, aHeight, aPixelData, ChangeFileExt(aFilePath, '.png'));
 {$ENDIF}
 end;
 

@@ -43,6 +43,11 @@ NATIVE=<dir> WASM=<dir> tools/corpus.sh <game folder> <maps repository> <out dir
 NATIVE=<dir> WASM=<dir> tools/scriptapi.sh <game folder> <out dir>   # T4: every script function once
 tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
                                                      # replays; see T5.md for driving it and comparing
+KEEP=<dir> tools/build.sh sdl-legacy                 # P3: the game on the native SDL host, legacy renderer
+tools/sdl.sh start <game folder> <dir>               # runs it under Xvfb and Mesa; then x, shot, cursor, log, stop
+EXTRA=<official canyon folder> tools/scenes.sh <game folder> <dir> <out dir> [scene...]
+                                                     # P3.7/T6: the scenes of tests/scenes/scenes.tsv, each twice
+tests/scenes/exit-check.sh <game folder> <dir> <out dir>   # P3.8: menu to victory screen in a campaign mission
 ```
 
 The scripts pipe their sources into Docker, so no host path is passed to the Docker daemon.

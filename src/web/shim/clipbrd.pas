@@ -16,17 +16,20 @@ type
 
   TClipboard = class
   private
-    fText: string;
+    fText: UnicodeString;
     fFormats: array of record Id: TClipboardFormat; Data: TMemoryStream; end;
     function IndexOf(aFormat: TClipboardFormat): Integer;
-    procedure SetText(const aValue: string);
+    procedure SetText(const aValue: UnicodeString);
   public
     OnTextChanged: TNotifyEvent;
     destructor Destroy; override;
     function HasFormat(aFormat: TClipboardFormat): Boolean;
     function SetFormat(aFormat: TClipboardFormat; aStream: TStream): Boolean;
     function GetFormat(aFormat: TClipboardFormat; aStream: TStream): Boolean;
-    property AsText: string read fText write SetText;
+    // Text from the system clipboard, which the platform layer passes in before a paste
+    // (kmr_paste); unlike AsText it is not mirrored back
+    procedure Receive(const aText: UnicodeString);
+    property AsText: UnicodeString read fText write SetText;
   end;
 
 function Clipboard: TClipboard;
@@ -55,11 +58,17 @@ begin
 end;
 
 
-procedure TClipboard.SetText(const aValue: string);
+procedure TClipboard.SetText(const aValue: UnicodeString);
 begin
   fText := aValue;
   if Assigned(OnTextChanged) then
     OnTextChanged(Self);
+end;
+
+
+procedure TClipboard.Receive(const aText: UnicodeString);
+begin
+  fText := aText;
 end;
 
 

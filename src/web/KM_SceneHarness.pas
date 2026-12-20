@@ -1,0 +1,445 @@
+unit KM_SceneHarness;
+{ Scene harness (Docs/WebPort/WORK.md P3.7; trial T6): puts the game into a chosen state and
+  captures one frame, the same way every time, so that the pictures two builds draw (the legacy
+  renderer and the GL compatibility layer) can be compared pixel by pixel. The scenes of T6 are in
+  tests/scenes/scenes.tsv; tools/scenes.sh runs them. Native SDL host only.
+
+  A scene is a list of steps separated by ';'. Words are separated by spaces, and a word holding
+  spaces goes in double quotes. Paths are relative to the game folder.
+    page <TKMMenuPageType> [argument]     a main menu page: page gpOptions, page gpCampaign TSK
+    campaign <id> <mission>               start a campaign mission; missions count from 1
+    map <path.dat> [loc] [none|classic|advanced]
+                                          start a single map, as HeadlessSim --map (seed 4)
+    sav <path.sav>                        load a save and replay on from it, as HeadlessSim --sav;
+                                          its replay ends where the save was made
+    replay <path.sav>                     play the replay of this save from the game's start, as
+                                          HeadlessSim --replay
+    editor <path.dat>                     open a map in the map editor
+    ticks <n>                             play until the game's tick counter has moved on by n
+    view <x> <y>                          centre the view on this tile
+    hand <n>                              centre the view on player n's start (counting from 0)
+    pan <dx> <dy>                         move the view by this many tiles
+    zoom <z>                              zoom; the viewport keeps it within its limits
+    layers [name,...]                     the visible layers (TKMGameVisibleLayer names)
+    edlayers [name,...]                   the map editor's own layers (TKMMapEdVisibleLayers names)
+    move <x> <y>                          move the pointer, through kmr_mouse_move
+    click <x> <y> [right]                 click at this screen position, through kmr_mouse_*
+    key <vk>                              press and release a key, through kmr_key_*
+    idle <n>                              n rounds of UpdateState and UpdateStateIdle(100)
+
+  Nothing reads the clock: ticks are played one at a time as HeadlessSim plays them, drawing does
+  not interpolate between ticks, idle rounds pass a fixed frame time, and while the frame is
+  brought up to date and drawn, TimeGet stands still (KM_CommonUtils.TimeGetFrozen), so what pulses
+  or blinks by the clock is drawn at the same phase. The frame is drawn twice,
+  as TKMGameApp.PrintScreen does, while the host holds its buffer swap, and read with
+  TKMRender.SaveBufferToFile before any swap: the order the browser has, where the page presents
+  the canvas only after the frame's task. }
+{$I KaM_Remake.inc}
+
+interface
+
+// Runs the steps against the started game, then writes the frame to aShotFile as PNG.
+// On failure aError says which step failed and why.
+function RunScene(const aSteps, aShotFile: string; out aError: string): Boolean;
+
+implementation
+uses
+  SysUtils, Classes, TypInfo,
+  KM_Defaults, KM_CommonTypes, KM_CommonUtils, KM_Points, KM_GameTypes, KM_MapTypes, KM_InterfaceTypes,
+  KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_Render, KM_WebThreads, KM_HandsCollection,
+  KM_MapEditor,
+  KM_IoGraphicUtils, KM_WebApp, KM_HostSDL;
+
+
+type
+  EScene = class(Exception);
+
+
+// Splits a step into words; double quotes keep spaces in a word
+function Words(const aStep: string): TStringArray;
+var
+  I: Integer;
+  word: string;
+  quoted, inWord: Boolean;
+
+  procedure Flush;
+  begin
+    if inWord then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := word;
+    end;
+    word := '';
+    inWord := False;
+  end;
+
+begin
+  Result := nil;
+  word := '';
+  quoted := False;
+  inWord := False;
+  for I := 1 to Length(aStep) do
+    if aStep[I] = '"' then
+    begin
+      quoted := not quoted;
+      inWord := True;
+    end
+    else
+    if (aStep[I] = ' ') and not quoted then
+      Flush
+    else
+    begin
+      word := word + aStep[I];
+      inWord := True;
+    end;
+  if quoted then
+    raise EScene.Create('unclosed quote');
+  Flush;
+end;
+
+
+function Arg(const aWords: TStringArray; aIndex: Integer): string;
+begin
+  if aIndex > High(aWords) then
+    raise EScene.CreateFmt('%s needs more arguments', [aWords[0]]);
+  Result := aWords[aIndex];
+end;
+
+
+function IntArg(const aWords: TStringArray; aIndex: Integer): Integer;
+begin
+  if not TryStrToInt(Arg(aWords, aIndex), Result) then
+    raise EScene.CreateFmt('%s: "%s" is not a whole number', [aWords[0], aWords[aIndex]]);
+end;
+
+
+function FloatArg(const aWords: TStringArray; aIndex: Integer): Single;
+var
+  fs: TFormatSettings;
+begin
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  Result := StrToFloat(Arg(aWords, aIndex), fs);
+end;
+
+
+function GameFile(const aPath: string): string;
+begin
+  Result := ExeDir + StringReplace(aPath, '/', PathDelim, [rfReplaceAll]);
+  if not FileExists(Result) then
+    raise EScene.CreateFmt('no file %s', [Result]);
+end;
+
+
+procedure NeedGame(const aStep: string);
+begin
+  if gGame = nil then
+    raise EScene.CreateFmt('%s needs a game; none was started, or it failed to load (see the game log)', [aStep]);
+end;
+
+
+// Plays until the game's tick counter has moved on by aCount. One update can play several ticks:
+// a replay applies the speed changes it recorded, and above x5 an update plays more than one
+procedure PlayTicks(aCount: Integer);
+var
+  target, last: Cardinal;
+  stuck: Integer;
+begin
+  NeedGame('ticks');
+  target := gGame.Params.Tick + Cardinal(aCount);
+  last := gGame.Params.Tick;
+  stuck := 0;
+  while gGame.Params.Tick < target do
+  begin
+    gGameApp.DoGameTick;
+    TKMInlineThread.RunPending;
+    if gGame = nil then
+      raise EScene.Create('the game stopped');
+    // A finished mission pauses the game; play on, as HeadlessSim does
+    if gGame.IsPaused then
+      gGame.Hold(False, grWin);
+    if gGame.Params.Tick = last then
+    begin
+      Inc(stuck);
+      if stuck > 1000 then
+        raise EScene.CreateFmt('the game does not move on from tick %d', [last]);
+    end
+    else
+      stuck := 0;
+    last := gGame.Params.Tick;
+  end;
+end;
+
+
+// Map games take a fixed seed (HeadlessSim's default); saves and replays carry their own
+procedure StartedGame(const aStep: string);
+begin
+  NeedGame(aStep);
+  // A save keeps the speed it was made at, and above x5 an update plays several ticks
+  gGame.SetSpeedActual(GAME_SPEED_NORMAL);
+end;
+
+
+procedure SetLayers(const aNames: string);
+var
+  list: TStringList;
+  layers: TKMMapVisibleLayerSet;
+  I, value: Integer;
+begin
+  NeedGame('layers');
+  layers := [];
+  list := TStringList.Create;
+  try
+    list.CommaText := aNames;
+    for I := 0 to list.Count - 1 do
+    begin
+      value := GetEnumValue(TypeInfo(TKMGameVisibleLayer), Trim(list[I]));
+      if value < 0 then
+        raise EScene.CreateFmt('layers: no layer %s', [list[I]]);
+      Include(layers, TKMGameVisibleLayer(value));
+    end;
+  finally
+    list.Free;
+  end;
+  gGameParams.VisibleLayers := layers;
+end;
+
+
+procedure SetEditorLayers(const aNames: string);
+var
+  list: TStringList;
+  layers: TKMMapEdVisibleLayerSet;
+  I, value: Integer;
+begin
+  NeedGame('edlayers');
+  if gGame.MapEditor = nil then
+    raise EScene.Create('edlayers: not in the map editor');
+  layers := [];
+  list := TStringList.Create;
+  try
+    list.CommaText := aNames;
+    for I := 0 to list.Count - 1 do
+    begin
+      value := GetEnumValue(TypeInfo(TKMMapEdVisibleLayers), Trim(list[I]));
+      if value < 0 then
+        raise EScene.CreateFmt('edlayers: no layer %s', [list[I]]);
+      Include(layers, TKMMapEdVisibleLayers(value));
+    end;
+  finally
+    list.Free;
+  end;
+  gGame.MapEditor.VisibleLayers := layers;
+end;
+
+
+procedure RunStep(const aStep: string);
+var
+  w: TStringArray;
+  cmd: string;
+  value, I: Integer;
+  ai: TKMAIType;
+begin
+  w := Words(aStep);
+  if Length(w) = 0 then Exit;
+  cmd := w[0];
+
+  if cmd = 'page' then
+  begin
+    value := GetEnumValue(TypeInfo(TKMMenuPageType), Arg(w, 1));
+    if value < 0 then
+      raise EScene.CreateFmt('page: no page %s', [w[1]]);
+    if gGame <> nil then
+      raise EScene.Create('page: a game is running');
+    if Length(w) > 2 then
+      gGameApp.MainMenuInterface.PageChange(TKMMenuPageType(value), w[2])
+    else
+      gGameApp.MainMenuInterface.PageChange(TKMMenuPageType(value));
+  end
+  else
+  if cmd = 'campaign' then
+  begin
+    CUSTOM_SEED_VALUE := 4;
+    gGameApp.NewGameCampaignMap(Arg(w, 1), IntArg(w, 2) - 1);
+    StartedGame(aStep);
+  end
+  else
+  if cmd = 'map' then
+  begin
+    ai := aitNone;
+    if Length(w) > 3 then
+    begin
+      value := GetEnumValue(TypeInfo(TKMAIType), 'ait' + w[3]);
+      if value < 0 then
+        raise EScene.CreateFmt('map: no AI kind %s', [w[3]]);
+      ai := TKMAIType(value);
+    end;
+    CUSTOM_SEED_VALUE := 4;
+    if Length(w) > 2 then
+      gGameApp.NewGameSingleMap(GameFile(Arg(w, 1)), 'Scene', IntArg(w, 2), NO_OVERWRITE_COLOR, mdNone, ai)
+    else
+      gGameApp.NewGameSingleMap(GameFile(Arg(w, 1)), 'Scene', -1, NO_OVERWRITE_COLOR, mdNone, ai);
+    StartedGame(aStep);
+  end
+  else
+  if cmd = 'sav' then
+  begin
+    CUSTOM_SEED_VALUE := 0;
+    gGameApp.NewGameSaveAndReplay(GameFile(Arg(w, 1)), ChangeFileExt(GameFile(Arg(w, 1)), '.rpl'));
+    StartedGame(aStep);
+  end
+  else
+  if cmd = 'replay' then
+  begin
+    CUSTOM_SEED_VALUE := 0;
+    gGameApp.NewGameReplay(GameFile(Arg(w, 1)));
+    StartedGame(aStep);
+  end
+  else
+  if cmd = 'editor' then
+  begin
+    gGameApp.NewGameMapEditor(GameFile(Arg(w, 1)), False);
+    NeedGame(aStep);
+  end
+  else
+  if cmd = 'ticks' then
+    PlayTicks(IntArg(w, 1))
+  else
+  if cmd = 'view' then
+  begin
+    NeedGame(cmd);
+    gGame.ActiveInterface.Viewport.Position := KMPointF(FloatArg(w, 1), FloatArg(w, 2));
+  end
+  else
+  if cmd = 'hand' then
+  begin
+    NeedGame(cmd);
+    value := IntArg(w, 1);
+    if (value < 0) or (value >= gHands.Count) then
+      raise EScene.CreateFmt('hand: no player %d', [value]);
+    gGame.ActiveInterface.Viewport.Position := KMPointF(gHands[value].CenterScreen);
+  end
+  else
+  if cmd = 'pan' then
+  begin
+    NeedGame(cmd);
+    with gGame.ActiveInterface.Viewport do
+      Position := KMPointF(Position.X + FloatArg(w, 1), Position.Y + FloatArg(w, 2));
+  end
+  else
+  if cmd = 'zoom' then
+  begin
+    NeedGame(cmd);
+    gGame.ActiveInterface.Viewport.Zoom := FloatArg(w, 1);
+  end
+  else
+  if cmd = 'layers' then
+  begin
+    if Length(w) > 1 then
+      SetLayers(w[1])
+    else
+      SetLayers('');
+  end
+  else
+  if cmd = 'edlayers' then
+  begin
+    if Length(w) > 1 then
+      SetEditorLayers(w[1])
+    else
+      SetEditorLayers('');
+  end
+  else
+  if cmd = 'move' then
+    kmr_mouse_move(0, IntArg(w, 1), IntArg(w, 2))
+  else
+  if cmd = 'click' then
+  begin
+    if (Length(w) > 3) and (w[3] = 'right') then
+      value := KMR_BUTTON_RIGHT
+    else
+      value := KMR_BUTTON_LEFT;
+    kmr_mouse_move(0, IntArg(w, 1), IntArg(w, 2));
+    kmr_mouse_down(value, 0, IntArg(w, 1), IntArg(w, 2));
+    kmr_mouse_up(value, 0, IntArg(w, 1), IntArg(w, 2));
+  end
+  else
+  if cmd = 'key' then
+  begin
+    kmr_key_down(IntArg(w, 1), 0, True);
+    kmr_key_up(IntArg(w, 1), 0);
+  end
+  else
+  if cmd = 'idle' then
+    for I := 1 to IntArg(w, 1) do
+    begin
+      gGameApp.UpdateState;
+      gGameApp.UpdateStateIdle(100);
+      TKMInlineThread.RunPending;
+    end
+  else
+    raise EScene.CreateFmt('no step %s', [cmd]);
+
+  if not kmr_running then
+    raise EScene.Create('the game crashed (see the host''s standard error)');
+end;
+
+
+procedure Capture(const aShotFile: string);
+var
+  w, h: Integer;
+  pixels: TKMCardinalArray;
+begin
+  // The interface's clock stands still from here: what pulses or blinks by TimeGet (alerts on
+  // the minimap, flashing text) is drawn at the same phase every time
+  TimeGetFrozenValue := 0;
+  TimeGetFrozen := True;
+  SDLHostHoldPresent(True);
+  try
+    // State the interface derives from the game (minimap, panels) is brought up to date first,
+    // with the frame time the idle rounds use
+    gGameApp.UpdateState;
+    gGameApp.UpdateStateIdle(100);
+
+    gGameApp.Render(True);
+    gGameApp.Render(True);
+    gRender.ReadRenderedToScreenPixels(w, h, pixels);
+  finally
+    SDLHostHoldPresent(False);
+    TimeGetFrozen := False;
+  end;
+  SavePixelDataToFile(aShotFile, itPng, w, h, pixels);
+end;
+
+
+function RunScene(const aSteps, aShotFile: string; out aError: string): Boolean;
+var
+  steps: TStringArray;
+  I: Integer;
+  step: string;
+begin
+  aError := '';
+  step := '';
+  // As HeadlessSim: one tick per update whatever the wall clock says; no autosaves; the settings
+  // file is left as it was
+  DBG_SIMPLE_TICK_RATE := True;
+  SKIP_SETTINGS_SAVE := True;
+  gGameSettings.Autosave := False;
+  gGameSettings.SaveCheckpoints := False;
+  gGameSettings.GFX.InterpolatedRender := False;
+
+  steps := aSteps.Split([';']);
+  try
+    for I := 0 to High(steps) do
+    begin
+      step := Trim(steps[I]);
+      RunStep(step);
+    end;
+    step := 'capture';
+    Capture(aShotFile);
+  except
+    on E: Exception do
+      aError := Format('step "%s": %s: %s', [step, E.ClassName, E.Message]);
+  end;
+  Result := aError = '';
+end;
+
+end.
