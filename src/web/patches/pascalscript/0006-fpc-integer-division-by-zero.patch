@@ -1,0 +1,61 @@
+Integer division by zero raises EDivByZero instead of trapping on WebAssembly
+
+Under Delphi the processor raises EDivByZero, which the interpreter reports as a script error
+(erDivideByZero) and the game logs; the script goes on. On WebAssembly an integer division by zero
+is a trap that ends the whole program. Under Free Pascal the interpreter now checks the divisor of
+an integer DIV or MOD first and raises the same exception, on every target (trial T4).
+
+--- a/Source/uPSRuntime.pas	2026-12-20 00:30:33.830894361 +0000
++++ b/Source/uPSRuntime.pas	2026-12-20 00:30:33.844894379 +0000
+@@ -5396,6 +5396,29 @@
+   Result := VarType(V) in [varSingle, varDouble, varCurrency];
+ end;
+ 
++{$IFDEF FPC}
++// An integer division by zero traps on WebAssembly, where Delphi's processor raises EDivByZero,
++// which the interpreter reports as a script error. Checked before dividing, on every Free Pascal
++// target, so a script divides the same way everywhere (web port, trial T4)
++function PSIntDivisorIsZero(aDividendType: TPSTypeRec; aDivisor: Pointer; aDivisorType: TPSTypeRec): Boolean;
++begin
++  Result := False;
++  if not (aDividendType.BaseType in [btU8, btS8, btU16, btS16, btU32, btS32{$IFNDEF PS_NOINT64}, btS64{$ENDIF}]) then Exit;
++  case aDivisorType.BaseType of
++    btU8, btS8:   Result := tbtu8(aDivisor^) = 0;
++    btU16, btS16: Result := tbtu16(aDivisor^) = 0;
++    btU32, btS32: Result := tbtu32(aDivisor^) = 0;
++    {$IFNDEF PS_NOINT64}
++    btS64:        Result := tbts64(aDivisor^) = 0;
++    {$ENDIF}
++    btChar:       Result := Ord(tbtchar(aDivisor^)) = 0;
++    {$IFNDEF PS_NOWIDESTRING}
++    btWideChar:   Result := Ord(tbtwidechar(aDivisor^)) = 0;
++    {$ENDIF}
++  end;
++end;
++{$ENDIF}
++
+ function TPSExec.DoCalc(var1, Var2: Pointer; var1Type, var2type: TPSTypeRec; CalcType: Cardinal): Boolean;
+     { var1=dest, var2=src }
+ var
+@@ -5941,6 +5964,10 @@
+           end;
+         end;
+       3: begin { / }
++          {$IFDEF FPC}
++          if PSIntDivisorIsZero(var1Type, Var2, var2type) then
++            raise EDivByZero.Create('Division by zero');
++          {$ENDIF}
+           case var1Type.BaseType of
+             btU8: tbtU8(var1^) := tbtU8(var1^) div PSGetUInt(Var2, var2type);
+             btS8: tbts8(var1^) := tbts8(var1^) div PSGetInt(Var2, var2type);
+@@ -6113,6 +6140,10 @@
+           end;
+         end;
+       4: begin { MOD }
++          {$IFDEF FPC}
++          if PSIntDivisorIsZero(var1Type, Var2, var2type) then
++            raise EDivByZero.Create('Division by zero');
++          {$ENDIF}
+           case var1Type.BaseType of
+             btU8: tbtU8(var1^) := tbtU8(var1^) mod PSGetUInt(Var2, var2type);
+             btS8: tbts8(var1^) := tbts8(var1^) mod PSGetInt(Var2, var2type);

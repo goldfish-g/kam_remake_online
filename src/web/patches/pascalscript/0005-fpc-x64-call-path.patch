@@ -1,0 +1,110 @@
+Free Pascal on x86_64 Linux: pass arguments and take results as the compiler does
+
+x64.inc follows Delphi, and in places Delphi on Win64, where Free Pascal on x86_64 Linux differs
+(compiler/x86_64/cpupara.pas). Found by the generated test of every script function (trial T4):
+- a dynamic array value parameter is the array pointer, not the address of the variable; the game
+  read a length from the wrong memory and Utils.ArrayRemoveIndexI allocated without bound;
+- a set of more than 4 bytes (TKMUnitTypeSet) is passed by reference, not in a register;
+- Extended is 80-bit: an argument goes in memory, in a 16-byte aligned stack slot, and a result
+  comes back on the x87 stack (st(0)), which the call routine now stores into Registers.ExtResult.
+  Utils.Power, Ln, Log10, Log2, LogN and Sqr returned garbage before.
+
+--- a/Source/x64.inc	2026-12-20 00:01:11.771090195 +0000
++++ b/Source/x64.inc	2026-12-20 00:01:11.777116960 +0000
+@@ -164,6 +164,7 @@
+     _XMM6,              // 88
+     _XMM7: Double;      // 96
+     SingleBits: Integer; //104
++    ExtResult: array[0..9] of Byte; //108: an Extended result (Free Pascal, x87 st(0))
+   end;
+ 
+ procedure x64call(
+@@ -321,6 +322,12 @@
+   @skipres:
+   movq [rsi],xmm0            // move quadword to _XMM0
+   @skipresre:
++  // Free Pascal: Extended is 80-bit here, returned on the x87 stack (bit 9 set by InnerfuseCall)
++  mov rax, [rbp-32]
++  bt dword ptr [rax+104], 9
++  jnc @skipext
++  fstp tbyte ptr [rax+108]
++  @skipext:
+ 
+ 
+   pop rdx
+@@ -485,6 +492,7 @@
+   {$ENDIF}
+   function GetPtr(fVar: PPSVariantIFC): Boolean;
+   var
++    ext16: array[0..15] of Byte;
+     varPtr: Pointer;
+     //UseReg: Boolean;
+     //tempstr: tbtstring;
+@@ -538,7 +546,12 @@
+               1: StoreReg(IPointer(byte(fvar.dta^)));
+               2: StoreReg(IPointer(word(fvar.dta^)));
+               3, 4: StoreReg(IPointer(cardinal(fvar.dta^)));
++              {$IF DEFINED(FPC) AND NOT DEFINED(WINDOWS)}
++              // Free Pascal passes a set larger than 4 bytes by reference (push_addr_param: not is_smallset)
++              5,6,7,8: StoreReg(IPointer(fVar.Dta));
++              {$ELSE}
+               5,6,7,8: StoreReg(IPointer(fVar.Dta^));
++              {$IFEND}
+               else
+                 StoreReg(IPointer(fvar.Dta));
+             end;
+@@ -555,11 +568,9 @@
+               Result := True;
+               exit;
+             end else begin
+-            {$IFDEF FPC}
+-              StoreReg(IPointer(FVar.Dta));
+-            {$ELSE}
++            // Free Pascal passes a dynamic array by value, as its pointer, as Delphi does
++            // (compiler/x86_64/cpupara.pas, push_addr_param: is_dynamic_array gives False)
+               StoreReg(IPointer(FVar.Dta^));
+-            {$ENDIF}
+             end;
+           end;
+         btRecord:
+@@ -574,7 +585,17 @@
+           begin
+             StoreReg(IPointer(fVar.Dta));
+           end;
++        {$IF DEFINED(FPC) AND NOT DEFINED(WINDOWS)}
++        // Free Pascal: Extended is 80-bit, passed in memory in a 16-byte aligned slot (System V)
++        btExtended: begin
++            FillChar(ext16, SizeOf(ext16), 0);
++            Move(fvar.dta^, ext16, SizeOf(tbtextended));
++            StoreStack(ext16, SizeOf(ext16));
++          end;
++        btDouble: {8 bytes} begin
++        {$ELSE}
+         btExtended, btDouble: {8 bytes} begin
++        {$IFEND}
+             StoreReg(double(fvar.dta^));
+           end;
+         btCurrency: {8 bytes} begin
+@@ -679,6 +700,10 @@
+     if assigned(res) and (res^.atype.basetype = btSingle) then begin
+       Registers.Singlebits  := Registers.Singlebits or 256;
+     end;
++    {$IF DEFINED(FPC) AND NOT DEFINED(WINDOWS)}
++    if assigned(res) and (res^.atype.basetype = btExtended) then
++      Registers.SingleBits := Registers.SingleBits or 512;
++    {$IFEND}
+ {$IFDEF PS_RESBEFOREPARAMETERS}
+    if assigned(res) then begin
+     case res^.aType.BaseType of
+@@ -740,7 +765,11 @@
+           end;
+         btSingle:      tbtsingle(res.Dta^) := _XMM0;
+         btDouble:      tbtdouble(res.Dta^) := _XMM0;
++        {$IF DEFINED(FPC) AND NOT DEFINED(WINDOWS)}
++        btExtended:    Move(Registers.ExtResult, res.Dta^, SizeOf(tbtextended));
++        {$ELSE}
+         btExtended:    tbtextended(res.Dta^) := _XMM0;
++        {$IFEND}
+         btchar,btU8, btS8:    tbtu8(res.dta^) := _RAX;
+         btWideChar, btu16, bts16:  tbtu16(res.dta^) := _RAX;
+         btClass : IPointer(res.dta^) := _RAX;
