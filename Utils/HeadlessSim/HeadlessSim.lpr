@@ -518,6 +518,10 @@ begin
   // A save keeps the speed it was made at, and above x5 each update plays several ticks, so a check
   // line could only land every few ticks (Docs/WebPort/trials/T5.md). Speed does not affect the game.
   gGame.SetSpeedActual(GAME_SPEED_NORMAL);
+  // Lay the interface out as a 1024 x 768 window would. Without a renderer nothing sizes it, so its
+  // controls stay 0 wide, and a script that word-wraps its overlay text made the wrap insert line
+  // breaks without end (trial T4). The interface does not touch the game state
+  gGameApp.Resize(1024, 768);
 
   WriteLn(gOut, '# tick', #9, 'seed', #9, 'save-crc');
   WriteCheck(gGame.Params.Tick);
