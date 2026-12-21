@@ -63,8 +63,22 @@ function shiftOf(e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean }): n
 // middle click pastes the primary selection too, which would leave a Ctrl+V held in the game
 let pasteKey = false;
 
+// On the first input, ask once that the browser keep the game's storage when space runs short
+// (DESIGN.md 6.3). Browsers offer this only to a secure context (HTTPS or localhost); elsewhere
+// the storage stays best-effort. Firefox asks the player
+let askedToPersist = false;
+function askToPersist(): void {
+  if (askedToPersist) return;
+  askedToPersist = true;
+  navigator.storage?.persist?.().then(
+    (granted) => console.log(`persistent storage ${granted ? 'granted' : 'refused'}`),
+    () => {},
+  );
+}
+
 window.addEventListener('keydown', (e) => {
   if (!started || BROWSER_KEYS.has(e.code)) return;
+  askToPersist();
   // Ctrl+V reaches the game after the paste event has brought the text (DESIGN.md 10)
   if (e.ctrlKey && e.code === 'KeyV') {
     pasteKey = true;
@@ -155,6 +169,7 @@ if (document.fullscreenEnabled) {
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!started) return;
+  askToPersist();
   if (e.pointerType === 'touch') {
     // No focus change: the on-screen keyboard stays up while the player taps the game
     e.preventDefault();

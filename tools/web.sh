@@ -33,7 +33,8 @@ if [ "${1:-}" = --site ]; then
   mkdir -p site/wasi site/worker site/packs
   $T web/wasi/vfs.ts site/wasi/vfs.js
   $T web/wasi/wasi.ts site/wasi/wasi.js
-  for f in worker gl packs; do $T web/worker/$f.ts site/worker/$f.js; done
+  $T web/wasi/persist.ts site/wasi/persist.js
+  for f in worker gl packs idb; do $T web/worker/$f.ts site/worker/$f.js; done
   for f in main keys touch; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm

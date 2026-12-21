@@ -1,0 +1,17 @@
+{
+  "trace": true,
+  "steps": [
+    {"click": [512, 354]}, {"wait": 1500},
+    {"click": [512, 354]}, {"wait": 20000}, {"move": [600, 400]}, {"wait": 500},
+    {"press": "F4"}, {"wait": 1000},
+    {"click": [98, 487]}, {"wait": 1000},
+    {"press": "Control+A"}, {"type": "Browser save "}, {"synthkey": {"key": "é", "code": "Digit2"}}, {"wait": 300},
+    {"click": [100, 727]}, {"wait": 3000}, {"shot": "saved"},
+    {"press": "F4"}, {"wait": 1000}, {"click": [98, 447]}, {"wait": 2000}, {"shot": "load-in-game"},
+    {"reload": true},
+    {"click": [512, 354]}, {"wait": 1500},
+    {"click": [512, 563]}, {"wait": 2000}, {"shot": "load-list"},
+    {"click": [200, 118]}, {"wait": 500}, {"click": [374, 568]}, {"wait": 15000},
+    {"move": [600, 400]}, {"press": "F4"}, {"wait": 1000}, {"shot": "loaded"}
+  ]
+}

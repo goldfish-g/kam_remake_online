@@ -1,8 +1,10 @@
 // In-memory virtual file system for the WASI layer (Docs/WebPort/DESIGN.md section 6).
 //
-// First version: one writable tree. Names are matched case-insensitively and '\' is
-// accepted as a separator, because the game and its community content assume Windows.
-// The read-only base, the overlay and persistence arrive with the second version.
+// One tree. Names are matched case-insensitively and '\' is accepted as a separator, because the
+// game and its community content assume Windows. The base (the game's files from the packs) and
+// the overlay (what the game writes) share the tree: the files present when sealBase is called
+// are the base, and every change made through the WASI layer afterwards is recorded by path, for
+// persist.ts to write back (section 6.3).
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 
@@ -12,6 +14,7 @@ export interface VDir {
   ino: bigint;
   mtime: bigint; // nanoseconds since the epoch
   children: Map<string, VNode>; // key: lower-cased name
+  parent?: VDir; // none for the root and for detached nodes
 }
 
 export interface VFile {
@@ -21,6 +24,7 @@ export interface VFile {
   mtime: bigint;
   data: Uint8Array; // capacity; may be larger than size
   size: number;
+  parent?: VDir;
 }
 
 export type VNode = VDir | VFile;
@@ -53,8 +57,17 @@ export function splitPath(path: string): string[] {
 
 const key = (name: string): string => name.toLowerCase();
 
+/** The key a path is stored under: absolute, '/'-separated, lower-cased. */
+export const pathKey = (path: string): string => key(`/${splitPath(path).join('/')}`);
+
 export class MemFS {
   root: VDir = makeDir('');
+  /** Lower-cased paths of the base's files (sealBase). */
+  base: Set<string> = new Set();
+  /** Paths changed since the last takeChanges: key -> path as spelled when changed. */
+  changes: Map<string, string> = new Map();
+  /** Called when a change is recorded. */
+  onChange: (() => void) | undefined;
 
   /** Finds the node at `path`, starting from `dir`. */
   resolve(dir: VDir, path: string): VNode | undefined {
@@ -88,13 +101,25 @@ export class MemFS {
   }
 
   attach(dir: VDir, node: VNode): void {
+    const replaced = dir.children.get(key(node.name));
+    if (replaced && replaced !== node) replaced.parent = undefined;
     dir.children.set(key(node.name), node);
+    node.parent = dir;
     dir.mtime = nowNs();
   }
 
   detach(dir: VDir, name: string): void {
+    const node = dir.children.get(key(name));
+    if (node) node.parent = undefined;
     dir.children.delete(key(name));
     dir.mtime = nowNs();
+  }
+
+  /** The absolute path of an attached node, with each name as spelled. */
+  pathOf(node: VNode): string {
+    const parts: string[] = [];
+    for (let n: VNode | undefined = node; n && n !== this.root; n = n.parent) parts.push(n.name);
+    return `/${parts.reverse().join('/')}`;
   }
 
   /** Creates every missing directory along an absolute path. */
@@ -126,6 +151,38 @@ export class MemFS {
   readFile(path: string): Uint8Array | undefined {
     const node = this.resolve(this.root, path);
     return node && node.kind === 'file' ? node.data.subarray(0, node.size) : undefined;
+  }
+
+  /** Every file under `dir`, with its absolute path. */
+  *files(dir: VDir = this.root): Generator<{ path: string; file: VFile }> {
+    for (const node of dir.children.values()) {
+      if (node.kind === 'dir') yield* this.files(node);
+      else yield { path: this.pathOf(node), file: node };
+    }
+  }
+
+  /** Takes the files present now as the base, and forgets earlier changes. */
+  sealBase(): void {
+    this.base = new Set([...this.files()].map(({ path }) => pathKey(path)));
+    this.changes.clear();
+  }
+
+  /** Records that a file, or every file under a directory, changed (call before detaching). */
+  mark(node: VNode): void {
+    if (node.kind === 'dir') {
+      for (const { path } of this.files(node)) this.changes.set(pathKey(path), path);
+    } else {
+      const path = this.pathOf(node);
+      this.changes.set(pathKey(path), path);
+    }
+    this.onChange?.();
+  }
+
+  /** The changes recorded since the last call, which are then forgotten. */
+  takeChanges(): Map<string, string> {
+    const taken = this.changes;
+    this.changes = new Map();
+    return taken;
   }
 }
 

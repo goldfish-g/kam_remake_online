@@ -157,7 +157,7 @@ end;
 procedure KMCopyFile(const aSrc, aDest: UnicodeString);
 begin
   {$IFDEF FPC}
-  CopyFile(pchar(aSrc), pchar(aDest), True);
+  CopyFile(aSrc, aDest, True); // Not PChar: that reads a UnicodeString as bytes, ending the name after its first character
   {$ENDIF}
   {$IFDEF WDC}
   TFile.Copy(aSrc, aDest);
@@ -171,7 +171,7 @@ begin
     DeleteFile(aDest);
 
   {$IFDEF FPC}
-  CopyFile(pchar(aSrc), pchar(aDest), True);
+  CopyFile(aSrc, aDest, True); // Not PChar: that reads a UnicodeString as bytes, ending the name after its first character
   {$ENDIF}
   {$IFDEF WDC}
   TFile.Copy(aSrc, aDest);

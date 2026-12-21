@@ -5,7 +5,10 @@
 // Everything the page must do (title, cursor, notices, clipboard, links) goes to it as a message.
 import { MemFS } from '../wasi/vfs.ts';
 import { Wasi, WasiExit } from '../wasi/wasi.ts';
+import { MemoryStore, Persister, restore } from '../wasi/persist.ts';
+import type { FileStore, StoredFile } from '../wasi/persist.ts';
 import { GLBackend } from './gl.ts';
+import { openStore } from './idb.ts';
 import { loadPacks } from './packs.ts';
 
 interface GameExports {
@@ -52,6 +55,7 @@ const post = (type: string, data: Record<string, unknown> = {}, transfer: Transf
 
 let game: GameExports | undefined;
 let canvas: OffscreenCanvas | undefined;
+let persister: Persister | undefined;
 let running = false;
 let visible = true;
 let scheduled = false;
@@ -63,7 +67,37 @@ const text = (ptr: number, len: number): string =>
 
 function stop(reason: string): void {
   running = false;
+  persister?.flush();
   post('stopped', { reason });
+}
+
+// Saves, settings and everything else the game writes outlive the page (DESIGN.md 6.3): the files
+// kept in IndexedDB are applied over the game's files before the module starts. Without
+// IndexedDB the game still runs, and the player is told nothing will be kept.
+async function keepFiles(fs: MemFS): Promise<void> {
+  fs.sealBase();
+  let store: FileStore;
+  let records: StoredFile[];
+  try {
+    store = await openStore();
+    records = await store.all();
+  } catch (e) {
+    store = new MemoryStore();
+    records = [];
+    post('notice', { kind: 1, text: `Saved games and settings will not be kept after this page closes: ${e instanceof Error ? e.message : e}` });
+  }
+  const { restored, removed, drop } = restore(fs, records);
+  if (drop.length > 0) await store.apply([], drop).catch(() => {});
+  console.log(`[files] ${restored} kept file(s) restored, ${removed} game file(s) deleted earlier, ${drop.length} old log(s) dropped`);
+  let warned = false;
+  persister = new Persister(fs, store, {
+    report: (t) => console.log(`[files] ${t}`),
+    fail: (e) => {
+      console.error(`[files] ${describe(e)}`);
+      if (!warned) post('notice', { kind: 1, text: `The browser did not keep the latest saved files: ${e instanceof Error ? e.message : e}` });
+      warned = true;
+    },
+  });
 }
 
 // The module's "sys" imports (DESIGN.md 3.3). None blocks.
@@ -88,6 +122,7 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       console.error(`[game crashed] ${message}`);
       post('crash', { text: message });
       running = false;
+      persister?.flush();
     },
   };
 }
@@ -157,6 +192,8 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
   const fs = new MemFS();
   const files = await loadPacks(fs, '/kmr', SITE, (done, total) =>
     post('status', { text: `Loading game files: ${(done / 1048576).toFixed(0)} of ${(total / 1048576).toFixed(0)} MB` }));
+  post('status', { text: 'Loading your saved games and settings' });
+  await keepFiles(fs);
   const module = await modulePromise;
   post('status', { text: `${files} game files; starting` });
 
@@ -207,6 +244,8 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'visibility':
         visible = m.visible;
+        // A hidden page may be closed or discarded without another word
+        if (!visible) persister?.flush();
         if (running) schedule(true);
         break;
       case 'resize':

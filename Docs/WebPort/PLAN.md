@@ -22,7 +22,8 @@ Contents: 1 Goal and scope · 2 Findings · 3 Decisions · 4 Architecture · 5 T
 
 - Single-player: campaigns, single maps, tutorials, saves and loads, replays, map editor.
 - Multiplayer on dedicated servers, through a relay (D14). Browser players can always play each other. Playing with native Windows players is a goal that depends on trial T5.
-$1- Phones and tablets, with basic touch: tap, long press, two-finger scroll, pinch zoom and an on-screen keyboard, mapped onto the game's mouse and keys (owner's decision of 2026-12-20; the Galaxy Z Fold7 is the reference device).
+- Desktop Chrome/Edge 137+, Firefox 131+, Safari 18.4+ (the floor is set by D5). Mouse and keyboard.
+- Phones and tablets, with basic touch: tap, long press, two-finger scroll, pinch zoom and an on-screen keyboard, mapped onto the game's mouse and keys (owner's decision of 2026-12-20; the Galaxy Z Fold7 is the reference device).
 
 **Not in version 1**
 
@@ -351,7 +352,8 @@ One small Pascal library, run in Node, Chrome, Firefox and Safari.
 | d | 1 GB in IndexedDB; survives restart; eviction behaviour | Works in Chrome and Firefox; Safari behaviour documented |
 | e | On-demand file through a synchronous request from the worker | Works in all three |
 | f | Heaviest save at 1080p on the reference laptop | ≥ 55 frames per second average; no frame over 50 ms during autosave |
-$1| h | Touch on the reference device, folded and unfolded: tap, long press, two-finger scroll, pinch, on-screen keyboard | A campaign mission played by touch alone in Chrome on the Fold7 |
+| g | First-run and repeat-run load time; peak tab memory | Recorded; tab ≤ 2 GB |
+| h | Touch on the reference device, folded and unfolded: tap, long press, two-finger scroll, pinch, on-screen keyboard | A campaign mission played by touch alone in Chrome on the Fold7 |
 
 - **Pass.** All items in Chrome and Firefox (h in Chrome on the Fold7). Safari must pass a, e and f; c and d may pass with a documented workaround.
 

@@ -275,12 +275,14 @@ export class Wasi {
         if (n > open.node.size) open.node.data.fill(0, open.node.size, n);
         open.node.size = n;
         open.node.mtime = nowNs();
+        this.fs.mark(open.node);
         return ERRNO.SUCCESS;
       },
       fd_filestat_set_times: (fd: number, _atim: bigint, mtim: bigint, _flags: number) => {
         const open = this.fds.get(fd);
         if (!open || open.kind === 'stdio') return ERRNO.BADF;
         open.node.mtime = mtim;
+        if (open.kind === 'file') this.fs.mark(open.node);
         return ERRNO.SUCCESS;
       },
       fd_close: (fd: number) => {
@@ -338,6 +340,7 @@ export class Wasi {
           }
           total += len;
         }
+        if (open.kind === 'file' && total > 0) this.fs.mark(open.node);
         dv.setUint32(nwrittenPtr, total, true);
         return ERRNO.SUCCESS;
       },
@@ -407,6 +410,7 @@ export class Wasi {
           if (!where) return ERRNO.NOENT;
           node = makeFile(where.name);
           this.fs.attach(where.parent, node);
+          this.fs.mark(node);
         }
         if (oflags & O_DIRECTORY && node.kind !== 'dir') return ERRNO.NOTDIR;
         if (node.kind !== 'dir') this.opened.add(path);
@@ -417,6 +421,7 @@ export class Wasi {
           if (oflags & O_TRUNC) {
             node.size = 0;
             node.mtime = nowNs();
+            this.fs.mark(node);
           }
           this.fds.set(fd, { kind: 'file', node, pos: 0, append: (fdFlags & FDFLAG_APPEND) !== 0 });
         }
@@ -445,6 +450,7 @@ export class Wasi {
         const node = this.fs.resolve(dir.node, this.str(pathPtr, pathLen));
         if (!node) return ERRNO.NOENT;
         node.mtime = mtim;
+        if (node.kind === 'file') this.fs.mark(node);
         return ERRNO.SUCCESS;
       },
       path_create_directory: (dirFd: number, pathPtr: number, pathLen: number) => {
@@ -479,6 +485,7 @@ export class Wasi {
         if (node.kind === 'dir') return ERRNO.ISDIR;
         const where = this.fs.resolveParent(dir.node, path);
         if (!where) return ERRNO.INVAL;
+        this.fs.mark(node);
         this.fs.detach(where.parent, where.name);
         return ERRNO.SUCCESS;
       },
@@ -507,9 +514,12 @@ export class Wasi {
           if (existing.kind === 'dir' && existing.children.size > 0) return ERRNO.NOTEMPTY;
           if (existing.kind !== node.kind) return existing.kind === 'dir' ? ERRNO.ISDIR : ERRNO.NOTDIR;
         }
+        // The old paths and the new ones both change; a file replaced at the new path shares them
+        this.fs.mark(node);
         this.fs.detach(from.parent, from.name);
         node.name = to.name;
         this.fs.attach(to.parent, node);
+        this.fs.mark(node);
         return ERRNO.SUCCESS;
       },
     };

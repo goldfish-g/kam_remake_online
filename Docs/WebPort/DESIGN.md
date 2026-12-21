@@ -309,18 +309,22 @@ The host passes `/kmr/kmr.wasm` as the program name, which makes `ExeDir` `/kmr/
 
 ### 6.2 Semantics
 
-- **Union.** Reads check the overlay, then the base. Writes always go to the overlay, including writes under `Maps` (the map editor, and the `.mi` cache files the map scanner writes beside each map: `src/mission/KM_Maps.pas:386, 461`). Deleting a base file records a whiteout.
+- **Union.** Reads check the overlay, then the base. Writes always go to the overlay, including writes under `Maps` (the map editor, and the `.mi` cache files the map scanner writes beside each map: `src/mission/KM_Maps.pas:386, 461`). Deleting a base file records a whiteout. As built (P5.5): base and overlay share one tree. The files present when the packs have been unpacked are the base, and every path the game changes afterwards is recorded for write-back (6.3), so reads and writes behave as described.
 - **Names.** Lookup is case-insensitive and treats `\` as `/`. The spelling used at creation is kept for listings. Masks given to `FindFirst` are matched by the runtime, not by the file system, so their case-insensitivity comes from toolchain patch 0003.
 - **Sleep** (`poll_oneoff`) returns immediately.
 - **Time** is UTC; the game adds `sys_tz_offset_minutes` where it shows local times.
 
 ### 6.3 Persistence
 
-- IndexedDB database `kmr-fs`. Store `files`: key = lower-cased path, value = original name, bytes, modification time. Store `meta`: whiteouts and a format version.
-- At start the whole overlay is read into memory before the module is instantiated.
-- A file is written back shortly after it is closed following a write, on `sys_persist_flush`, and when the page is hidden or closed.
-- `Logs` keeps the five newest files.
-- The host asks the browser for persistent storage and tells the game whether it was granted, so the menu can warn the player.
+As built in P5.5 (`web/wasi/persist.ts`, `web/worker/idb.ts`):
+
+- IndexedDB database `kmr-fs`. Store `files`: key = lower-cased absolute path; value = the path as spelled, then either the bytes and the modification time in milliseconds, or a whiteout flag (a base file the game deleted or renamed away). Store `meta`: the format version.
+- At start, after the packs are unpacked and before the module is instantiated, every record is applied over the base.
+- Every change made through the WASI layer records its path: writes, truncation, creation, times, deletions and renames (a renamed folder records every file in it, under the old path and the new). Two seconds after the first recorded change, each recorded path is written back: the whole file if it exists, a whiteout if it was a base file, and otherwise its record is removed. Write-back also happens at once when the page is hidden, when the game quits and after a crash. The timer runs from the first change rather than from a file's close, because the log is opened, appended and closed for each line. `sys_persist_flush` is not wired, because nothing has needed it.
+- `Logs`: at start only the five newest files directly in it are restored; the rest are removed from the store. The game's own clean-up of old logs deletes through the WASI layer as usual.
+- Persistent storage: the page asks once, on the first input, where the browser offers it, which is secure contexts only (HTTPS or localhost, not plain HTTP over the private network). In a fresh profile Chromium refuses, since it grants by engagement, and Firefox asks the player. The game is not told the answer yet, so its menu cannot warn the player yet.
+- If IndexedDB cannot be opened, the game runs with its files in memory only, and the page tells the player that nothing will be kept.
+- One tab at a time is assumed: two tabs of the game would each write their own changes over the other's.
 
 ### 6.4 On-demand files
 
@@ -461,9 +465,10 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Wheel.** Deltas are normalised to pixels and accumulated; one step per 100 pixels; sign flipped so that wheel-up is positive, as on Windows.
 - **Keys.** `KeyboardEvent.code` maps to a Windows virtual-key code by physical position (letters, digits, function keys, arrows, numeric pad, punctuation). `aIsFirst` is the inverse of the event's repeat flag.
 - **Text.** `kmr_char` is sent on key-down when the event's `key` is a single character and neither Ctrl nor Meta is held. It takes a code point; the game receives UTF-16 units (`KeyPress(WideChar)`, which is `Char` in the Windows build), a character beyond the basic plane as two calls, as Windows sends it.
-$1 Only a paste that a Ctrl+V started reaches the game: on Linux a middle click pastes the primary selection, which would otherwise leave Ctrl+V held.
+- **Paste.** `kmr_paste` sets the text the game's own paste (Ctrl+V in `KM_ControlsEdit` and `KM_ControlsMemo`) inserts; it does not echo back to the system clipboard. The host calls it just before it forwards the Ctrl+V: the page holds the key until the paste event brings the text; the SDL host reads the system clipboard on Ctrl+V. Text the game copies goes to `sys_clipboard_write`. Only a paste that a Ctrl+V started reaches the game: on Linux a middle click pastes the primary selection, which would otherwise leave Ctrl+V held.
 - **Pointer position.** Every pointer event also sets the position the game reads outside its handlers (edge scrolling, `GetCursorPos`). Until the first one it is the centre of the screen, where it scrolls nothing.
-$1- **Touch** (`web/shell/touch.ts`, basic touch of PLAN section 1). Gestures become the mouse input the game already takes: a tap is a left click; a press held 500 ms is a right click; one finger dragged is a left-button drag; two fingers dragged are a middle-button drag at their midpoint, which is the game's own drag-scroll; pinching sends a wheel step for each 15% change in finger distance, restarting the drag-scroll around it, as the drag keeps the map under its starting point at the zoom it began with. A third finger is ignored. A finger lifted within 8 pixels of a screen edge leaves the pointer 8 pixels inside, as the game scrolls while the pointer rests at an edge. Touches do not move the focus, so the on-screen keyboard stays up while the player taps the game. The first touch shows two buttons: the keyboard, a hidden text field whose characters reach the game as `kmr_char` and whose Backspace and Enter as keys; and full screen. The keyboard overlays the page rather than resizing it (`interactive-widget=overlays-content`).
+- **Focus.** When the canvas loses focus or the page is hidden, the shell sends key-up for every held key and button-up for every held button, then `kmr_focus(False)`.
+- **Touch** (`web/shell/touch.ts`, basic touch of PLAN section 1). Gestures become the mouse input the game already takes: a tap is a left click; a press held 500 ms is a right click; one finger dragged is a left-button drag; two fingers dragged are a middle-button drag at their midpoint, which is the game's own drag-scroll; pinching sends a wheel step for each 15% change in finger distance, restarting the drag-scroll around it, as the drag keeps the map under its starting point at the zoom it began with. A third finger is ignored. A finger lifted within 8 pixels of a screen edge leaves the pointer 8 pixels inside, as the game scrolls while the pointer rests at an edge. Touches do not move the focus, so the on-screen keyboard stays up while the player taps the game. The first touch shows two buttons: the keyboard, a hidden text field whose characters reach the game as `kmr_char` and whose Backspace and Enter as keys; and full screen. The keyboard overlays the page rather than resizing it (`interactive-widget=overlays-content`).
 - **Trace.** With `?trace` in the address, the page logs every event it sends the game to the console.
 - **Browser shortcuts.** Default handling is prevented for every key while the canvas has focus, except a short pass-through list fixed by T7b.
 

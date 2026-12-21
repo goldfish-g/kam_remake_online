@@ -8,11 +8,14 @@
 // A flow is a list of steps run after the game has started, each one of:
 //   {"click": [x, y]}, {"move": [x, y]}, {"drag": [x0, y0, x1, y1], "button": "middle"} (default
 //   left), {"key": "ArrowDown", "hold": ms}, {"press": "Control+A"}, {"type": "text"},
+//   {"synthkey": {"key": "é", "code": "Digit2"}} (a synthetic key-down and key-up, for characters
+//   Playwright can only insert as text),
 //   {"tap": [x, y]} (a touch),
 //   {"gesture": [[x0, y0, x1, y1], ...], "steps": n, "ms": t} (fingers that touch down together,
 //   move in n steps over t ms and lift: a pan, a pinch or, unmoved, a long press; synthetic touch
 //   pointer events, as Playwright only taps),
-//   {"wait": ms}, {"shot": "name"} (a screenshot <browser>-<name>.png).
+//   {"wait": ms}, {"shot": "name"} (a screenshot <browser>-<name>.png),
+//   {"reload": true} (reloads the page in the same profile and waits for the game to start again).
 // A flow may also be an object {"viewport": [width, height], "mobile": true, "trace": true,
 // "steps": [...]}: a phone-sized page with touch; trace logs the input the page sends the game.
 // Without a flow, one screenshot <browser>.png a few seconds after the start.
@@ -86,12 +89,12 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
     page.on('worker', (w) => w.on('console', (m) => log.push(`${stamp()} worker: ${m.text()}`)));
     await page.goto(`http://127.0.0.1:8080/${flow?.trace ? '?trace' : ''}`);
     // Started: the status line is removed. Failed: a notice of kind 2 appears
-    const result = await page.waitForFunction(() => {
+    const startedOrFailed = () => page.waitForFunction(() => {
       if (!document.getElementById('status')) return 'started';
       const failed = document.querySelector('.notice-2');
       return failed ? `failed: ${failed.textContent}` : false;
     }, null, { timeout: 300000, polling: 500 }).then((h) => h.jsonValue(), (e) => `timeout: ${e.message.split('\n')[0]}`);
-    outcome = String(result);
+    outcome = String(await startedOrFailed());
     log.push(`${stamp()} ${outcome}; status: ${await page.evaluate(() => document.getElementById('status')?.textContent ?? '(gone)')}`);
     if (outcome === 'started') await page.waitForTimeout(flow ? 3000 : 8000);
     log.push(`${stamp()} title: ${await page.title()}`);
@@ -101,7 +104,15 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
     await page.evaluate(() => { const n = document.getElementById('notices'); if (n) n.style.display = 'none'; });
     if (!flow || outcome !== 'started') await page.screenshot({ path: join(outDir, `${name}.png`) });
     else for (const step of flow.steps) {
-      if (step.tap) await page.touchscreen.tap(step.tap[0], step.tap[1]);
+      if (step.reload) {
+        // The same browser profile: what the page stored survives, as for a player reloading
+        await page.reload();
+        const again = String(await startedOrFailed());
+        log.push(`${stamp()} reloaded: ${again}`);
+        if (again !== 'started') { outcome = `after reload ${again}`; break; }
+        await page.waitForTimeout(3000);
+      }
+      else if (step.tap) await page.touchscreen.tap(step.tap[0], step.tap[1]);
       else if (step.gesture) {
         const fire = (type, id, x, y) => page.evaluate(([type, id, x, y]) => {
           document.getElementById('game').dispatchEvent(new PointerEvent(`pointer${type}`, {
@@ -129,6 +140,14 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
       else if (step.move) await page.mouse.move(step.move[0], step.move[1]);
       else if (step.key) { await page.keyboard.down(step.key); await page.waitForTimeout(step.hold ?? 50); await page.keyboard.up(step.key); }
       else if (step.press) await page.keyboard.press(step.press);
+      else if (step.synthkey) {
+        // A key as a keyboard layout Playwright lacks sends it (é on a French keyboard: key "é",
+        // code "Digit2"); Playwright types such characters as inserted text, which no canvas sees
+        await page.evaluate(({ key, code }) => {
+          for (const type of ['keydown', 'keyup'])
+            window.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
+        }, step.synthkey);
+      }
       else if (step.type) await page.keyboard.type(step.type, { delay: 60 });
       else if (step.wait) await page.waitForTimeout(step.wait);
       else if (step.shot) {
