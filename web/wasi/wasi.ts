@@ -418,6 +418,16 @@ export class Wasi {
         if (node.kind === 'dir') {
           this.fds.set(fd, { kind: 'dir', node });
         } else {
+          // An on-demand file gets its bytes now, unless they are about to be thrown away
+          if (node.lazy) {
+            if (oflags & O_TRUNC) {
+              node.lazy = undefined;
+              node.data = new Uint8Array(0);
+            } else if (!this.fs.materialize(node)) {
+              this.nextFd--;
+              return ERRNO.IO;
+            }
+          }
           if (oflags & O_TRUNC) {
             node.size = 0;
             node.mtime = nowNs();

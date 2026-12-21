@@ -1,0 +1,7 @@
+{
+  "probes": ["lazy"],
+  "steps": [
+    {"wait": 2000}, {"shot": "first"},
+    {"reload": true}, {"wait": 2000}, {"shot": "again"}
+  ]
+}

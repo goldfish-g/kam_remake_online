@@ -16,11 +16,12 @@
 //   pointer events, as Playwright only taps),
 //   {"wait": ms}, {"shot": "name"} (a screenshot <browser>-<name>.png),
 //   {"reload": true} (reloads the page in the same profile and waits for the game to start again).
-// A flow may also be an object {"viewport": [width, height], "mobile": true, "trace": true,
-// "steps": [...]}: a phone-sized page with touch; trace logs the input the page sends the game.
+// A flow may also be an object {"viewport": [width, height], "mobile": true, "trace": true, "probes": ["lazy"],
+// "steps": [...]}: a phone-sized page with touch; trace logs the input the page sends the game;
+// probes test what the browser offers, even where the game cannot start (see below).
 // Without a flow, one screenshot <browser>.png a few seconds after the start.
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access, stat } from 'node:fs/promises';
 import { join, extname, resolve, sep } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 
@@ -40,18 +41,28 @@ const types = {
 };
 const exists = (p) => access(p).then(() => true, () => false);
 
-// Static files; a .gz copy beside a file is sent compressed to a browser that takes gzip
+// Static files, as tests/bench/web/server.ts serves them: a .gz copy beside a file is sent to a
+// browser that takes gzip, and every file is revalidated (ETag, 304). Each answer goes into the
+// current browser's log, so a run shows what a visit transferred
+let serverLog = [];
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const file = resolve(join(root, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)));
     if (file !== root && !file.startsWith(root + sep)) return res.writeHead(403).end();
-    const headers = { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' };
-    if ((req.headers['accept-encoding'] ?? '').includes('gzip') && await exists(file + '.gz')) {
-      res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(await readFile(file + '.gz'));
-    } else {
-      res.writeHead(200, headers).end(await readFile(file));
+    const gzip = (req.headers['accept-encoding'] ?? '').includes('gzip') && await exists(file + '.gz');
+    const sent = gzip ? file + '.gz' : file;
+    const info = await stat(sent);
+    const etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}${gzip ? '-gz' : ''}"`;
+    const headers = { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', etag, vary: 'accept-encoding' };
+    if (gzip) headers['content-encoding'] = 'gzip';
+    if (req.headers['if-none-match'] === etag) {
+      serverLog.push(`served 304 ${url.pathname}`);
+      return res.writeHead(304, headers).end();
     }
+    const body = await readFile(sent);
+    serverLog.push(`served 200 ${url.pathname} ${body.length} bytes`);
+    res.writeHead(200, headers).end(body);
   } catch (e) {
     // A request the browser abandoned midway has its headers sent already
     if (res.headersSent) res.destroy();
@@ -76,6 +87,7 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
   const log = [];
   const t0 = Date.now();
   const stamp = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+  serverLog = { push: (line) => log.push(`${stamp()} ${line}`) };
   let browser;
   let outcome = 'unknown';
   try {
@@ -98,6 +110,32 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
     log.push(`${stamp()} ${outcome}; status: ${await page.evaluate(() => document.getElementById('status')?.textContent ?? '(gone)')}`);
     if (outcome === 'started') await page.waitForTimeout(flow ? 3000 : 8000);
     log.push(`${stamp()} title: ${await page.title()}`);
+    // Probes test what the browser offers, whether or not the game started. "lazy" (trial T7
+    // item e): a worker fetches an on-demand file synchronously, as the game's worker does
+    if (flow?.probes?.includes('lazy')) {
+      const probe = await page.evaluate(async () => {
+        const manifest = await (await fetch('manifest.json')).json();
+        const file = manifest.lazy.find((f) => f.path.toLowerCase().endsWith('.tiles')) ?? manifest.lazy[0];
+        const source = `onmessage = (e) => {
+          const t = performance.now();
+          const x = new XMLHttpRequest();
+          x.open('GET', e.data, false);
+          x.responseType = 'arraybuffer';
+          try { x.send(); } catch (err) { postMessage({ error: String(err) }); return; }
+          postMessage({ status: x.status, size: x.response ? x.response.byteLength : -1, ms: Math.round(performance.now() - t) });
+        }`;
+        const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+        const result = await new Promise((done) => {
+          worker.onmessage = (e) => done(e.data);
+          worker.onerror = (e) => done({ error: e.message });
+          worker.postMessage(new URL(`assets/${file.sha256}`, location.href).href);
+        });
+        worker.terminate();
+        return { path: file.path, expected: file.size, ...result };
+      });
+      const ok = probe.status === 200 && probe.size === probe.expected;
+      log.push(`${stamp()} probe lazy: ${ok ? 'works' : 'FAILS'} ${JSON.stringify(probe)}`);
+    }
     // Notices are the page's, not the game's picture: logged, then hidden for the screenshot
     for (const n of await page.evaluate(() => [...document.querySelectorAll('.notice')].map((e) => e.textContent)))
       log.push(`${stamp()} notice: ${n}`);

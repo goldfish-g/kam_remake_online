@@ -8,8 +8,8 @@ import { Wasi, WasiExit } from '../wasi/wasi.ts';
 import { MemoryStore, Persister, restore } from '../wasi/persist.ts';
 import type { FileStore, StoredFile } from '../wasi/persist.ts';
 import { GLBackend } from './gl.ts';
-import { openStore } from './idb.ts';
-import { loadPacks } from './packs.ts';
+import { openAssetCache, openStore } from './idb.ts';
+import { MemoryAssetCache, lazyFetcher, loadAssets, syncGet } from './assets.ts';
 
 interface GameExports {
   memory: WebAssembly.Memory;
@@ -175,7 +175,11 @@ function schedule(again = false): void {
   else setTimeout(() => run(performance.now()), 20);
 }
 
+// Start-up timings, in milliseconds since the worker began (trial T7 item g: load times)
+const mark = (step: string) => console.log(`[start] ${performance.now().toFixed(0)} ms: ${step}`);
+
 async function start(m: { canvas: OffscreenCanvas; width: number; height: number }): Promise<void> {
+  mark('start message');
   canvas = m.canvas;
   canvas.width = m.width;
   canvas.height = m.height;
@@ -185,17 +189,36 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
     premultipliedAlpha: false, preserveDrawingBuffer: false,
   }) as WebGL2RenderingContext | null;
   if (!gl) throw new Error('This browser offers no WebGL2 in a worker');
+  // The browser may take the graphics away (driver reset, memory pressure). The game cannot rebuild
+  // its textures, so the player is told; what was saved is kept
+  canvas.addEventListener('webglcontextlost', () => {
+    console.error('[gl] WebGL context lost');
+    post('notice', { kind: 2, text: 'The browser took the graphics away from the game. Reload the page to carry on; your saved games are kept.' });
+  });
 
+  mark('WebGL2 context');
   post('status', { text: 'Loading the game module' });
   const modulePromise = WebAssembly.compileStreaming(fetch(new URL('kmr.wasm', SITE)));
 
   const fs = new MemFS();
-  const files = await loadPacks(fs, '/kmr', SITE, (done, total) =>
-    post('status', { text: `Loading game files: ${(done / 1048576).toFixed(0)} of ${(total / 1048576).toFixed(0)} MB` }));
+  const cache = await openAssetCache().catch((e) => {
+    console.warn(`[assets] no cache, every visit fetches the game files: ${describe(e)}`);
+    return new MemoryAssetCache();
+  });
+  fs.fetchLazy = lazyFetcher(SITE, cache, syncGet, (t) => console.log(`[assets] ${t}`));
+  const t0 = performance.now();
+  const assets = await loadAssets(fs, '/kmr', SITE, cache, { status: (text) => post('status', { text }) });
+  const MB = (n: number) => (n / 1048576).toFixed(1);
+  console.log(`[assets] ${assets.manifest.gameRevision}: ${assets.files} files in packs, ${MB(assets.fetchedBytes)} MB fetched, `
+    + `${MB(assets.cachedBytes)} MB from the cache; ${assets.lazy} on-demand files, ${assets.lazyCached} of them kept; `
+    + `${assets.removed} old cache entries removed; ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   post('status', { text: 'Loading your saved games and settings' });
+  mark('game files');
   await keepFiles(fs);
+  mark('saved files');
   const module = await modulePromise;
-  post('status', { text: `${files} game files; starting` });
+  mark('module compiled');
+  post('status', { text: 'Starting' });
 
   const wasi = new Wasi({
     fs,
@@ -218,6 +241,7 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
   try {
     game._initialize();
     game.kmr_init(m.width, m.height);
+    mark('game initialised');
   } catch (e) {
     if (e instanceof WasiExit) throw new Error(`the game exited during start-up (${e.code})`);
     throw e;

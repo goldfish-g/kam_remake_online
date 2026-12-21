@@ -25,6 +25,9 @@ export interface VFile {
   data: Uint8Array; // capacity; may be larger than size
   size: number;
   parent?: VDir;
+  // An on-demand file (DESIGN.md 6.4): listed with its size, its bytes fetched when it is first
+  // opened (MemFS.materialize). Until then data is empty
+  lazy?: { sha256: string; size: number };
 }
 
 export type VNode = VDir | VFile;
@@ -68,6 +71,8 @@ export class MemFS {
   changes: Map<string, string> = new Map();
   /** Called when a change is recorded. */
   onChange: (() => void) | undefined;
+  /** Fetches an on-demand file's bytes, synchronously; undefined when they cannot be had. */
+  fetchLazy: ((file: VFile, path: string) => Uint8Array | undefined) | undefined;
 
   /** Finds the node at `path`, starting from `dir`. */
   resolve(dir: VDir, path: string): VNode | undefined {
@@ -150,7 +155,27 @@ export class MemFS {
 
   readFile(path: string): Uint8Array | undefined {
     const node = this.resolve(this.root, path);
-    return node && node.kind === 'file' ? node.data.subarray(0, node.size) : undefined;
+    if (!node || node.kind !== 'file' || !this.materialize(node)) return undefined;
+    return node.data.subarray(0, node.size);
+  }
+
+  /** Lists an on-demand file: its size now, its bytes when first opened. */
+  addLazy(path: string, size: number, sha256: string): VFile {
+    const file = this.writeFile(path, new Uint8Array(0));
+    file.size = size;
+    file.lazy = { sha256, size };
+    return file;
+  }
+
+  /** Gives an on-demand file its bytes; false if they cannot be had. Other files are left as they are. */
+  materialize(file: VFile): boolean {
+    if (!file.lazy) return true;
+    const data = this.fetchLazy?.(file, this.pathOf(file));
+    if (!data) return false;
+    file.data = data;
+    file.size = data.length;
+    file.lazy = undefined;
+    return true;
   }
 
   /** Every file under `dir`, with its absolute path. */

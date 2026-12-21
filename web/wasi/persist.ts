@@ -71,6 +71,9 @@ export function collect(fs: MemFS): { put: StoredFile[]; remove: string[]; bytes
   for (const [key, spelled] of fs.takeChanges()) {
     const node = fs.resolve(fs.root, spelled);
     if (node && node.kind === 'file') {
+      // An on-demand file moved by the game needs its bytes to be kept at the new path. If they
+      // cannot be had now, nothing is kept: a failed fetch must not read as a deletion
+      if (!fs.materialize(node)) continue;
       // A copy of exactly the file's bytes: the buffer has spare capacity and changes later
       const data = node.data.slice(0, node.size);
       bytes += data.length;

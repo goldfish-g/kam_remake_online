@@ -318,9 +318,19 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Done when: a save made in one session loads in the next.
 - State: §6.3 as built: changes recorded by path in `web/wasi/vfs.ts` and `wasi.ts`, written to IndexedDB two seconds after the first change and at once when the page is hidden, applied over the packs at start, logs trimmed to the five newest. `tests/web/persist.test.ts` (9 cases with the touch tests, `tools/web.sh test`). In Chromium and Firefox, `FLOW=persist` saves the Town Tutorial as "Browser save é" (the é sent as a French keyboard sends it), reloads the page, finds the save in the menu's list and loads it: the game clock carries on from the save. On the way: under Free Pascal `KMCopyFile` never copied anything, because it passed `PChar` of a `UnicodeString`, which reads the UTF-16 data as bytes and ends the name after its first character. So no save got its `.bas`, and the game did not list such saves; fixed in `src/utils/io/KM_FileIO.pas` (two lines; the native Free Pascal builds had the same fault). Not done: telling the game whether persistent storage was granted (the menu warning), and two tabs at once.
 
-**P5.6 Pack tool and URL source**
+**P5.6 Pack tool and URL source** — done 2026-12-21
 - Does: the tool that turns an installation into packs and a manifest (§7.1, §7.2), including `.mi` generation by running the game's scanner in `HeadlessSim`; the fetch-and-cache path.
 - Touches: `web/tools/`, `web/assets/`.
+- Done when (set 2026-12-21): a repeat visit fetches only the manifest, and a pack is fetched again only when its contents change.
+- State:
+  - Built: `web/tools/pack.ts` (§7.2 rules; `maps` split into `maps`, `maps-mp` and `campaigns`); `web/worker/assets.ts` with the `kmr-assets` cache in `idb.ts`; on-demand files in `vfs.ts` and `wasi.ts` (§6.4); a synchronous SHA-256 (`web/wasi/sha256.ts`).
+  - `tools/web.sh site` builds the site once, and `SITE=<dir>` reuses it.
+  - The development servers revalidate with ETags.
+  - Tests: `tests/web/assets.test.ts`, 7 cases: the hash against Node's at every padding boundary, the sorting rules, a first visit and a repeat one, a changed map fetching only its pack and evicting the old one, a damaged pack refused, on-demand files fetched on open and kept, a failed fetch not taken for a deletion.
+  - In Chromium and Firefox with the whole release: a first visit transfers 81 MB. `FLOW=revisit` shows a repeat visit transferring no bodies (every request 304), with the packs from the cache in 1.2 s and 2.3 s. `FLOW=persist` still saves, reloads and loads.
+  - The `lazy` probe passes T7e in all three browsers.
+  - Not done, by decision: `.mi` generation in HeadlessSim. The game's own first-start scan writes them in about 3 seconds and they are kept (§7.2 as built). It comes back if the reference phone is slow there.
+  - Seen once: in one of two Firefox runs, a screenshot 20 seconds after loading a save was entirely black. The rerun was normal, with no WebGL context loss reported. The worker now reports a lost context to the player.
 
 **P5.7 Local-import source**
 - Does: §7.3: folder selection, hashing, the missing-or-different report, storage under the same hashes.

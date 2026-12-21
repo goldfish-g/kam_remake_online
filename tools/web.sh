@@ -1,7 +1,9 @@
 #!/bin/sh
-# The game in the browser (Docs/WebPort/DESIGN.md 3, 4, 6, 10; phase P5): builds the site from the
-# web flavour and a game folder, then serves it or runs it headless.
+# The game in the browser (Docs/WebPort/DESIGN.md 3, 4, 6, 7, 10; phase P5): builds the site from
+# the web flavour and a game folder, then serves it or runs it headless.
 #
+#   WEB=<dir> tools/web.sh site <game folder> <site dir>
+#                                                       builds the site into <site dir>
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
 #                                                       http://10.253.0.1:<port>/ over WireGuard
 #   tools/web.sh log | stop
@@ -14,12 +16,12 @@
 #   tools/web.sh test                                   unit tests of the page's code
 #                                                       (tests/web/*.test.ts) in Node
 #
-# WEB holds KaM_RemakeWeb, as KEEP=<dir> tools/build.sh web writes it. First version of the game
-# files (the manifest and caching are P5.6): gzipped tar packs of a subset of the game folder, the
-# data folder without sound, video and the release's .rxa atlases (the game builds its atlases
-# from the sprites, DESIGN.md 7.4), the tutorials, one campaign and a few maps. Sources travel into
-# the containers through docker cp or stdin, so no host path reaches the Docker daemon. Memory caps:
-# 3g for the build, 1g for the server, MEM_LIMIT (default 6g) for the browsers.
+# WEB holds KaM_RemakeWeb, as KEEP=<dir> tools/build.sh web writes it. With SITE=<site dir>, start
+# and check use a site built before instead of building one; WEB and the game folder are then not
+# read. The game's files are made by web/tools/pack.ts (DESIGN.md 7): manifest.json, and packs and
+# on-demand files under assets/, named by SHA-256. Sources travel into the containers through
+# docker cp or stdin, so no host path reaches the Docker daemon. Memory caps: 3g for the build, 1g
+# for the server, MEM_LIMIT (default 6g) for the browsers.
 set -eu
 cd "$(dirname "$0")/.."
 IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
@@ -30,23 +32,17 @@ NAME=kmr-web
 if [ "${1:-}" = --site ]; then
   cd /w
   T="node --no-warnings tests/smoke/web/transpile.ts"
-  mkdir -p site/wasi site/worker site/packs
-  $T web/wasi/vfs.ts site/wasi/vfs.js
-  $T web/wasi/wasi.ts site/wasi/wasi.js
-  $T web/wasi/persist.ts site/wasi/persist.js
-  for f in worker gl packs idb; do $T web/worker/$f.ts site/worker/$f.js; done
+  mkdir -p site/wasi site/worker
+  for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
+  for f in worker gl idb assets; do $T web/worker/$f.ts site/worker/$f.js; done
   for f in main keys touch; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
-  # Packs: the files unpack under /kmr, the game's folder (DESIGN.md 6.1)
-  (cd g && tar --format=ustar -c data) > site/packs/base.tar
-  (cd g && tar --format=ustar -c Tutorials Campaigns Maps MapsMP) > site/packs/maps.tar
-  node -e '
-    const fs = require("fs");
-    const packs = ["base.tar", "maps.tar"].map((file) => ({ file, bytes: fs.statSync("site/packs/" + file).size }));
-    fs.writeFileSync("site/packs.json", JSON.stringify({ packs }));'
-  gzip -kf -9 site/kmr.wasm site/packs/*.tar site/*.js site/worker/*.js site/wasi/*.js
-  ls -l site site/packs >&2
+  # The game's files, unpacked under /kmr in the browser (DESIGN.md 6.1, 7)
+  revision=$(sed -n 's/.*=\([0-9]*\).*/\1/p' KM_Revision.inc)
+  node --no-warnings web/tools/pack.ts g site "r$revision" >&2
+  gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js
+  du -sh site site/assets >&2
   exit 0
 fi
 
@@ -55,17 +51,31 @@ build_site() {
   game=$1
   : "${WEB:?set WEB to the folder holding KaM_RemakeWeb (KEEP=<dir> tools/build.sh web)}"
   {
-    tar -c tools/web.sh web tests/smoke/web/transpile.ts
+    tar -c tools/web.sh web tests/smoke/web/transpile.ts KM_Revision.inc
     tar -c -C "$WEB" --transform 's,^,wasm/,' KaM_RemakeWeb
-    (cd "$game" && tar -c --transform 's,^,g/,' --exclude=data/sfx --exclude=data/gfx/video \
-      --exclude='data/Sprites/*.rxa' --exclude='*.mi' \
-      data Tutorials 'Campaigns/The Shattered Kingdom' Maps/tsk01 Maps/tpr01 'Maps/Town Defence' \
-      'MapsMP/Border Rivers' MapsMP/Canyon)
+    # Not sent, as the pack tool leaves them out anyway: prebuilt atlases, map caches, music
+    (cd "$game" && tar -c --transform 's,^,g/,' --exclude='*.rxa' --exclude='*.mi' \
+      data Sounds Maps MapsMP Campaigns Tutorials)
   } | docker run --rm -i --network none --memory 3g --memory-swap 3g "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C / w/site'
 }
 
+# The site as a tar archive of w/site: the one in SITE, or a new one
+site_tar() {
+  if [ -n "${SITE:-}" ]; then
+    tar -c -C "$(dirname "$SITE")" --transform "s,^$(basename "$SITE"),w/site," "$(basename "$SITE")"
+  else
+    build_site "$1"
+  fi
+}
+
 case "${1:-}" in
+  site)
+    GAME=${2:?usage: WEB=<dir> tools/web.sh site <game folder> <site dir>}
+    OUT=${3:?site dir}
+    mkdir -p "$OUT"
+    build_site "$GAME" | tar -x -C "$OUT" --strip-components=2
+    ;;
   start)
     GAME=${2:?usage: WEB=<dir> tools/web.sh start <game folder> [port]}
     PORT=${3:-8767}
@@ -73,7 +83,7 @@ case "${1:-}" in
     docker create --name "$NAME" -p "$PORT:$PORT" --memory 1g --memory-swap 1g "$IMAGE" \
       node --no-warnings /w/server.ts /w/site "$PORT" /w/reports >/dev/null
     tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$NAME:/"
-    build_site "$GAME" | docker cp - "$NAME:/"
+    site_tar "$GAME" | docker cp - "$NAME:/"
     docker start "$NAME" >/dev/null
     sleep 2
     docker logs "$NAME" 2>&1 | tail -3
@@ -98,12 +108,12 @@ case "${1:-}" in
       ${FLOW:+--flow /e2e/flows/$FLOW.json} "$@" >/dev/null
     # Beside the Playwright the image installs in /e2e
     tar -c --transform 's,^tests/web/,e2e/,' tests/web/check.mjs tests/web/flows | docker cp - "$C:/"
-    build_site "$GAME" | docker cp - "$C:/"
+    site_tar "$GAME" | docker cp - "$C:/"
     rc=0
     docker start -a "$C" || rc=$?
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     docker rm "$C" >/dev/null
     exit $rc ;;
   *)
-    sed -n '2,22p' "$0" >&2; exit 2 ;;
+    sed -n '2,24p' "$0" >&2; exit 2 ;;
 esac

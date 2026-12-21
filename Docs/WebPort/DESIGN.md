@@ -328,7 +328,7 @@ As built in P5.5 (`web/wasi/persist.ts`, `web/worker/idb.ts`):
 
 ### 6.4 On-demand files
 
-Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened **(confirm: T7e)**. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos.
+Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened (T7e: a synchronous request from a worker works in Chromium, Firefox and WebKit, 2026-12-21: a 555 KB file in about 20 ms from a local server). As built (P5.6): `MemFS.addLazy` lists the file, `path_open` fetches it (`web/worker/assets.ts`, `lazyFetcher`, XMLHttpRequest) and checks its hash before the game reads it, and the bytes are kept in `kmr-assets`, so later visits have them from the start. A file that cannot be fetched fails to open (`EIO`). It is never taken for a deleted one. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos.
 
 ---
 
@@ -350,6 +350,8 @@ Entries marked lazy in the manifest (section 7) appear in directory listings wit
 
 A pack is the listed files concatenated. Packs and lazy files are stored and fetched by hash.
 
+As built (P5.6, `web/tools/pack.ts`): the site holds `manifest.json` and `assets/<sha256>` for every pack and on-demand file, with a `.gz` copy beside each one that gzip shrinks by a tenth or more. The manifest for the whole release is 1.5 MB, 440 KB gzip.
+
 ### 7.2 Groups
 
 | Pack | Contents | Needed for | gzip, r16397 |
@@ -363,9 +365,32 @@ A pack is the listed files concatenated. Packs and lazy files are stored and fet
 
 Sizes and the reasoning are in `trials/T0.md` ("KaM Remake release r16397").
 
+As built (P5.6; `exedir-kmr`, the r16397 release with the repository's `data/`):
+
+| Pack | Files | Size | Sent |
+|---|---|---|---|
+| `core` | 112 | 26.6 MB | 19.2 MB |
+| `game` | 5 | 9.5 MB | 9.5 MB |
+| `maps`: `Maps`, `Tutorials` | 507 | 25.0 MB | 3.9 MB |
+| `maps-mp`: `MapsMP` | 1,494 | 74.9 MB | 17.7 MB |
+| `campaigns`, with `info.cmp` and the campaign `.rxx` packs | 2,206 | 58.9 MB | 27.2 MB |
+| on-demand | 5,468 | 491.6 MB | 378.7 MB, file by file on use |
+
+- The `maps` group is three packs, so that a change to one set of maps is fetched without the others.
+- `.tiles` files, which map scripts load (`src/scripting/KM_ScriptingActions.pas:4021`), are on-demand like other non-mission files.
+- No `.mi` files are generated at pack time. On its first start the game scans every map and writes the 264 `.mi` files itself (151 KB, within about 3 seconds of the main menu in Chromium and Firefox), and they are kept from then on (6.3). HeadlessSim would save those seconds once per player, at the price of a cache built outside the browser. They come back if the first start on the reference phone is slow.
+- First visit: 81 MB in all (packs 77.5 MB, module 3.7 MB, manifest 0.45 MB).
+
 ### 7.3 Sources
 
-- **URL.** Packs fetched from the asset host, cached in IndexedDB database `kmr-assets` keyed by hash.
+- **URL.** Packs fetched from the asset host, cached in IndexedDB database `kmr-assets` keyed by hash. As built (P5.6, `web/worker/assets.ts`, `web/worker/idb.ts`):
+  - Object store `blobs` holds packs and fetched on-demand files as blobs, keyed by SHA-256.
+  - The manifest is revalidated on every visit (`no-cache`, ETag).
+  - Packs bypass the browser's HTTP cache (`no-store`), because this cache keeps them. Each fetched file's hash is checked before it is used or kept: with `crypto.subtle` in secure contexts, otherwise with `web/wasi/sha256.ts`. A damaged pack stops the start with a message asking for a reload.
+  - After a successful load, entries the manifest no longer names are deleted.
+  - Without IndexedDB the cache lives in memory, so every visit fetches everything.
+  - Measured with the development server (`FLOW=revisit`): a repeat visit transfers no bodies at all, every file answering 304, and has the 195 MB of packs from the cache in 1.2 s (Chromium) and 2.3 s (Firefox).
+  - On reload, Chromium with SwiftShader takes 3.9 s to create the WebGL2 context, against 15 ms on a first visit. Firefox takes 140 ms. This is attributed to the software renderer, to be checked on real hardware in T7g.
 - **Local import.** The player selects their KaM Remake installation folder. The page hashes each file the manifest names (paths matched case-insensitively), reports anything missing or different, and stores the files in `kmr-assets` under the same hashes. From then on both sources look identical to the file system.
 
 The manifest holds paths, sizes and hashes only, so the site can publish it without publishing the files.

@@ -1,6 +1,45 @@
-// The IndexedDB store behind persist.ts (Docs/WebPort/DESIGN.md 6.3): database kmr-fs, object
-// store `files` keyed by lower-cased path, object store `meta` holding the format version.
+// IndexedDB behind persist.ts (Docs/WebPort/DESIGN.md 6.3): database kmr-fs, object store `files`
+// keyed by lower-cased path, object store `meta` holding the format version. And behind assets.ts
+// (7.3): database kmr-assets, object store `blobs`, the game's files as blobs keyed by SHA-256.
 import type { FileStore, StoredFile } from '../wasi/persist.ts';
+import type { AssetCache } from './assets.ts';
+
+export async function openAssetCache(name = 'kmr-assets'): Promise<AssetCache> {
+  const open = indexedDB.open(name, 1);
+  open.onupgradeneeded = () => {
+    if (!open.result.objectStoreNames.contains('blobs')) open.result.createObjectStore('blobs');
+  };
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+    open.onblocked = () => reject(new Error('the game files are held by another tab of the game'));
+  });
+  const store = (mode: IDBTransactionMode) => db.transaction('blobs', mode).objectStore('blobs');
+  const finished = (tx: IDBTransaction) =>
+    new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('the browser refused to store the game files'));
+    });
+  return {
+    get: async (sha) => {
+      // Blobs keep large files out of memory until they are read
+      const blob = (await done(store('readonly').get(sha))) as Blob | undefined;
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+    },
+    put: (sha, data) => {
+      const s = store('readwrite');
+      s.put(new Blob([data]), sha);
+      return finished(s.transaction);
+    },
+    keys: async () => (await done(store('readonly').getAllKeys())) as string[],
+    remove: (shas) => {
+      const s = store('readwrite');
+      for (const sha of shas) s.delete(sha);
+      return finished(s.transaction);
+    },
+  };
+}
 
 const FORMAT = 1;
 

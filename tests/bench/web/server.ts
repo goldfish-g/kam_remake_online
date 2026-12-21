@@ -2,7 +2,7 @@
 // Usage: node server.ts <web root> <port> <reports directory>
 // A file with a .gz copy next to it is sent compressed to browsers that accept gzip.
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access, stat } from 'node:fs/promises';
 import { join, extname, resolve, sep } from 'node:path';
 
 const root = resolve(process.argv[2]);
@@ -45,15 +45,25 @@ createServer(async (req, res) => {
       res.writeHead(403).end();
       return;
     }
+    // Kept by the browser but checked on every use: an unchanged file answers 304 (the game's site,
+    // Docs/WebPort/DESIGN.md 7, fetches its packs past the browser's cache and keeps them itself)
+    const gzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && (await exists(`${file}.gz`));
+    const sent = gzip ? `${file}.gz` : file;
+    const info = await stat(sent);
+    const etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}${gzip ? '-gz' : ''}"`;
     const headers: Record<string, string> = {
       'content-type': types[extname(file)] ?? 'application/octet-stream',
-      'cache-control': 'no-store',
+      'cache-control': 'no-cache',
+      etag,
+      vary: 'accept-encoding',
     };
-    let body: Buffer;
-    if (/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && (await exists(`${file}.gz`))) {
-      body = await readFile(`${file}.gz`);
-      headers['content-encoding'] = 'gzip';
-    } else body = await readFile(file);
+    if (gzip) headers['content-encoding'] = 'gzip';
+    if (req.headers['if-none-match'] === etag) {
+      console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 304`);
+      res.writeHead(304, headers).end();
+      return;
+    }
+    const body = await readFile(sent);
     console.log(`GET ${url.pathname} ${req.socket.remoteAddress}`);
     res.writeHead(200, headers).end(body);
   } catch (e) {
