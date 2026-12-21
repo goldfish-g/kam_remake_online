@@ -22,11 +22,11 @@ Contents: 1 Goal and scope · 2 Findings · 3 Decisions · 4 Architecture · 5 T
 
 - Single-player: campaigns, single maps, tutorials, saves and loads, replays, map editor.
 - Multiplayer on dedicated servers, through a relay (D14). Browser players can always play each other. Playing with native Windows players is a goal that depends on trial T5.
-- Desktop Chrome/Edge 137+, Firefox 131+, Safari 18.4+ (the floor is set by D5). Mouse and keyboard.
+$1- Phones and tablets, with basic touch: tap, long press, two-finger scroll, pinch zoom and an on-screen keyboard, mapped onto the game's mouse and keys (owner's decision of 2026-12-20; the Galaxy Z Fold7 is the reference device).
 
 **Not in version 1**
 
-- Phones, tablets, touch input.
+- A touch-first interface: on a phone the game keeps its own controls, drawn at 1024 x 768 or more and scaled to the screen.
 - In-game videos (already Delphi-only: `KaM_Remake.inc:46`).
 - LAN game discovery, and running a server inside the tab ("Start local server").
 - Text input through an input method editor (Chinese, Japanese, Korean chat).
@@ -351,9 +351,9 @@ One small Pascal library, run in Node, Chrome, Firefox and Safari.
 | d | 1 GB in IndexedDB; survives restart; eviction behaviour | Works in Chrome and Firefox; Safari behaviour documented |
 | e | On-demand file through a synchronous request from the worker | Works in all three |
 | f | Heaviest save at 1080p on the reference laptop | ≥ 55 frames per second average; no frame over 50 ms during autosave |
-| g | First-run and repeat-run load time; peak tab memory | Recorded; tab ≤ 2 GB |
+$1| h | Touch on the reference device, folded and unfolded: tap, long press, two-finger scroll, pinch, on-screen keyboard | A campaign mission played by touch alone in Chrome on the Fold7 |
 
-- **Pass.** All items in Chrome and Firefox. Safari must pass a, e and f; c and d may pass with a documented workaround.
+- **Pass.** All items in Chrome and Firefox (h in Chrome on the Fold7). Safari must pass a, e and f; c and d may pass with a documented workaround.
 
 ### T8. Multiplayer through the relay
 
@@ -513,7 +513,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 1. **Game data.** A full KaM Remake installation of the release chosen as the base, available to the build host. Proposed base: the latest public release. (In place since 2026-12-02. Decided on 2026-12-08: development follows the latest upstream commit, and builds for play with official clients come from the release's own upstream commit, as D16 says. T5 shows why: built from later master, the port does not stay in step with the official r16397 build, but built from `6ba0a2e97` it does.)
 2. **Replays for T5.** At least 30 recorded with that release, covering multiplayer, AI and scripted maps. (No longer needed from the owner: since 2026-12-08 the release records them itself under Wine, `trials/T5.md`. Replays of real games played by people are still welcome, because they hold player commands.)
 3. **Asset hosting.** Confirm the default (players supply their own installation), or decide to seek permission to host the data.
-4. **Reference machine.** One named laptop with integrated graphics for the frame-rate and tick-time criteria. (Named on 2026-12-19: a Samsung Galaxy Z Fold7, a phone: Snapdragon 8 Elite for Galaxy, Adreno 830 graphics, 12 GB of memory, 8-inch inner screen at 2184 x 1968. Section 1 still lists phones and touch input as outside version 1; whether the Fold7 is only the speed yardstick or also a device the game must be playable on is open.)
+4. **Reference machine.** One named laptop with integrated graphics for the frame-rate and tick-time criteria. (Named on 2026-12-19: a Samsung Galaxy Z Fold7, a phone: Snapdragon 8 Elite for Galaxy, Adreno 830 graphics, 12 GB of memory, 8-inch inner screen at 2184 x 1968. Settled on 2026-12-20: it is also a device the game must be playable on, with the basic touch of section 1.)
 5. **Hosting.** A hostname with TLS for the site and the relay. Not needed before P7.
 6. **Browser floor.** Confirm Chrome/Edge 137, Firefox 131, Safari 18.4 is acceptable.
 7. **Reporting the two Free Pascal defects.** Filing needs an account with that project; the patch files are written to be pasted.

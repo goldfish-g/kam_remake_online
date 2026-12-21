@@ -310,8 +310,8 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - State: animation frames while visible, a 20 ms timer while hidden; a change of visibility schedules afresh (a hidden page may never deliver an animation frame already asked for). `TKMInlineThread.RunPending` runs inside `kmr_frame`. T7a (10 minutes hidden) not yet measured.
 
 **P5.4 Input capture** — first version 2026-12-20
-- Does: §10 in full: capture on the main thread, ordered forwarding, key table, wheel normalisation, pointer capture, release-all on focus loss.
-- State: §10 as written: key table by `KeyboardEvent.code`, characters, paste ahead of its Ctrl+V, pointer capture, wheel steps of 100 pixels, release-all on blur and when hidden. In Chromium and Firefox, menu clicks, starting the Town Tutorial and arrow-key scrolling work (`FLOW=tutorial tools/web.sh check`); typing and paste are not yet checked in a browser.
+- Does: §10 in full: capture on the main thread, ordered forwarding, key table, wheel normalisation, pointer capture, release-all on focus loss. Basic touch (§10 Touch; owner's decision of 2026-12-20).
+- State: §10 as written, touch included: key table by `KeyboardEvent.code`, characters, paste ahead of its Ctrl+V (and only then), pointer capture, wheel steps of 100 pixels, release-all on blur and when hidden; on a small window the canvas is drawn at 1024 x 768 or more and scaled down. Gestures: `tests/web/touch.test.ts` (9 cases, `tools/web.sh test`). In Chromium and Firefox, `FLOW=tutorial` (1024 x 768, mouse and keys: menu clicks, the Town Tutorial, middle-button drag-scroll, arrow keys) and `FLOW=phone` (915 x 412 with touch: taps, two-finger scroll, pinch zoom, long press, on-screen keyboard typing H, é, Backspace, Enter) do what they should, checked by screenshots and the input trace. On the Fold7 itself the owner found it working on 2026-12-21; a whole mission by touch is T7 item h. Not yet tried: paste in a browser.
 
 **P5.5 WASI layer, second version**
 - Does: §6.3: overlay persistence in IndexedDB, load before start, write-back policy, log trimming, persistent-storage request.
@@ -330,7 +330,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 **P5.9 Browser test harness** — groundwork exists: `tools/browsers.sh` runs a page headless in Chromium, Firefox and WebKit through Playwright in Docker and collects its report (built for T1); first version 2026-12-20
 - Does: Playwright runs that boot the game, drive the scene harness, capture frames and compare them with the `sdl-layer` images.
-- State: `tools/web.sh check` serves the site inside `kmr-browsers` and opens it in Chromium (headless, SwiftShader), Firefox (a window under Xvfb: headless Firefox has no WebGL there) and WebKit, keeps screenshots and console output, and plays a flow of clicks and keys (`tests/web/flows/`). Playwright's WebKit offers no WebGL in a worker in any mode (Safari does from version 17), so it stops at start-up: covering WebKit needs either a way to run the game on the page's own thread or a real Safari.
+- State: `tools/web.sh check` serves the site inside `kmr-browsers` and opens it in Chromium (headless, SwiftShader), Firefox (a window under Xvfb: headless Firefox has no WebGL there) and WebKit, keeps screenshots and console output, and plays a flow of clicks and keys (`tests/web/flows/`). Playwright's WebKit offers no WebGL in a worker in any mode (Safari does from version 17), so it stops at start-up: covering WebKit needs either a way to run the game on the page's own thread or a real Safari. Flows can also drag with any mouse button, touch with several fingers (synthetic touch pointer events, as Playwright only taps), and turn on the input trace.
 
 **P5.10 T7 and G2**
 - Does: sub-checks a to g of T7.

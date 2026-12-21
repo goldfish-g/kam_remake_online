@@ -1,7 +1,11 @@
-[
-  {"wait": 1000}, {"shot": "menu"},
-  {"click": [512, 354]}, {"wait": 1500}, {"shot": "single-player"},
-  {"click": [512, 354]}, {"wait": 20000}, {"move": [600, 400]}, {"wait": 1000}, {"shot": "tutorial"},
-  {"key": "ArrowDown", "hold": 1200}, {"wait": 500}, {"shot": "scrolled"},
-  {"press": "Escape"}, {"wait": 1000}, {"shot": "escape"}
-]
+{
+  "trace": true,
+  "steps": [
+    {"wait": 1000}, {"shot": "menu"},
+    {"click": [512, 354]}, {"wait": 1500}, {"shot": "single-player"},
+    {"click": [512, 354]}, {"wait": 20000}, {"move": [600, 400]}, {"wait": 1000}, {"shot": "tutorial"},
+    {"drag": [600, 400, 400, 400], "button": "middle"}, {"wait": 800}, {"shot": "drag-scrolled"},
+    {"key": "ArrowDown", "hold": 1200}, {"wait": 500}, {"shot": "scrolled"},
+    {"press": "Escape"}, {"wait": 1000}, {"shot": "escape"}
+  ]
+}

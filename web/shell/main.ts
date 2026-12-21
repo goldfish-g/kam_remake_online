@@ -2,6 +2,7 @@
 // game's worker, captures input on the main thread and forwards it in order, and carries out what
 // the game asks of the page: title, cursors, notices, links, clipboard.
 import { KEY_CODES, BROWSER_KEYS } from './keys.ts';
+import { TouchInput, onScreenKeyboard } from './touch.ts';
 
 // Shift-state bits and buttons, as KM_WebApp takes them
 const SHIFT = 1, ALT = 2, CTRL = 4, LEFT = 8, RIGHT = 16, MIDDLE = 32;
@@ -14,23 +15,35 @@ const status = document.getElementById('status') as HTMLDivElement;
 const notices = document.getElementById('notices') as HTMLDivElement;
 const worker = new Worker('worker/worker.js', { type: 'module' });
 
-const size = () => ({
-  width: Math.max(window.innerWidth, MIN_WIDTH),
-  height: Math.max(window.innerHeight, MIN_HEIGHT),
-});
+// The canvas fills the window. Its backing size (the size the game draws at) equals its size in
+// CSS pixels, as the game's interface does not scale and the browser scales the canvas on dense
+// displays (DESIGN.md 10), except where the window is smaller than the interface needs, as on a
+// phone: there the backing size is the smallest one of the window's shape that holds 1024 x 768,
+// and the browser scales it down to the window
+let scale = 1; // backing pixels per CSS pixel
+let gameSize = { width: MIN_WIDTH, height: MIN_HEIGHT };
 
-// The canvas's backing size equals its size in CSS pixels: the game's interface does not scale,
-// and the browser scales the canvas on dense displays (DESIGN.md 10)
 function fitCanvas(): { width: number; height: number } {
-  const s = size();
-  canvas.style.width = `${s.width}px`;
-  canvas.style.height = `${s.height}px`;
-  return s;
+  const cssWidth = Math.max(window.innerWidth, 1);
+  const cssHeight = Math.max(window.innerHeight, 1);
+  scale = Math.max(1, MIN_WIDTH / cssWidth, MIN_HEIGHT / cssHeight);
+  canvas.style.width = `${cssWidth}px`;
+  canvas.style.height = `${cssHeight}px`;
+  gameSize = { width: Math.round(cssWidth * scale), height: Math.round(cssHeight * scale) };
+  return gameSize;
 }
+
+// A position in the game's pixels
+const toGame = (v: number) => Math.round(v * scale);
+const gameX = (e: { offsetX: number }) => toGame(e.offsetX);
+const gameY = (e: { offsetY: number }) => toGame(e.offsetY);
 
 // --- input, in order, sent in batches at most once a task ---
 let queue: unknown[] = [];
+// ?trace in the address logs every event sent to the game, to see what a gesture becomes
+const TRACE = new URLSearchParams(location.search).has('trace');
 function send(event: unknown): void {
+  if (TRACE) console.log('input', JSON.stringify(event));
   if (queue.length === 0) queueMicrotask(() => {
     worker.postMessage({ type: 'input', events: queue });
     queue = [];
@@ -46,10 +59,17 @@ function shiftOf(e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean }): n
   return (e.shiftKey ? SHIFT : 0) | (e.altKey ? ALT : 0) | (e.ctrlKey ? CTRL : 0) | buttons;
 }
 
+// Ctrl+V is down and its paste event not yet come. Only that paste reaches the game: on Linux a
+// middle click pastes the primary selection too, which would leave a Ctrl+V held in the game
+let pasteKey = false;
+
 window.addEventListener('keydown', (e) => {
   if (!started || BROWSER_KEYS.has(e.code)) return;
   // Ctrl+V reaches the game after the paste event has brought the text (DESIGN.md 10)
-  if (e.ctrlKey && e.code === 'KeyV') return;
+  if (e.ctrlKey && e.code === 'KeyV') {
+    pasteKey = true;
+    return;
+  }
   const vk = KEY_CODES[e.code];
   e.preventDefault();
   if (vk !== undefined) {
@@ -65,6 +85,7 @@ window.addEventListener('keyup', (e) => {
   if (!started || BROWSER_KEYS.has(e.code)) return;
   const vk = KEY_CODES[e.code];
   e.preventDefault();
+  if (e.code === 'KeyV') pasteKey = false;
   if (vk !== undefined && heldKeys.delete(vk))
     send({ kind: 'keyUp', vk, shift: shiftOf(e) });
 });
@@ -72,6 +93,8 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('paste', (e) => {
   if (!started) return;
   e.preventDefault();
+  if (!pasteKey) return;
+  pasteKey = false;
   send({ kind: 'paste', text: e.clipboardData?.getData('text/plain') ?? '' });
   heldKeys.add(KEY_CODES.KeyV);
   send({ kind: 'keyDown', vk: KEY_CODES.KeyV, shift: CTRL | buttons, isFirst: true });
@@ -80,28 +103,91 @@ window.addEventListener('paste', (e) => {
 const buttonOf = (b: number) => (b === 0 ? BUTTON_LEFT : b === 2 ? BUTTON_RIGHT : b === 1 ? BUTTON_MIDDLE : -1);
 const maskOf = (b: number) => (b === 0 ? LEFT : b === 2 ? RIGHT : b === 1 ? MIDDLE : 0);
 
+// --- touch: gestures become mouse input (touch.ts) ---
+const touchButtons = {
+  left: [BUTTON_LEFT, LEFT], right: [BUTTON_RIGHT, RIGHT], middle: [BUTTON_MIDDLE, MIDDLE],
+} as const;
+// The game scrolls the map while the pointer rests within 4 pixels of a screen edge
+// (KM_Viewport, SCROLL_FLEX); a finger lifted there would leave it scrolling
+const EDGE = 8;
+
+const touch = new TouchInput({
+  down(b, x, y) {
+    const [button, mask] = touchButtons[b];
+    buttons |= mask;
+    send({ kind: 'mouseDown', button, shift: buttons, x: toGame(x), y: toGame(y) });
+  },
+  up(b, x, y) {
+    const [button, mask] = touchButtons[b];
+    if ((buttons & mask) === 0) return;
+    buttons &= ~mask;
+    send({ kind: 'mouseUp', button, shift: buttons, x: toGame(x), y: toGame(y) });
+  },
+  move(x, y) {
+    send({ kind: 'mouseMove', shift: buttons, x: toGame(x), y: toGame(y) });
+  },
+  wheel(steps, x, y) {
+    send({ kind: 'wheel', shift: buttons, steps, x: toGame(x), y: toGame(y) });
+  },
+  lifted(x, y) {
+    const gx = toGame(x), gy = toGame(y);
+    const ix = Math.min(Math.max(gx, EDGE), gameSize.width - 1 - EDGE);
+    const iy = Math.min(Math.max(gy, EDGE), gameSize.height - 1 - EDGE);
+    if (ix !== gx || iy !== gy) send({ kind: 'mouseMove', shift: buttons, x: ix, y: iy });
+  },
+});
+
+// Buttons a touch screen lacks, the on-screen keyboard and full screen; they appear with the
+// first touch
+const touchBar = document.getElementById('touch-bar') as HTMLDivElement;
+touchBar.append(onScreenKeyboard(send, () => {}));
+if (document.fullscreenEnabled) {
+  const full = document.createElement('button');
+  full.textContent = '⛶';
+  full.title = 'Full screen';
+  full.addEventListener('pointerdown', (e) => e.preventDefault());
+  full.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  });
+  touchBar.append(full);
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   if (!started) return;
+  if (e.pointerType === 'touch') {
+    // No focus change: the on-screen keyboard stays up while the player taps the game
+    e.preventDefault();
+    document.body.classList.add('touch');
+    touch.down(e.pointerId, e.offsetX, e.offsetY);
+    return;
+  }
   const button = buttonOf(e.button);
   if (button < 0) return;
   e.preventDefault();
   canvas.focus();
   canvas.setPointerCapture(e.pointerId); // the release arrives even outside the canvas
   buttons |= maskOf(e.button);
-  send({ kind: 'mouseDown', button, shift: shiftOf(e), x: e.offsetX, y: e.offsetY });
+  send({ kind: 'mouseDown', button, shift: shiftOf(e), x: gameX(e), y: gameY(e) });
 });
 
 canvas.addEventListener('pointerup', (e) => {
   if (!started) return;
+  if (e.pointerType === 'touch') return touch.up(e.pointerId, false);
   const button = buttonOf(e.button);
   if (button < 0 || (buttons & maskOf(e.button)) === 0) return;
   buttons &= ~maskOf(e.button);
-  send({ kind: 'mouseUp', button, shift: shiftOf(e), x: e.offsetX, y: e.offsetY });
+  send({ kind: 'mouseUp', button, shift: shiftOf(e), x: gameX(e), y: gameY(e) });
+});
+
+canvas.addEventListener('pointercancel', (e) => {
+  if (started && e.pointerType === 'touch') touch.up(e.pointerId, true);
 });
 
 canvas.addEventListener('pointermove', (e) => {
   if (!started) return;
-  send({ kind: 'mouseMove', shift: shiftOf(e), x: e.offsetX, y: e.offsetY });
+  if (e.pointerType === 'touch') return touch.move(e.pointerId, e.offsetX, e.offsetY);
+  send({ kind: 'mouseMove', shift: shiftOf(e), x: gameX(e), y: gameY(e) });
 });
 
 // One step per 100 pixels, wheel-up positive as on Windows (DESIGN.md 10)
@@ -114,7 +200,7 @@ canvas.addEventListener('wheel', (e) => {
   const steps = Math.trunc(wheelPixels / 100);
   if (steps !== 0) {
     wheelPixels -= steps * 100;
-    send({ kind: 'wheel', shift: shiftOf(e), steps, x: e.offsetX, y: e.offsetY });
+    send({ kind: 'wheel', shift: shiftOf(e), steps, x: gameX(e), y: gameY(e) });
   }
 }, { passive: false });
 
@@ -122,6 +208,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Losing focus releases every held key and button first (DESIGN.md 10)
 function releaseAll(): void {
+  touch.cancel();
   for (const vk of heldKeys) send({ kind: 'keyUp', vk, shift: 0 });
   heldKeys.clear();
   for (const [mask, button] of [[LEFT, BUTTON_LEFT], [RIGHT, BUTTON_RIGHT], [MIDDLE, BUTTON_MIDDLE]]) {

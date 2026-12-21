@@ -2,24 +2,32 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- overlays-content: the on-screen keyboard covers the game rather than resizing it -->
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=overlays-content">
 <title>KaM Remake</title>
 <style>
   :root { color-scheme: dark; }
-  html, body { margin: 0; background: #000; color: #e8dcc0; font: 15px/1.4 system-ui, sans-serif; overflow: auto; }
-  #game { display: block; outline: none; image-rendering: pixelated; }
+  html, body { margin: 0; background: #000; color: #e8dcc0; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  /* touch-action: the browser does not take touches for scrolling or zooming the page; a tap
+     reaches the game as a click */
+  #game { display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; pointer-events: none; }
   #notices { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 10; }
   .notice { background: #2a2418; border: 1px solid #806a40; padding: 10px 14px; max-width: 640px; display: flex; gap: 12px; align-items: start; white-space: pre-wrap; }
   .notice-1 { border-color: #c09030; }
   .notice-2 { border-color: #c04030; }
   .notice button { flex: none; }
+  #touch-bar { position: fixed; top: 8px; right: 8px; display: none; gap: 8px; z-index: 5; }
+  body.touch #touch-bar { display: flex; }
+  #touch-bar button { width: 44px; height: 44px; padding: 0; font-size: 22px; color: #e8dcc0;
+    background: rgba(42, 36, 24, 0.75); border: 1px solid #806a40; border-radius: 6px; touch-action: manipulation; }
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
 <div id="status">Starting</div>
 <div id="notices"></div>
+<div id="touch-bar"></div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

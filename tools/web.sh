@@ -10,7 +10,9 @@
 #                                                       all three), keeps a screenshot after the
 #                                                       game has started and its console output
 #                                                       FLOW=<name> runs tests/web/flows/<name>.json
-#                                                       instead: clicks, keys, typing, screenshots
+#                                                       instead: clicks, keys, touch, screenshots
+#   tools/web.sh test                                   unit tests of the page's code
+#                                                       (tests/web/*.test.ts) in Node
 #
 # WEB holds KaM_RemakeWeb, as KEEP=<dir> tools/build.sh web writes it. First version of the game
 # files (the manifest and caching are P5.6): gzipped tar packs of a subset of the game folder, the
@@ -32,7 +34,7 @@ if [ "${1:-}" = --site ]; then
   $T web/wasi/vfs.ts site/wasi/vfs.js
   $T web/wasi/wasi.ts site/wasi/wasi.js
   for f in worker gl packs; do $T web/worker/$f.ts site/worker/$f.js; done
-  for f in main keys; do $T web/shell/$f.ts site/$f.js; done
+  for f in main keys touch; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   # Packs: the files unpack under /kmr, the game's folder (DESIGN.md 6.1)
@@ -78,6 +80,9 @@ case "${1:-}" in
     ;;
   log)
     docker logs "$NAME" 2>&1 | grep -v '^GET ' ;;
+  test)
+    tar -c web tests/web | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+      sh -c 'mkdir -p /w && cd /w && tar -x && node --no-warnings --test tests/web/*.test.ts' ;;
   stop)
     docker rm -f "$NAME" >/dev/null ;;
   check)
@@ -99,5 +104,5 @@ case "${1:-}" in
     docker rm "$C" >/dev/null
     exit $rc ;;
   *)
-    sed -n '2,20p' "$0" >&2; exit 2 ;;
+    sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac

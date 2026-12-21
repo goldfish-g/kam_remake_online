@@ -1,0 +1,13 @@
+{
+  "viewport": [915, 412], "mobile": true, "trace": true,
+  "steps": [
+    {"wait": 1000}, {"shot": "menu"},
+    {"tap": [457, 190]}, {"wait": 1500}, {"shot": "single-player"},
+    {"tap": [457, 190]}, {"wait": 20000}, {"shot": "tutorial"},
+    {"gesture": [[500, 250, 350, 250], [600, 250, 450, 250]], "steps": 12, "ms": 500}, {"wait": 800}, {"shot": "panned"},
+    {"gesture": [[560, 200, 460, 200], [660, 200, 760, 200]], "steps": 12, "ms": 500}, {"wait": 800}, {"shot": "pinched"},
+    {"gesture": [[600, 300, 600, 300]], "steps": 8, "ms": 800}, {"wait": 500}, {"shot": "long-press"},
+    {"tap": [15, 210]}, {"wait": 1500}, {"shot": "build-menu"},
+    {"tap": [833, 30]}, {"wait": 300}, {"type": "Hé"}, {"press": "Backspace"}, {"press": "Enter"}, {"wait": 500}, {"shot": "keyboard"}
+  ]
+}
