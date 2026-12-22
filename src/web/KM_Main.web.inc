@@ -54,8 +54,13 @@ type
     fFrameCount: Cardinal;
     fFrameTimes: Cardinal;
 
+    // Loading steps for the host's loading screen (sys_loading), as the desktop's FormLoading
+    fLoadingStep: Integer;
+
     procedure UpdateFPS(aFrameTime: Cardinal);
     function GetRenderInterval: Cardinal;
+    procedure LoadingStep;
+    procedure LoadingText(const aData: UnicodeString);
   public
     constructor Create;
     destructor Destroy; override;
@@ -208,6 +213,11 @@ begin
   gLog.AddTime('Game Load started');
 
   gGameAppSettings := TKMGameAppSettings.Create(Screen.Width, Screen.Height);
+  {$IFNDEF KMR_HEADLESS}
+  // Full screen as the player left it: the host enters it once the browser lets it
+  if gMainSettings.FullScreen then
+    sys_fullscreen(True);
+  {$ENDIF}
   // Videos are not part of the web build (DESIGN.md 12)
   gVideoPlayer := TKMVideoPlayer.Create(False);
   {$IFNDEF KMR_HEADLESS}
@@ -216,7 +226,7 @@ begin
 
   fFormMain.RenderArea.SetSize(aWidth, aHeight);
   gGameApp := TKMGameApp.Create(fFormMain.RenderArea, aWidth, aHeight, gMainSettings.VSync,
-                                nil, nil, HandleStatusBarText);
+                                LoadingStep, LoadingText, HandleStatusBarText);
   gGameApp.AfterConstruction(False);
   // Preload game resources while in the menu, so the first game starts sooner
   gGameApp.PreloadGameResources;
@@ -250,6 +260,21 @@ begin
   Result := 0;
   if CAP_MAX_FPS and (gMainSettings <> nil) then
     Result := 1000 div gMainSettings.FPSCap;
+end;
+
+
+procedure TKMMain.LoadingStep;
+begin
+  Inc(fLoadingStep);
+end;
+
+
+// The page shows it while kmr_init runs: messages from the worker reach the page as they are sent
+procedure TKMMain.LoadingText(const aData: UnicodeString);
+begin
+  {$IFNDEF KMR_HEADLESS}
+  HostLoading(fLoadingStep, 0, aData);
+  {$ENDIF}
 end;
 
 
@@ -403,10 +428,14 @@ end;
 
 
 // The desktop re-creates the game app to switch full screen; the host switches the window
-// instead (sys_fullscreen, DESIGN.md 3.3), so the render needs nothing
+// instead (sys_fullscreen, DESIGN.md 3.3), so the render needs nothing. The options call this
+// after changing gMainSettings.FullScreen (the resolution has nothing to choose: KM_Resolutions)
 function TKMMain.ReinitRender(aReturnToOptions: Boolean): Boolean;
 begin
   Result := True;
+  {$IFNDEF KMR_HEADLESS}
+  sys_fullscreen(gMainSettings.FullScreen);
+  {$ENDIF}
 end;
 
 

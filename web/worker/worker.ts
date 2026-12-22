@@ -9,6 +9,7 @@ import { MemoryStore, Persister, restore } from '../wasi/persist.ts';
 import type { FileStore, StoredFile } from '../wasi/persist.ts';
 import { GLBackend } from './gl.ts';
 import { openAssetCache, openStore } from './idb.ts';
+import { posixTZ } from './tz.ts';
 import { MemoryAssetCache, lazyFetcher, loadAssets, syncGet } from './assets.ts';
 
 interface GameExports {
@@ -28,6 +29,8 @@ interface GameExports {
   kmr_mouse_move(shift: number, x: number, y: number): void;
   kmr_mouse_wheel(shift: number, steps: number, x: number, y: number): void;
   kmr_paste(ptr: number, len: number): void;
+  kmr_dialog_result(dialog: number, answer: number): void;
+  kmr_fullscreen(active: number): void;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
 }
@@ -124,6 +127,17 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       running = false;
       persister?.flush();
     },
+    // A question with buttons; the page answers with 'dialogResult' (work package P5.8)
+    sys_question: (dialog: number, buttons: number, ptr: number, len: number) =>
+      post('question', { dialog, buttons, text: text(ptr, len) }),
+    // The page shows these while kmr_init runs: messages leave the worker as they are posted
+    sys_loading: (step: number, total: number, ptr: number, len: number) => {
+      const what = text(ptr, len);
+      console.log(`[loading] ${step}${total ? ` of ${total}` : ''}: ${what}`);
+      post('status', { text: `Starting: ${what}` });
+    },
+    sys_fullscreen: (enable: number) => post('fullscreen', { enable: enable !== 0 }),
+    sys_leave_warning: (enable: number) => post('leaveWarning', { enable: enable !== 0 }),
   };
 }
 
@@ -223,7 +237,8 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
   const wasi = new Wasi({
     fs,
     args: ['/kmr/kmr.wasm'],
-    env: { HOME: '/kmr' },
+    // TZ: the player's time zone, as the runtime reads it (tz.ts)
+    env: { HOME: '/kmr', TZ: posixTZ() },
     stdout: (line) => console.log(`[out] ${line}`),
     stderr: (line) => console.warn(`[err] ${line}`),
   });
@@ -278,6 +293,12 @@ self.onmessage = (ev: MessageEvent) => {
           canvas.height = m.height;
           game.kmr_resize(m.width, m.height);
         }
+        break;
+      case 'dialogResult':
+        if (running && game) game.kmr_dialog_result(m.dialog, m.answer);
+        break;
+      case 'fullscreen':
+        if (running && game) game.kmr_fullscreen(m.active ? 1 : 0);
         break;
     }
   } catch (e) {

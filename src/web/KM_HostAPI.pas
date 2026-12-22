@@ -26,6 +26,19 @@ procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer);
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
+// A question for the player, one the game asks with a choice of buttons (work package P5.8).
+// aButtons has the bit 1 shl Ord(b) set for each TMsgDlgBtn b offered. The answer, the chosen
+// button's modal result (mrYes ...), comes back through kmr_dialog_result with the same aDialog
+procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer);
+// Progress while the game starts: loading step aStep of aTotal (0 when not known), and what
+procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer);
+// The game's full-screen setting. The host enters full screen as soon as the browser lets it, at
+// the latest on the player's next input; a change the host makes itself (the player pressing
+// Esc) comes back through kmr_fullscreen
+procedure sys_fullscreen(aEnable: LongBool);
+// Whether leaving now would lose a game in progress. The host then asks before the page closes:
+// the desktop's close question (TKMMain.CloseQuery)
+procedure sys_leave_warning(aEnable: LongBool);
 
 const
   KMR_NOTICE_INFO = 0;
@@ -39,6 +52,8 @@ procedure HostCrash(const aText: string);
 procedure HostClipboardWrite(const aText: string);
 procedure HostNotice(aKind: Integer; const aText: string);
 procedure HostOpenURL(const aUrl: string);
+procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
+procedure HostLoading(aStep, aTotal: Integer; const aText: string);
 
 implementation
 {$IFDEF KMR_HOST_SDL}
@@ -94,6 +109,26 @@ procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 begin
   SDLHostCrash(aText, aLen);
 end;
+
+procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer);
+begin
+  SDLHostQuestion(aDialog, aButtons, aText, aLen);
+end;
+
+procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer);
+begin
+  SDLHostLoading(aStep, aTotal, aText, aLen);
+end;
+
+procedure sys_fullscreen(aEnable: LongBool);
+begin
+  SDLHostFullscreen(aEnable);
+end;
+
+procedure sys_leave_warning(aEnable: LongBool);
+begin
+  SDLHostLeaveWarning(aEnable);
+end;
 {$ELSE}
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_log';
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_set_title';
@@ -105,6 +140,10 @@ procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer); external 'sys' n
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_notice';
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer); external 'sys' name 'sys_open_url';
 procedure sys_crash(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_crash';
+procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_question';
+procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_loading';
+procedure sys_fullscreen(aEnable: LongBool); external 'sys' name 'sys_fullscreen';
+procedure sys_leave_warning(aEnable: LongBool); external 'sys' name 'sys_leave_warning';
 {$ENDIF}
 
 
@@ -159,6 +198,24 @@ var
 begin
   s := UTF8String(aUrl);
   sys_open_url(PAnsiChar(s), Length(s));
+end;
+
+
+procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aText);
+  sys_question(aDialog, aButtons, PAnsiChar(s), Length(s));
+end;
+
+
+procedure HostLoading(aStep, aTotal: Integer; const aText: string);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aText);
+  sys_loading(aStep, aTotal, PAnsiChar(s), Length(s));
 end;
 
 end.

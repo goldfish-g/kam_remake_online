@@ -335,9 +335,24 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 **P5.7 Local-import source**
 - Does: §7.3: folder selection, hashing, the missing-or-different report, storage under the same hashes.
 - Done when: a browser profile with no network access to the asset host starts the game from an imported folder.
+- Order: the last package of P5, after P5.8 (owner's decision of 2026-12-21).
 
-**P5.8 `sys` imports**
+**P5.8 `sys` imports** — done 2026-12-21
 - Does: cursor, title, notices, questions, fullscreen, download offers, file import requests, time zone, log, crash.
+- Done when (set 2026-12-21): every call the game makes has a page behaviour checked in Chromium and Firefox: a question that waits for its answer, the loading steps, full screen in both directions, the player's time zone, and a warning before leaving a game in progress.
+- State:
+  - §3.3 as built. Cursor, title, notices, log and crash came with P5.1.
+  - Added: `sys_question`/`kmr_dialog_result` (`AskQuestion` in the Dialogs stand-in; the replay question in `KM_Game`), `sys_loading`, `sys_fullscreen`/`kmr_fullscreen` (one resolution in `KM_Resolutions` under `KMR_WEB`), `sys_leave_warning`, and the time zone as `TZ` plus `WasiUtil.UTCTimeOffset` (`web/worker/tz.ts`).
+  - Tests: `tests/web/tz.test.ts` (12 zones), plus a check outside the suite: a WebAssembly program under the WASI layer gave the browser's own local times at every daylight-saving change in 15 zones, for both `UniversalTimeToLocal` and `Now`.
+  - In Chromium and Firefox:
+    - `FLOW=sys`: Berlin time in the game's log name; Apply on the full-screen box enters full screen, leaving it unticks the box; starting a mission arms the leave-page dialog, which a reload then shows.
+    - `FLOW=question`: a saved game's replay has one consistency value changed in IndexedDB (`tests/web/flows/desync-replay.js`). Watching it asks the game's question; No stops it as the desktop does ("An Error Has Occurred"), and Yes to all plays it to its end.
+  - The other flavours build, and the headless fixture still agrees with native.
+  - Not done:
+    - Download offers and import requests, which nothing in the game calls before P6.9.
+    - Offsets east of +12:59, which the runtime folds; they are shown an hour or two early until a toolchain patch to `tzenv.inc`.
+    - The question's button labels, which are English.
+  - The SDL flavours now offer the full-screen box too, so T6's options scene would differ from its references; T6 is not affected, as both flavours changed alike.
 
 **P5.9 Browser test harness** — groundwork exists: `tools/browsers.sh` runs a page headless in Chromium, Firefox and WebKit through Playwright in Docker and collects its report (built for T1); first version 2026-12-20
 - Does: Playwright runs that boot the game, drive the scene harness, capture frames and compare them with the `sdl-layer` images.

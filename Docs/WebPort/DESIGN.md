@@ -172,6 +172,7 @@ procedure kmr_http_done(aRequest, aStatus: Integer; aBody: Pointer; aLen: Intege
 procedure kmr_dialog_result(aDialog, aAnswer: Integer);
 procedure kmr_files_imported(aKind, aCount: Integer);
 procedure kmr_music_ended(aChannel: Integer);
+procedure kmr_fullscreen(aActive: LongBool);   // the page entered or left full screen by itself (P5.8)
 
 // memory
 function  kmr_alloc(aSize: Integer): Pointer;
@@ -208,7 +209,16 @@ procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                  
 procedure sys_request_import(aKind: Integer);                                            // host shows a picker, writes files, calls kmr_files_imported
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
+procedure sys_leave_warning(aEnable: LongBool);       // added in P5.8: a game in progress would be lost
 ```
+
+As built in P5.8 (`src/web/KM_HostAPI.pas`; `KM_HostSDL` under the SDL host):
+- **Questions.** `sys_question` and `kmr_dialog_result` serve `AskQuestion` in the Dialogs stand-in. It is the asynchronous form of `MessageDlg`: the answer reaches a callback later, and without a host the safest button answers at once. The game has one question whose answer matters, a replay failing its consistency check (`KM_Game.ReplayInconsistency`). The web build asks it this way and stays paused until the answer comes. The desktop's `case` moved into `ReplayInconsistencyAnswer`, which both builds use. The page shows a dialog over the game with English button labels and holds back input until it is answered. The SDL host answers with the safest button before the next frame.
+- **Loading.** `sys_loading` carries the game's loading texts (`TKMGameApp`'s `aOnLoadingStep`/`aOnLoadingText`, which the desktop's FormLoading shows). The page shows them as its status line while `kmr_init` runs.
+- **Full screen.** The options' full-screen box applies through `ReinitRender`, which calls `sys_fullscreen` with the setting. `KM_Resolutions` gives the web build one entry, the screen, so the box is offered. The page enters full screen as soon as the browser allows it, at the latest on the next click or key, which also covers a setting saved from an earlier visit. Every change of the browser's state comes back through `kmr_fullscreen`, so leaving with Esc unticks the box.
+- **Leaving.** `sys_leave_warning` follows the desktop's `CloseQuery` condition (a game that is not a replay), checked after each frame. While it holds, the page asks the browser to confirm before closing.
+- **Time zone.** There is no `sys_tz_offset_minutes`. The worker passes `TZ` (`web/worker/tz.ts`), which the runtime reads for its conversions (`tzenv.inc`). `KM_WebApp.kmr_init` sets `WasiUtil.UTCTimeOffset` from the same zone, since the runtime's `Now` adds that variable to UTC and nothing else sets it. The rule is built in the runtime's own reading: daylight time is a stretch within one calendar year, and both change times are in standard time. Checked against the browser's own local times a minute and an hour either side of each change, for 15 zones with both hemispheres and half- and quarter-hour offsets. Offsets east of +12:59 cannot be held (`ParseOffset` folds them into −12..+11) and move back by whole hours; a toolchain patch would lift this.
+- **Not wired:** `sys_offer_download`, `sys_request_import` and `kmr_files_imported`, which nothing in the game calls before the map editor work (P6.9); `sys_persist_flush`, which the write-back of 6.3 has not needed.
 
 ---
 
@@ -312,7 +322,7 @@ The host passes `/kmr/kmr.wasm` as the program name, which makes `ExeDir` `/kmr/
 - **Union.** Reads check the overlay, then the base. Writes always go to the overlay, including writes under `Maps` (the map editor, and the `.mi` cache files the map scanner writes beside each map: `src/mission/KM_Maps.pas:386, 461`). Deleting a base file records a whiteout. As built (P5.5): base and overlay share one tree. The files present when the packs have been unpacked are the base, and every path the game changes afterwards is recorded for write-back (6.3), so reads and writes behave as described.
 - **Names.** Lookup is case-insensitive and treats `\` as `/`. The spelling used at creation is kept for listings. Masks given to `FindFirst` are matched by the runtime, not by the file system, so their case-insensitivity comes from toolchain patch 0003.
 - **Sleep** (`poll_oneoff`) returns immediately.
-- **Time** is UTC; the game adds `sys_tz_offset_minutes` where it shows local times.
+- **Time** is UTC; the game adds `sys_tz_offset_minutes` where it shows local times. As built (P5.8): the player's zone reaches the runtime as `TZ` plus `WasiUtil.UTCTimeOffset`, so `Now` and the conversions give local time (3.3).
 
 ### 6.3 Persistence
 

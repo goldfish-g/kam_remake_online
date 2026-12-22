@@ -42,13 +42,20 @@ procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer);
 // pastes, so the game's own paste (KM_ControlsEdit, KM_ControlsMemo) inserts this text
 procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
 
+// The player's answer to the question sys_question asked as aDialog: a modal result (mrYes ...)
+procedure kmr_dialog_result(aDialog, aAnswer: Integer);
+// The page entered or left full screen by itself (the player pressed Esc, or the page's own
+// button): the game's setting follows, so the options show it and the next start asks for it
+procedure kmr_fullscreen(aActive: LongBool);
+
 // False once the game has quit or crashed: the host stops calling kmr_frame
 function kmr_running: LongBool;
 
 implementation
 uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs,
-  KM_HostAPI, KM_Main, KM_GameApp, KM_System, KM_Defaults;
+  {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
+  KM_HostAPI, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings;
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -90,8 +97,8 @@ end;
 
 
 // The game's MessageDlg: the host shows the text without blocking. Nothing waits for the player,
-// so a question gets the stand-in's safest answer (in the web build only the replay-mismatch
-// question in KM_Game can be asked)
+// so a question asked this way gets the stand-in's safest answer; the one question whose answer
+// matters (the replay mismatch in KM_Game) is asked with AskQuestion
 function ShowNotice(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons): TModalResult;
 const
   KIND: array [TMsgDlgType] of Integer = (KMR_NOTICE_WARNING, KMR_NOTICE_ERROR, KMR_NOTICE_INFO,
@@ -99,6 +106,55 @@ const
 begin
   HostNotice(KIND[aDlgType], aMsg);
   Result := SafestAnswer(aButtons);
+end;
+
+
+// Questions waiting for the player, by the number the host was given
+type
+  TPendingQuestion = record
+    Dialog: Integer;
+    OnAnswer: TQuestionAnswer;
+  end;
+
+var
+  gQuestions: array of TPendingQuestion;
+  gNextDialog: Integer = 1;
+  // What the host was last told about leaving the page (the desktop's close question)
+  gLeaveWarning: Boolean = False;
+
+
+function ButtonBits(aButtons: TMsgDlgButtons): Integer;
+var
+  b: TMsgDlgBtn;
+begin
+  Result := 0;
+  for b in aButtons do
+    Result := Result or (1 shl Ord(b));
+end;
+
+
+procedure AskPlayer(const aMsg: string; aDlgType: TMsgDlgType; aButtons: TMsgDlgButtons; aOnAnswer: TQuestionAnswer);
+var
+  q: TPendingQuestion;
+begin
+  q.Dialog := gNextDialog;
+  q.OnAnswer := aOnAnswer;
+  Inc(gNextDialog);
+  SetLength(gQuestions, Length(gQuestions) + 1);
+  gQuestions[High(gQuestions)] := q;
+  HostQuestion(q.Dialog, ButtonBits(aButtons), aMsg);
+end;
+
+
+// As the desktop's CloseQuery decides whether to ask: a game in progress that is not a replay
+procedure UpdateLeaveWarning;
+var
+  inGame: Boolean;
+begin
+  inGame := (gGameApp <> nil) and (gGameApp.Game <> nil) and not gGameApp.Game.Params.IsReplay;
+  if inGame = gLeaveWarning then Exit;
+  gLeaveWarning := inGame;
+  sys_leave_warning(inGame);
 end;
 
 
@@ -180,6 +236,13 @@ begin
   try
     Screen.SetSize(aWidth, aHeight);
     Application.Active := True;
+    {$IFDEF CPUWASM32}
+    // The player's local time (work package P5.8). The runtime converts with the zone in TZ,
+    // which the host sets (web/worker/tz.ts), but Now adds WasiUtil.UTCTimeOffset to UTC, which
+    // nothing sets: it is set here from the same zone, while Now is still UTC. Before Start, so
+    // the log's name is in local time too
+    WasiUtil.UTCTimeOffset := -GetLocalTimeOffset(Now, True);
+    {$ENDIF}
     // No sound effects until the page's audio engine exists (work package P6.1). Without this the
     // game would greet every start with a notice about a sound device the player cannot fix
     SKIP_SOUND := True;
@@ -191,6 +254,7 @@ begin
     gClipboardMirror := TKMClipboardMirror.Create;
     Clipboard.OnTextChanged := gClipboardMirror.TextChanged;
     OnMessageDlg := ShowNotice;
+    OnAskQuestion := AskPlayer;
     OnOpenURL := OpenLink;
     gMain := TKMMain.Create;
     if not gMain.Start(aWidth, aHeight) then
@@ -206,6 +270,40 @@ begin
   if not Ready then Exit;
   try
     gMain.Frame(aNowMs, aVisible);
+    UpdateLeaveWarning;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_dialog_result(aDialog, aAnswer: Integer);
+var
+  I: Integer;
+  answer: TQuestionAnswer;
+begin
+  if not Ready then Exit;
+  try
+    for I := 0 to High(gQuestions) do
+      if gQuestions[I].Dialog = aDialog then
+      begin
+        answer := gQuestions[I].OnAnswer;
+        Delete(gQuestions, I, 1);
+        answer(aAnswer);
+        Exit;
+      end;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_fullscreen(aActive: LongBool);
+begin
+  if not Ready then Exit;
+  try
+    if gMainSettings <> nil then
+      gMainSettings.FullScreen := aActive;
   except
     on E: Exception do Crash(E);
   end;

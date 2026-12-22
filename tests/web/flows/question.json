@@ -1,0 +1,18 @@
+{
+  "trace": true,
+  "steps": [
+    {"click": [512, 354]}, {"wait": 1500}, {"click": [512, 354]}, {"wait": 20000}, {"move": [600, 400]},
+    {"press": "q"}, {"wait": 500},
+    {"click": [600, 450]}, {"wait": 300}, {"click": [640, 450]}, {"wait": 300}, {"click": [680, 450]}, {"wait": 500},
+    {"press": "F4"}, {"wait": 1000}, {"click": [98, 487]}, {"wait": 1000},
+    {"press": "Control+A"}, {"type": "Desync test"}, {"wait": 300}, {"click": [100, 727]}, {"wait": 8000},
+    {"run": "desync-replay", "arg": "/kmr/saves/desync test/desync test.rpl"},
+    {"reload": true},
+    {"click": [512, 474]}, {"wait": 2000},
+    {"click": [250, 173]}, {"wait": 500}, {"click": [355, 575]}, {"wait": 40000}, {"shot": "question"},
+    {"button": "No"}, {"wait": 3000}, {"shot": "after-no"},
+    {"click": [212, 644]}, {"wait": 1500}, {"click": [512, 474]}, {"wait": 2000},
+    {"click": [250, 173]}, {"wait": 500}, {"click": [355, 575]}, {"wait": 40000},
+    {"button": "Yes to all"}, {"wait": 10000}, {"shot": "continued"}
+  ]
+}

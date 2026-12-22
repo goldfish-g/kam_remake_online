@@ -4,6 +4,8 @@
 #
 #   WEB=<dir> tools/web.sh site <game folder> <site dir>
 #                                                       builds the site into <site dir>
+#   WEB=<dir> tools/web.sh code <site dir>              puts new scripts and module into a site
+#                                                       built before, keeping its game files
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
 #                                                       http://10.253.0.1:<port>/ over WireGuard
 #   tools/web.sh log | stop
@@ -34,15 +36,17 @@ if [ "${1:-}" = --site ]; then
   T="node --no-warnings tests/smoke/web/transpile.ts"
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
-  for f in worker gl idb assets; do $T web/worker/$f.ts site/worker/$f.js; done
+  for f in worker gl idb assets tz; do $T web/worker/$f.ts site/worker/$f.js; done
   for f in main keys touch; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
-  # The game's files, unpacked under /kmr in the browser (DESIGN.md 6.1, 7)
-  revision=$(sed -n 's/.*=\([0-9]*\).*/\1/p' KM_Revision.inc)
-  node --no-warnings web/tools/pack.ts g site "r$revision" >&2
   gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js
-  du -sh site site/assets >&2
+  # The game's files, unpacked under /kmr in the browser (DESIGN.md 6.1, 7); not for "code"
+  if [ -d g ]; then
+    revision=$(sed -n 's/.*=\([0-9]*\).*/\1/p' KM_Revision.inc)
+    node --no-warnings web/tools/pack.ts g site "r$revision" >&2
+    du -sh site site/assets >&2
+  fi
   exit 0
 fi
 
@@ -75,6 +79,17 @@ case "${1:-}" in
     OUT=${3:?site dir}
     mkdir -p "$OUT"
     build_site "$GAME" | tar -x -C "$OUT" --strip-components=2
+    ;;
+  code)
+    OUT=${2:?usage: WEB=<dir> tools/web.sh code <site dir>}
+    : "${WEB:?set WEB to the folder holding KaM_RemakeWeb (KEEP=<dir> tools/build.sh web)}"
+    [ -f "$OUT/manifest.json" ] || { echo "$OUT holds no site (tools/web.sh site)" >&2; exit 2; }
+    {
+      tar -c tools/web.sh web tests/smoke/web/transpile.ts
+      tar -c -C "$WEB" --transform 's,^,wasm/,' KaM_RemakeWeb
+    } | docker run --rm -i --network none --memory 3g --memory-swap 3g "$IMAGE" \
+        sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C /w/site .' \
+      | tar -x -C "$OUT"
     ;;
   start)
     GAME=${2:?usage: WEB=<dir> tools/web.sh start <game folder> [port]}
@@ -115,5 +130,5 @@ case "${1:-}" in
     docker rm "$C" >/dev/null
     exit $rc ;;
   *)
-    sed -n '2,24p' "$0" >&2; exit 2 ;;
+    sed -n '2,26p' "$0" >&2; exit 2 ;;
 esac

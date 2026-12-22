@@ -48,6 +48,7 @@ implementation
 uses
   Math,
   {$IFDEF MSWindows} Windows, {$ENDIF}
+  {$IFDEF KMR_WEB} Forms, {$ENDIF}
   KM_Defaults;
 
 
@@ -133,6 +134,17 @@ begin
         fItems[N].RefreshRate[M] := dmDisplayFrequency;
     end;
   end;
+  {$ENDIF}
+  {$IFDEF KMR_WEB}
+  // The browser's full screen keeps the display as it is: one entry, so the options offer the
+  // full-screen box (Docs/WebPort/DESIGN.md 3.3, sys_fullscreen)
+  fCount := 1;
+  SetLength(fItems, 1);
+  fItems[0].Width := Screen.Width;
+  fItems[0].Height := Screen.Height;
+  fItems[0].RefreshRateCount := 1;
+  SetLength(fItems[0].RefreshRate, 1);
+  fItems[0].RefreshRate[0] := 60;
   {$ENDIF}
 end;
 

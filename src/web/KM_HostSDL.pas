@@ -33,10 +33,14 @@ procedure SDLHostClipboardWrite(aText: PAnsiChar; aLen: Integer);
 procedure SDLHostNotice(aKind: Integer; aText: PAnsiChar; aLen: Integer);
 procedure SDLHostOpenURL(aUrl: PAnsiChar; aLen: Integer);
 procedure SDLHostCrash(aText: PAnsiChar; aLen: Integer);
+procedure SDLHostQuestion(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer);
+procedure SDLHostLoading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer);
+procedure SDLHostFullscreen(aEnable: LongBool);
+procedure SDLHostLeaveWarning(aEnable: LongBool);
 
 implementation
 uses
-  SysUtils, dglOpenGL,
+  SysUtils, Dialogs, dglOpenGL,
   KM_SDL2, KM_WebApp, KM_SceneHarness;
 
 const
@@ -162,6 +166,69 @@ procedure SDLHostCrash(aText: PAnsiChar; aLen: Integer);
 begin
   gCrashText := Bytes(aText, aLen);
   WriteLn(StdErr, 'game crashed: ', gCrashText);
+  Flush(StdErr);
+end;
+
+
+// Questions are answered with the safest button offered, as the Dialogs stand-in answers when
+// nobody is asked, and the answer arrives before the next frame, as a page's would
+type
+  TSDLAnswer = record
+    Dialog, Answer: Integer;
+  end;
+
+var
+  gAnswers: array of TSDLAnswer;
+
+procedure SDLHostQuestion(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer);
+var
+  buttons: TMsgDlgButtons;
+  b: TMsgDlgBtn;
+  answer: TSDLAnswer;
+begin
+  buttons := [];
+  for b := Low(TMsgDlgBtn) to High(TMsgDlgBtn) do
+    if aButtons and (1 shl Ord(b)) <> 0 then
+      Include(buttons, b);
+  answer.Dialog := aDialog;
+  answer.Answer := SafestAnswer(buttons);
+  SetLength(gAnswers, Length(gAnswers) + 1);
+  gAnswers[High(gAnswers)] := answer;
+  WriteLn(StdErr, 'question ', aDialog, ': ', Bytes(aText, aLen), ' -> ', answer.Answer);
+  Flush(StdErr);
+end;
+
+
+procedure DeliverAnswers;
+var
+  pending: array of TSDLAnswer;
+  I: Integer;
+begin
+  pending := Copy(gAnswers);
+  SetLength(gAnswers, 0);
+  for I := 0 to High(pending) do
+    kmr_dialog_result(pending[I].Dialog, pending[I].Answer);
+end;
+
+
+procedure SDLHostLoading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer);
+begin
+  WriteLn(StdErr, 'loading ', aStep, '/', aTotal, ': ', Bytes(aText, aLen));
+  Flush(StdErr);
+end;
+
+
+// The window stays as it is: under Xvfb there is nothing to fill, and the scenes need their size
+procedure SDLHostFullscreen(aEnable: LongBool);
+begin
+  WriteLn(StdErr, 'full screen: ', aEnable);
+  Flush(StdErr);
+end;
+
+
+procedure SDLHostLeaveWarning(aEnable: LongBool);
+begin
+  WriteLn(StdErr, 'leave warning: ', aEnable);
   Flush(StdErr);
 end;
 
@@ -512,6 +579,7 @@ begin
     begin
       while SDL_PollEvent(@event) <> 0 do
         Dispatch(event, quit, visible);
+      DeliverAnswers;
       kmr_frame((SDL_GetPerformanceCounter - start) / freq, visible);
       Inc(frames);
       if (maxFrames > 0) and (frames = maxFrames) and (shot <> '') then

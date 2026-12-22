@@ -300,6 +300,7 @@ type
 
     function GetCurrectTickSaveCRC: Cardinal;
     procedure ReplayInconsistency(aCommand: TKMStoredGIPCommand; aMyRand: Cardinal);
+    procedure ReplayInconsistencyAnswer(aAnswer: Integer);
     procedure SaveCampaignScriptData(SaveStream: TKMemoryStream);
 
     procedure Render(aRender: TKMRender);
@@ -1151,15 +1152,26 @@ begin
   begin
     // Stop game from executing while the user views the message
     fIsPaused := True;
-    case MessageDlg(gResTexts[TX_REPLAY_FAILED], mtWarning, [mbYes, mbYesToAll, mbNo], 0) of
-      mrYes:      fIsPaused := False;
-      mrYesToAll: begin
-                    fIgnoreConsistencyCheckErrors := True;  // Ignore these errors in future while watching this replay
-                    fIsPaused := False;
-                  end;
-    else
-      gGameApp.StopGame(grError);
-    end;
+    {$IFDEF KMR_WEB}
+    // The browser cannot wait for the answer: the game stays paused until it comes
+    AskQuestion(gResTexts[TX_REPLAY_FAILED], mtWarning, [mbYes, mbYesToAll, mbNo], ReplayInconsistencyAnswer);
+    {$ELSE}
+    ReplayInconsistencyAnswer(MessageDlg(gResTexts[TX_REPLAY_FAILED], mtWarning, [mbYes, mbYesToAll, mbNo], 0));
+    {$ENDIF}
+  end;
+end;
+
+
+procedure TKMGame.ReplayInconsistencyAnswer(aAnswer: Integer);
+begin
+  case aAnswer of
+    mrYes:      fIsPaused := False;
+    mrYesToAll: begin
+                  fIgnoreConsistencyCheckErrors := True;  // Ignore these errors in future while watching this replay
+                  fIsPaused := False;
+                end;
+  else
+    gGameApp.StopGame(grError);
   end;
 end;
 

@@ -15,23 +15,30 @@
 //   move in n steps over t ms and lift: a pan, a pinch or, unmoved, a long press; synthetic touch
 //   pointer events, as Playwright only taps),
 //   {"wait": ms}, {"shot": "name"} (a screenshot <browser>-<name>.png),
-//   {"reload": true} (reloads the page in the same profile and waits for the game to start again).
-// A flow may also be an object {"viewport": [width, height], "mobile": true, "trace": true, "probes": ["lazy"],
-// "steps": [...]}: a phone-sized page with touch; trace logs the input the page sends the game;
-// probes test what the browser offers, even where the game cannot start (see below).
+//   {"reload": true} (reloads the page in the same profile and waits for the game to start again),
+//   {"eval": "!!document.fullscreenElement"} (logs the expression's value in the page),
+//   {"button": "Yes"} (clicks a button of the page's own by its label, as a question's answer),
+//   {"run": "name", "arg": value} (evaluates tests/web/flows/<name>.js, one function, with arg).
+// A flow may also be an object {"viewport": [width, height], "mobile": true, "trace": true,
+// "probes": ["lazy"], "timezone": "Europe/Berlin", "steps": [...]}: a phone-sized page with
+// touch; trace logs the input the page sends the game and what the page does for it; probes test
+// what the browser offers, even where the game cannot start (see below); timezone sets the
+// browser's. The browser's own dialogs (the leave-page question) are logged and accepted.
 // Without a flow, one screenshot <browser>.png a few seconds after the start.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, access, stat } from 'node:fs/promises';
-import { join, extname, resolve, sep } from 'node:path';
+import { join, extname, resolve, sep, dirname } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 
 const root = resolve(process.argv[2] ?? '/w/site');
 const outDir = resolve(process.argv[3] ?? '/out');
 let wanted = process.argv.slice(4);
 let flow = null;
+let flowFile = '';
 const flowAt = wanted.indexOf('--flow');
 if (flowAt >= 0) {
-  flow = JSON.parse(await readFile(wanted[flowAt + 1], 'utf8'));
+  flowFile = wanted[flowAt + 1];
+  flow = JSON.parse(await readFile(flowFile, 'utf8'));
   if (Array.isArray(flow)) flow = { steps: flow };
   wanted = wanted.filter((_, i) => i !== flowAt && i !== flowAt + 1);
 }
@@ -95,10 +102,16 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
     const [vw, vh] = flow?.viewport ?? [1024, 768];
     // Firefox takes no isMobile; touch works in all three
     const page = await browser.newPage({ viewport: { width: vw, height: vh }, hasTouch: !!flow?.mobile,
-      ...(flow?.mobile && name !== 'firefox' ? { isMobile: true } : {}) });
+      ...(flow?.mobile && name !== 'firefox' ? { isMobile: true } : {}),
+      ...(flow?.timezone ? { timezoneId: flow.timezone } : {}) });
     page.on('console', (m) => log.push(`${stamp()} console.${m.type()}: ${m.text()}`));
     page.on('pageerror', (e) => log.push(`${stamp()} page error: ${e.message}`));
     page.on('worker', (w) => w.on('console', (m) => log.push(`${stamp()} worker: ${m.text()}`)));
+    // The browser's own dialogs, as the leave-page question: logged and accepted
+    page.on('dialog', (d) => {
+      log.push(`${stamp()} browser dialog: ${d.type()}`);
+      d.accept().catch(() => {});
+    });
     await page.goto(`http://127.0.0.1:8080/${flow?.trace ? '?trace' : ''}`);
     // Started: the status line is removed. Failed: a notice of kind 2 appears
     const startedOrFailed = () => page.waitForFunction(() => {
@@ -188,6 +201,19 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
       }
       else if (step.type) await page.keyboard.type(step.type, { delay: 60 });
       else if (step.wait) await page.waitForTimeout(step.wait);
+      else if (step.eval) log.push(`${stamp()} eval ${step.eval} = ${JSON.stringify(await page.evaluate(step.eval))}`);
+      else if (step.run) {
+        // A page script beside the flows (tests/web/flows/<name>.js: one function expression)
+        const source = await readFile(join(dirname(flowFile), `${step.run}.js`), 'utf8');
+        const body = source.replace(/^\s*\/\/.*$/gm, '').trim();
+        const result = await page.evaluate(`(${body})(${JSON.stringify(step.arg ?? null)})`);
+        log.push(`${stamp()} run ${step.run} = ${JSON.stringify(result)}`);
+      }
+      else if (step.button) {
+        // A button of the page's own (a question's answer), by its label
+        await page.getByRole('button', { name: step.button, exact: true }).click({ timeout: 10000 })
+          .then(() => log.push(`${stamp()} button ${step.button} clicked`), (e) => log.push(`${stamp()} button ${step.button}: ${e.message.split('\n')[0]}`));
+      }
       else if (step.shot) {
         await page.screenshot({ path: join(outDir, `${name}-${step.shot}.png`) });
         log.push(`${stamp()} shot ${step.shot}`);

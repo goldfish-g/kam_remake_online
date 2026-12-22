@@ -76,9 +76,77 @@ function askToPersist(): void {
   );
 }
 
-window.addEventListener('keydown', (e) => {
-  if (!started || BROWSER_KEYS.has(e.code)) return;
+// --- full screen: the game's setting and the browser's state follow each other (work package
+// P5.8, sys_fullscreen and kmr_fullscreen). Browsers grant full screen only in answer to the
+// player's input, so a request the browser refuses waits for the next click or key ---
+let wantFullscreen = false;
+function enterFullscreen(): void {
+  if (!wantFullscreen || document.fullscreenElement || !document.fullscreenEnabled) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
+document.addEventListener('fullscreenchange', () => {
+  const active = !!document.fullscreenElement;
+  // Leaving by Esc or the touch bar ends the wish; entering by the touch bar makes it the setting
+  wantFullscreen = active;
+  if (TRACE) console.log('full screen', active);
+  if (started) worker.postMessage({ type: 'fullscreen', active });
+});
+
+// Each input from the player: what needs the player's own action happens then
+function playerInput(): void {
   askToPersist();
+  enterFullscreen();
+}
+
+// --- questions (sys_question): a dialog over the game, which gets no input until it is answered.
+// Buttons in the desktop's order, as TMsgDlgBtn bits with the modal result each one gives ---
+const ANSWERS: { bit: number; label: string; result: number }[] = [
+  { bit: 0, label: 'Yes', result: 6 }, { bit: 9, label: 'Yes to all', result: 10 }, { bit: 7, label: 'All', result: 8 },
+  { bit: 1, label: 'No', result: 7 }, { bit: 8, label: 'No to all', result: 9 }, { bit: 2, label: 'OK', result: 1 },
+  { bit: 5, label: 'Retry', result: 4 }, { bit: 6, label: 'Ignore', result: 5 }, { bit: 4, label: 'Abort', result: 3 },
+  { bit: 3, label: 'Cancel', result: 2 }, { bit: 11, label: 'Close', result: 11 },
+];
+let question: HTMLDivElement | null = null;
+
+function ask(dialog: number, buttons: number, text: string): void {
+  releaseAll();
+  const box = document.createElement('div');
+  box.className = 'question';
+  box.setAttribute('role', 'alertdialog');
+  box.setAttribute('aria-modal', 'true');
+  const body = document.createElement('div');
+  const p = document.createElement('p');
+  p.textContent = text;
+  const row = document.createElement('div');
+  for (const a of ANSWERS.filter((x) => buttons & (1 << x.bit))) {
+    const b = document.createElement('button');
+    b.textContent = a.label;
+    b.addEventListener('click', () => {
+      if (TRACE) console.log('answer', JSON.stringify({ dialog, answer: a.result }));
+      worker.postMessage({ type: 'dialogResult', dialog, answer: a.result });
+      box.remove();
+      question = null;
+      canvas.focus();
+    });
+    row.append(b);
+  }
+  body.append(p, row);
+  box.append(body);
+  document.body.append(box);
+  question = box;
+  (row.firstElementChild as HTMLButtonElement | null)?.focus();
+  if (TRACE) console.log('question', JSON.stringify({ dialog, buttons, text }));
+}
+
+// --- leaving (sys_leave_warning): the browser asks before closing a page with a game in progress
+const holdPage = (e: BeforeUnloadEvent) => {
+  e.preventDefault();
+  e.returnValue = '';
+};
+
+window.addEventListener('keydown', (e) => {
+  if (!started || question || BROWSER_KEYS.has(e.code)) return;
+  playerInput();
   // Ctrl+V reaches the game after the paste event has brought the text (DESIGN.md 10)
   if (e.ctrlKey && e.code === 'KeyV') {
     pasteKey = true;
@@ -96,7 +164,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  if (!started || BROWSER_KEYS.has(e.code)) return;
+  if (!started || question || BROWSER_KEYS.has(e.code)) return;
   const vk = KEY_CODES[e.code];
   e.preventDefault();
   if (e.code === 'KeyV') pasteKey = false;
@@ -162,14 +230,17 @@ if (document.fullscreenEnabled) {
   full.addEventListener('pointerdown', (e) => e.preventDefault());
   full.addEventListener('click', () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    else {
+      wantFullscreen = true;
+      enterFullscreen();
+    }
   });
   touchBar.append(full);
 }
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!started) return;
-  askToPersist();
+  playerInput();
   if (e.pointerType === 'touch') {
     // No focus change: the on-screen keyboard stays up while the player taps the game
     e.preventDefault();
@@ -301,6 +372,17 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'notice': showNotice(m.text, m.kind); break;
     case 'openUrl': window.open(m.url, '_blank', 'noopener'); break;
     case 'clipboard': writeClipboard(m.text); break;
+    case 'question': ask(m.dialog, m.buttons, m.text); break;
+    case 'fullscreen':
+      wantFullscreen = m.enable;
+      if (m.enable) enterFullscreen();
+      else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      break;
+    case 'leaveWarning':
+      if (TRACE) console.log('leave warning', m.enable);
+      if (m.enable) window.addEventListener('beforeunload', holdPage);
+      else window.removeEventListener('beforeunload', holdPage);
+      break;
     case 'crash': showNotice(`The game stopped with an error: ${m.text}`, 2); break;
     case 'stopped': showNotice(`The game has stopped: ${m.reason}.`, 0); started = false; break;
     case 'error':
