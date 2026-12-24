@@ -116,18 +116,18 @@ case "${1:-}" in
     OUT=${3:?out dir}
     shift 3
     mkdir -p "$OUT"
-    C=kmr-web-check
-    docker rm -f "$C" >/dev/null 2>&1 || true
+    # A name of its own, so that several checks can run at once
+    C=kmr-web-check-$$
+    trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
     docker create --name "$C" --init --shm-size=2g --network none --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" \
       "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1280x1024x24" node /e2e/check.mjs /w/site /out \
       ${FLOW:+--flow /e2e/flows/$FLOW.json} "$@" >/dev/null
     # Beside the Playwright the image installs in /e2e
-    tar -c --transform 's,^tests/web/,e2e/,' tests/web/check.mjs tests/web/flows | docker cp - "$C:/"
+    tar -c --transform 's,^tests/web/,e2e/,' tests/web/check.mjs tests/web/listen.mjs tests/web/flows | docker cp - "$C:/"
     site_tar "$GAME" | docker cp - "$C:/"
     rc=0
     docker start -a "$C" || rc=$?
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
-    docker rm "$C" >/dev/null
     exit $rc ;;
   *)
     sed -n '2,26p' "$0" >&2; exit 2 ;;

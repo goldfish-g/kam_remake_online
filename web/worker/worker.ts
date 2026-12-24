@@ -10,7 +10,7 @@ import type { FileStore, StoredFile } from '../wasi/persist.ts';
 import { GLBackend } from './gl.ts';
 import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
-import { MemoryAssetCache, lazyFetcher, loadAssets, syncGet } from './assets.ts';
+import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet } from './assets.ts';
 
 interface GameExports {
   memory: WebAssembly.Memory;
@@ -132,6 +132,12 @@ function audioImports(fs: MemFS): Record<string, (...a: any[]) => any> {
       const data = new Uint8Array(size);
       data.set(new Uint8Array(game!.memory.buffer, ptr >>> 0, size));
       queueAudio({ op: 'buffer', id, format, freq, data }, [data.buffer]);
+    },
+    // An OGG sound: its file, which the page has the browser decode (work package P6.2)
+    audio_buffer_encoded: (id: number, ptr: number, size: number) => {
+      const data = new Uint8Array(size);
+      data.set(new Uint8Array(game!.memory.buffer, ptr >>> 0, size));
+      queueAudio({ op: 'encoded', id, data }, [data.buffer]);
     },
     audio_source_play: (source: number, buffer: number, gain: number, x: number, y: number, z: number,
       ref: number, max: number, rolloff: number, loop: number, relative: number) =>
@@ -279,7 +285,14 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
     console.warn(`[assets] no cache, every visit fetches the game files: ${describe(e)}`);
     return new MemoryAssetCache();
   });
-  fs.fetchLazy = lazyFetcher(SITE, cache, syncGet, (t) => console.log(`[assets] ${t}`));
+  const report = (t: string) => console.log(`[assets] ${t}`);
+  const fetchNow = lazyFetcher(SITE, cache, syncGet, report);
+  const fetchBeside = besideFetcher(SITE, cache, fetch, report);
+  fs.fetchLazy = (file, path) => {
+    const data = fetchNow(file, path);
+    if (data && isSound(path)) void fetchBeside(file);
+    return data;
+  };
   const t0 = performance.now();
   const assets = await loadAssets(fs, '/kmr', SITE, cache, { status: (text) => post('status', { text }) });
   const MB = (n: number) => (n / 1048576).toFixed(1);

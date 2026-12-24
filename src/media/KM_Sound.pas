@@ -489,6 +489,9 @@ var
   oggBytesRead, oggBytesChanged: Longword;
   oggBuffer: PChar;
   {$ENDIF}
+  {$IFDEF KMR_WEB}
+  oggSamples: TALsizei;
+  {$ENDIF}
   I: Integer;
   soundId: Integer;
   W: TKMSoundData;
@@ -601,7 +604,21 @@ begin
           oggFileStream.Free;
         end;
         {$ELSE}
-        Exit; // Without the Vorbis library (the web build) the browser decodes OGG: work package P6.2
+        {$IFDEF KMR_WEB}
+        // The browser decodes OGG: the buffer takes the file as it is, and the sound's length is
+        // read from the file (Docs/WebPort/DESIGN.md 8.1)
+        alutLoadOGGFile(aFile,wavFormat,wavData,wavSize,wavFreq,oggSamples);
+        if wavData = nil then
+        begin
+          gLog.AddTime('Error loading OGG sound file "%s"', [aFile]);
+          Exit; // Ignore all errors
+        end;
+        AlBufferData(fALSounds[freeBuf].ALBuffer,wavFormat,wavData,wavSize,wavFreq);
+        alutUnloadWAV(wavFormat,wavData,wavSize,wavFreq);
+        wavSize := oggSamples; // For the duration below, which then counts one unit a sample
+        {$ELSE}
+        Exit; // Built without the Vorbis library
+        {$ENDIF}
         {$ENDIF}
       end
       else

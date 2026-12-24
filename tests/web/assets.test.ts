@@ -12,7 +12,7 @@ import { MemFS } from '../../web/wasi/vfs.ts';
 import { Wasi } from '../../web/wasi/wasi.ts';
 import { collect } from '../../web/wasi/persist.ts';
 import { classify, buildAssets } from '../../web/tools/pack.ts';
-import { MemoryAssetCache, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
+import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
 
 const text = (s: string) => new TextEncoder().encode(s);
 const str = (b: Uint8Array | undefined) => (b ? new TextDecoder().decode(b) : undefined);
@@ -207,6 +207,75 @@ test('an on-demand file that cannot be fetched fails to open, and is not taken f
     assert.equal(wasi.imports.path_open(3, 0, 1024, path.length, 0, 0n, 0n, 0, 0), 29); // EIO
     fs.mark(fs.resolve(fs.root, '/kmr/Maps/m1/m1.ogg')!);
     assert.deepEqual(collect(fs), { put: [], remove: [], bytes: 0 });
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a voice or a map sound is a sound, music and videos are not', () => {
+  assert.ok(isSound('/kmr/data/sfx/speech.eng/axeman/select1.wav'));
+  assert.ok(isSound('/kmr/Maps/m1/m1.Horn.OGG'));
+  assert.ok(!isSound('/kmr/Music/a.ogg'));
+  assert.ok(!isSound('/kmr/Campaigns/C/M1/M1.eng.mp3'));
+  assert.ok(!isSound('/kmr/data/gfx/video/KaM.avi'));
+});
+
+test('opening one voice fetches the rest of its folder, and no other folder', async () => {
+  const f = fixture();
+  try {
+    const voices = 'data/sfx/speech.eng/axeman';
+    for (const n of [1, 2, 3]) f.write(`${voices}/select${n}.wav`, `axeman ${n}`);
+    f.write('data/sfx/speech.eng/bowman/select1.wav', 'bowman 1');
+    buildAssets(f.game, f.site, 'r1');
+    const cache = new MemoryAssetCache();
+    const fs = new MemFS();
+    fs.fetchLazy = lazyFetcher(f.siteUrl, cache, f.syncStub);
+    await loadAssets(fs, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
+    fs.sealBase();
+    const at = (path: string) => {
+      const node = fs.resolve(fs.root, `/kmr/${path}`);
+      assert.ok(node && node.kind === 'file', path);
+      return node;
+    };
+    const beside = besideFetcher(f.siteUrl, cache, f.fetchStub);
+    const opened = at(`${voices}/select2.wav`);
+    f.requests.length = 0;
+    // Asked again while it is under way, as when the game opens a second voice: once is enough
+    const counts = await Promise.all([beside(opened), beside(opened)]);
+    assert.deepEqual(counts, [2, 0]);
+    assert.equal(f.requests.length, 2);
+    for (const n of [1, 3]) {
+      assert.equal(at(`${voices}/select${n}.wav`).lazy, undefined);
+      assert.equal(str(fs.readFile(`/kmr/${voices}/select${n}.wav`)), `axeman ${n}`);
+    }
+    assert.ok(opened.lazy, 'the opened file is the game\'s own fetch');
+    assert.ok(at('data/sfx/speech.eng/bowman/select1.wav').lazy);
+    assert.equal(collect(fs).put.length, 0, 'fetching is not a change to keep');
+    assert.equal(await beside(opened), 0, 'nothing is left to fetch');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a sound that arrives damaged in the background is left for the game to fetch', async () => {
+  const f = fixture();
+  try {
+    const voices = 'data/sfx/speech.eng/axeman';
+    for (const n of [1, 2]) f.write(`${voices}/select${n}.wav`, `axeman ${n}`);
+    buildAssets(f.game, f.site, 'r1');
+    const cache = new MemoryAssetCache();
+    const fs = new MemFS();
+    await loadAssets(fs, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
+    const kept = cache.items.size;
+    const reports: string[] = [];
+    const wrong = (async () => new Response('axeman ?')) as unknown as typeof fetch;
+    const opened = fs.resolve(fs.root, `/kmr/${voices}/select1.wav`);
+    assert.ok(opened && opened.kind === 'file');
+    assert.equal(await besideFetcher(f.siteUrl, cache, wrong, (t) => reports.push(t))(opened), 0);
+    const other = fs.resolve(fs.root, `/kmr/${voices}/select2.wav`);
+    assert.ok(other && other.kind === 'file' && other.lazy);
+    assert.equal(cache.items.size, kept);
+    assert.match(reports[0], /arrived damaged/);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

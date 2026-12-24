@@ -123,7 +123,7 @@ Same name as the unit they replace, so game files compile unchanged. Each provid
 | `dglOpenGL` | Every GL name the game references, as procedural variables (the game tests some with `Assigned`: `src/render/KM_RenderTerrain.pas:217-219`, `src/render/KM_Render.pas:288`); `InitOpenGL`, `ReadExtensions` | Unassigned in headless flavours; bound to the layer of section 5 otherwise |
 | `OpenAL` | The 21 functions used | Section 8 |
 | `Bass` | The 11 functions used | Section 8 |
-| `VorbisFile`, `Codec` | Nothing at run time | `KM_Sound` gets a `{$IFDEF KMR_WEB}` block that hands OGG bytes to the host instead |
+| `VorbisFile`, `Codec` | Nothing at run time | `KM_Sound` has a `{$IFDEF KMR_WEB}` block that hands the OGG file to the host instead (8.1) |
 
 Delphi library facilities that Free Pascal trunk lacks are declared where the game already keeps its Free Pascal equivalents, not in stand-ins: the `TProc` and `TFunc` families in `KM_CommonTypes` (P1.3). `TMonitor` needed nothing: its only user, `KM_WorkerThread`, is replaced.
 
@@ -338,7 +338,7 @@ As built in P5.5 (`web/wasi/persist.ts`, `web/worker/idb.ts`):
 
 ### 6.4 On-demand files
 
-Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened (T7e: a synchronous request from a worker works in Chromium, Firefox and WebKit, 2026-12-21: a 555 KB file in about 20 ms from a local server). As built (P5.6): `MemFS.addLazy` lists the file, `path_open` fetches it (`web/worker/assets.ts`, `lazyFetcher`, XMLHttpRequest) and checks its hash before the game reads it, and the bytes are kept in `kmr-assets`, so later visits have them from the start. A file that cannot be fetched fails to open (`EIO`). It is never taken for a deleted one. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos.
+Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened (T7e: a synchronous request from a worker works in Chromium, Firefox and WebKit, 2026-12-21: a 555 KB file in about 20 ms from a local server). As built (P5.6): `MemFS.addLazy` lists the file, `path_open` fetches it (`web/worker/assets.ts`, `lazyFetcher`, XMLHttpRequest) and checks its hash before the game reads it, and the bytes are kept in `kmr-assets`, so later visits have them from the start. A file that cannot be fetched fails to open (`EIO`). It is never taken for a deleted one. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos. Opening a sound has the other sounds of its folder fetched in the background (P6.2, 8.1).
 
 ---
 
@@ -433,7 +433,7 @@ procedure audio_listener(aX, aY, aZ: Single);
 - The host creates the audio context on the first click or key press. Until then, play commands are dropped.
 
 As built (P6.1; `src/web/shim/openal.pas`, `web/shell/audio.ts`):
-- **Calls.** `audio_source_play` also carries `aRelative`: a source that follows the listener plays without a panner. `audio_buffer_encoded` waits for P6.2; until then the web build skips OGG sounds (`KM_Sound`, under `NO_OGG_SOUND`).
+- **Calls.** `audio_source_play` also carries `aRelative`: a source that follows the listener plays without a panner.
 - **Samples cross once.** `KM_Sound` uploads a sound's samples on every play. The stand-in knows them again by an FNV-1a hash of their bytes, size, rate and format, and the page keeps each sound it was sent.
 - **Delay.** A play is posted at once with the commands before it, the rest at the end of the worker's task. The first version batched everything per task: the click that starts a mission played its sound only after the mission had loaded, up to 2.1 s late. Each play carries its moment in time both threads share, and the page measures the delay (`kmrAudio.engine.stats()`). In Chromium with music playing: 3–5 ms on average, 16 ms at most; without music, 0.1 ms.
 - **Audio context** at 44.1 kHz (8.2), created on the player's first input; on touch, the release starts it.
@@ -442,7 +442,21 @@ As built (P6.1; `src/web/shim/openal.pas`, `web/shell/audio.ts`):
   - east pans right, west left, straight below is centred;
   - 32 sources at once give 32 times the level;
   - gain changes, stops and loops behave.
-- **Checked live** in Chromium only. In the test container Firefox's audio context never starts, neither with its null-output setting, an ALSA null device, nor autoplay allowed: there is no sound server. A PulseAudio null sink in the browser image would cover it, for T7c.
+- **Checked live** in Chromium, and with P6.2 in Firefox too: its audio context needs a sound server, which the test image now has.
+
+As built (P6.2; the same files, and `web/worker/assets.ts`):
+- **OGG sounds** cross once, as their file. `KM_Sound` keeps `NO_OGG_SOUND` and has a `KMR_WEB` block that calls two things of the stand-in: `alutLoadOGGFile`, which returns the file, its sample rate and its length in samples, and `alBufferData` with OpenAL's own format number for a whole Vorbis file (`AL_FORMAT_VORBIS_EXT`).
+- **Length.** For all 69 OGG files of the release it equals ffprobe's to the sample, and what Chromium, Firefox and WebKit decode to within half a millisecond.
+- **Decoding** (`decodeAudioData`) starts at a sound's first play, so that play is later by the time it takes: up to 0.24 s for the map played in the test container, about a second at most for any file of the release (the longest lasts 131 s). Stops, gain and position changes reach a play that is waiting. A browser that cannot decode a file plays nothing and says so once in the console.
+- **Loudness as OpenAL has it** (`levelOf`), measured against OpenAL Soft and read in its source:
+  - a stereo sound has neither distance nor direction, wherever it is placed; most of the release's OGG files are stereo;
+  - gain times distance is held at 1 (`AL_MAX_GAIN`). Scripts ask for gains up to 4 so that a placed sound carries;
+  - a mono sound that follows the listener (clicks, voices) plays at √½ on each side, as one straight ahead. P6.1 played these 3 dB too loud against the sounds of the map.
+
+  The distance is therefore computed by the page, and the panner gives the direction alone.
+- **Sounds on demand.** Speech and map sounds are fetched when the game opens them (6.4), which holds the game up for the fetch. The first one opened in a folder has the others of that folder fetched in the background, so this happens once for a unit type or a map, not at every new word. Music is left out.
+- **WAV files of unknown length.** A program that writes WAV to a pipe puts $FFFFFFFF as the length of the samples. P6.1's reader never came back from such a file; it now takes what the file holds. No file of the release is like that.
+- **Checked by listening.** The browser image runs PulseAudio with a silent device; `check.mjs` records what a browser plays and `listen.mjs` finds tones and known files in it (`FLOW=sound-map`, `voices`, `release-map`; WORK.md P6.2).
 
 ### 8.2 Music
 
@@ -555,3 +569,4 @@ Measured in T1 (`trials/T1.md` has the full table). These are properties of the 
 - **A trap ends the current export, not the module.** The export wrapper of 3.1 rule 7 cannot see it; the host does, as a runtime error. The host treats any trap as a crash: it reports it and stops the frame driver.
 - **Threads never start.** Creating a thread raises nothing and its `Execute` never runs. The game's background jobs therefore run on the main thread (sections 1.4 and 4).
 - **`Extended` is 64-bit**, as in 64-bit Delphi and unlike 32-bit Delphi and x86-64 Linux.
+- **Mono OGG sounds have their true length.** The desktop game takes every OGG for stereo (`KM_Sound`, `ov_pcm_total * 4`), so it counts a mono one as playing for twice its length, the second half silent. The web build reads the length from the file.

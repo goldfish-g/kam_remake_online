@@ -1,0 +1,20 @@
+// A scripted map's own sounds, one after another, each a tone of its own pitch, so that a recording
+// of what the browser plays shows which sound came when, from which side and how loud (work package
+// P6.2). tests/web/sound-map.sh makes the map; tests/web/flows/sound-map.json plays it.
+// The view starts at 50,50; ten ticks are a second.
+var
+  gLoop: Integer;
+
+procedure OnTick;
+begin
+  case States.GameTime of
+    20:  Actions.PlayOGG(-1, 'Follow', 0.8);                                  // 700 Hz, mono, both sides
+    40:  Actions.PlayOGGAtLocation(-1, 'Placed', 1, 32, 58, 50);              // 900 Hz, mono, from the right
+    60:  Actions.PlayOGGAtLocation(-1, 'Placed', 1, 32, 42, 50);              // 900 Hz, mono, from the left
+    80:  Actions.PlayOGGAtLocation(-1, 'Stereo', 3, 32, 58, 50);              // 1200 Hz, in the left channel only
+    100: gLoop := Actions.PlayOGGLooped(-1, 'Loop', 0.8);                     // 1500 Hz, half a second, round and round
+    130: Actions.StopLoopedOGG(gLoop);
+    150: Actions.PlayWAVAtLocation(-1, 'Wave', 1, 32, 58, 50);                // 2100 Hz, a WAV file
+    170: Actions.PlayOGGFadeMusic(-1, 'Fade', 0.8);                           // 1800 Hz, three seconds, music away
+  end;
+end;

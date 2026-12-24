@@ -1,0 +1,11 @@
+{
+  "trace": true, "record": true, "voices": "/speech\\.\\w+/\\w+/(select|send)\\d+\\.wav$",
+  "steps": [
+    {"click": [512, 354]}, {"wait": 1000}, {"click": [512, 394]}, {"wait": 6000}, {"shot": "before"},
+    {"eval": "kmrAudio.music.stats().forEach((s) => kmrAudio.music.apply({ op: 'musicGain', stream: s.stream, gain: 0 }))"},
+    {"click": [518, 295]}, {"wait": 2500}, {"shot": "selected"},
+    {"click": [400, 600], "button": "right"}, {"wait": 2500},
+    {"click": [600, 540]}, {"wait": 2500}, {"click": [720, 310]}, {"wait": 2500},
+    {"eval": "kmrAudio.engine.stats()"}
+  ]
+}

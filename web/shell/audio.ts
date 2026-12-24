@@ -1,15 +1,17 @@
 // The page's audio engine (Docs/WebPort/DESIGN.md 8.1; work package P6.1). The game's OpenAL
 // stand-in (src/web/shim/openal.pas) sends what it would have asked of OpenAL: sounds' samples
-// once each, then plays, stops, gain and position changes, and the listener. This plays them
-// through Web Audio with the game's own model: a source the game places goes through a panner
-// with OpenAL's linear clamped distance model and the game's distances; a source that follows
-// the listener plays without one. Workers have no audio output, so this runs on the page.
+// once each, then plays, stops, gain and position changes, and the listener. An OGG sound of a
+// scripted map arrives as its file, which the browser decodes (work package P6.2). This plays them
+// through Web Audio as OpenAL does (levelOf): a mono source the game places is quieter with
+// distance and comes from its side; a source that follows the listener, and any stereo sound, has
+// neither distance nor direction. Workers have no audio output, so this runs on the page.
 //
 // Browsers start audio only after the player's own input: until start() has been called on one,
 // sounds are kept and plays are dropped, as a sound that would have finished by then.
 
 export type AudioOp =
   | { op: 'buffer'; id: number; format: number; freq: number; data: Uint8Array }
+  | { op: 'encoded'; id: number; data: Uint8Array }
   | {
       op: 'play'; source: number; buffer: number; gain: number; x: number; y: number; z: number;
       ref: number; max: number; rolloff: number; loop: boolean; relative: boolean; sent: number;
@@ -39,17 +41,50 @@ export function toChannels(format: number, data: Uint8Array): Float32Array[] {
   return out;
 }
 
-interface Sound { format: number; freq: number; data: Uint8Array; decoded?: AudioBuffer }
-interface Playing { node: AudioBufferSourceNode; gain: GainNode; panner?: PannerNode }
+export type PlayOp = Extract<AudioOp, { op: 'play' }>;
+
+/**
+ * How loud a source plays, as OpenAL computes it: its gain, for a placed mono sound times the
+ * linear clamped distance model (AL_LINEAR_DISTANCE_CLAMPED), then held between 0 and 1. That last
+ * step is OpenAL's AL_MAX_GAIN, which the game leaves at its default: scripts ask for gains up to
+ * 4 so that placed sounds carry, not so that they overdrive the speakers. A mono sound that
+ * follows the listener is one straight ahead: both sides share its power, as the panner has a
+ * placed one do, so that clicks and voices keep their balance with the sounds of the map.
+ */
+export function levelOf(s: PlayOp, channels: number, listener: { x: number; y: number; z: number }): number {
+  let level = s.gain;
+  if (!s.relative && channels === 1 && s.max > s.ref) {
+    const distance = Math.hypot(s.x - listener.x, s.y - listener.y, s.z - listener.z);
+    const beyond = Math.min(Math.max(distance, s.ref), s.max) - s.ref;
+    level *= Math.max(0, 1 - (s.rolloff * beyond) / (s.max - s.ref));
+  }
+  level = Math.min(Math.max(level, 0), 1);
+  return s.relative && channels === 1 ? level * Math.SQRT1_2 : level;
+}
+
+// A sound's samples or its OGG file, until they are decoded at its first play
+interface Sound {
+  pcm?: { format: number; freq: number; data: Uint8Array };
+  ogg?: Uint8Array;
+  decoded?: AudioBuffer;
+  failed?: boolean; // this browser cannot decode it
+}
+interface Playing { op: PlayOp; channels: number; node: AudioBufferSourceNode; gain: GainNode; panner?: PannerNode }
+
+// An OfflineAudioContext (tests) always runs; Node, for the unit tests, has neither kind
+const runs = (ctx: BaseAudioContext): boolean =>
+  typeof AudioContext === 'undefined' || !(ctx instanceof AudioContext) || ctx.state === 'running';
 
 export class AudioEngine {
   ctx: BaseAudioContext | undefined;
   private out: GainNode | undefined;
   private sounds = new Map<number, Sound>();
   private playing = new Map<number, Playing>();
+  private waiting = new Map<number, PlayOp>(); // plays whose OGG sound is being decoded
+  private decoding = new Map<number, Promise<void>>(); // by sound
   private listener = { x: 0, y: 0, z: 0 };
   /** For trial T7 item c: plays started, dropped (no audio yet), and the delay from the worker. */
-  counts = { played: 0, dropped: 0, delayTotal: 0, delayMax: 0, maxPlaying: 0 };
+  counts = { played: 0, dropped: 0, delayTotal: 0, delayMax: 0, maxPlaying: 0, undecodable: 0 };
 
   /** On the player's input: makes the audio context, or resumes it (on touch, Chrome allows it on release). */
   start(): void {
@@ -77,7 +112,10 @@ export class AudioEngine {
   apply(op: AudioOp, now = performance.timeOrigin + performance.now()): void {
     switch (op.op) {
       case 'buffer':
-        this.sounds.set(op.id, { format: op.format, freq: op.freq, data: op.data });
+        this.sounds.set(op.id, { pcm: { format: op.format, freq: op.freq, data: op.data } });
+        break;
+      case 'encoded':
+        this.sounds.set(op.id, { ogg: op.data });
         break;
       case 'play':
         this.play(op, now);
@@ -85,14 +123,17 @@ export class AudioEngine {
       case 'stop':
         this.stop(op.source);
         break;
-      case 'gain': {
-        const p = this.playing.get(op.source);
-        if (p) p.gain.gain.value = op.gain;
-        break;
-      }
+      case 'gain':
       case 'position': {
-        const p = this.playing.get(op.source)?.panner;
-        if (p) place(p, op.x, op.y, op.z);
+        const waiting = this.waiting.get(op.source);
+        const p = this.playing.get(op.source);
+        const { op: _, ...change } = op;
+        if (waiting) Object.assign(waiting, change);
+        if (p) {
+          Object.assign(p.op, change);
+          if (p.panner) place(p.panner, p.op.x, p.op.y, p.op.z);
+          p.gain.gain.value = levelOf(p.op, p.channels, this.listener);
+        }
         break;
       }
       case 'listener':
@@ -112,45 +153,89 @@ export class AudioEngine {
       l.positionY.value = y;
       l.positionZ.value = z;
     } else l.setPosition(x, y, z);
+    for (const p of this.playing.values()) if (p.panner) p.gain.gain.value = levelOf(p.op, p.channels, this.listener);
   }
 
-  private decode(s: Sound): AudioBuffer {
-    const channels = toChannels(s.format, s.data);
-    const buffer = this.ctx!.createBuffer(channels.length, Math.max(channels[0].length, 1), s.freq);
+  private fromPcm(ctx: BaseAudioContext, { format, freq, data }: NonNullable<Sound['pcm']>): AudioBuffer {
+    const channels = toChannels(format, data);
+    const buffer = ctx.createBuffer(channels.length, Math.max(channels[0].length, 1), freq);
     channels.forEach((c, i) => buffer.copyToChannel(c, i));
     return buffer;
   }
 
-  private play(op: Extract<AudioOp, { op: 'play' }>, now: number): void {
+  // Has the browser decode an OGG sound, then starts the plays that wait for it: later by the
+  // decoding, at the sound's first play only. A browser that cannot decode it says so once
+  private decodeOgg(ctx: BaseAudioContext, id: number, sound: Sound): void {
+    if (this.decoding.has(id)) return;
+    const file = sound.ogg!;
+    const plays = () => [...this.waiting.values()].filter((op) => op.buffer === id);
+    const work = ctx.decodeAudioData(file.slice().buffer).then(
+      (buffer) => {
+        sound.decoded = buffer;
+        sound.ogg = undefined;
+        for (const op of plays()) {
+          this.waiting.delete(op.source);
+          this.begin(ctx, op, buffer, performance.timeOrigin + performance.now());
+        }
+      },
+      (e) => {
+        sound.failed = true;
+        sound.ogg = undefined;
+        this.counts.undecodable++;
+        for (const op of plays()) {
+          this.waiting.delete(op.source);
+          this.counts.dropped++;
+        }
+        console.warn(`[audio] this browser cannot decode an OGG sound of ${file.length} bytes: ${e}`);
+      },
+    ).finally(() => this.decoding.delete(id));
+    this.decoding.set(id, work);
+  }
+
+  /** When every OGG sound now being decoded has been, and what waited for it has started (tests). */
+  async settled(): Promise<void> {
+    await Promise.all(this.decoding.values());
+  }
+
+  private play(op: PlayOp, now: number): void {
     const ctx = this.ctx;
     const sound = this.sounds.get(op.buffer);
     this.stop(op.source);
-    if (!ctx || !this.out || !sound || (ctx instanceof AudioContext && ctx.state !== 'running')) {
+    if (!ctx || !this.out || !sound || sound.failed || !runs(ctx)) {
       this.counts.dropped++;
       return;
     }
-    sound.decoded ??= this.decode(sound);
-    const node = ctx.createBufferSource();
-    node.buffer = sound.decoded;
-    node.loop = op.loop;
-    const gain = ctx.createGain();
-    gain.gain.value = op.gain;
-    let panner: PannerNode | undefined;
-    if (op.relative) node.connect(gain);
+    if (sound.pcm) {
+      sound.decoded = this.fromPcm(ctx, sound.pcm);
+      sound.pcm = undefined;
+    }
+    if (sound.decoded) this.begin(ctx, op, sound.decoded, now);
     else {
-      // OpenAL's AL_LINEAR_DISTANCE_CLAMPED is Web Audio's linear model with the same three values
+      this.waiting.set(op.source, { ...op });
+      this.decodeOgg(ctx, op.buffer, sound);
+    }
+  }
+
+  private begin(ctx: BaseAudioContext, op: PlayOp, buffer: AudioBuffer, now: number): void {
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.loop = op.loop;
+    const channels = buffer.numberOfChannels;
+    const gain = ctx.createGain();
+    gain.gain.value = levelOf(op, channels, this.listener);
+    let panner: PannerNode | undefined;
+    if (op.relative || channels > 1) node.connect(gain);
+    else {
+      // For the direction alone: the distance is in the gain
       panner = ctx.createPanner();
       panner.panningModel = 'equalpower';
-      panner.distanceModel = 'linear';
-      panner.refDistance = op.ref;
-      panner.maxDistance = Math.max(op.max, op.ref + 1e-3);
-      panner.rolloffFactor = Math.min(Math.max(op.rolloff, 0), 1);
+      panner.rolloffFactor = 0;
       place(panner, op.x, op.y, op.z);
       node.connect(panner);
       panner.connect(gain);
     }
-    gain.connect(this.out);
-    const entry = { node, gain, panner };
+    gain.connect(this.out!);
+    const entry = { op: { ...op }, channels, node, gain, panner };
     node.onended = () => {
       if (this.playing.get(op.source) === entry) this.playing.delete(op.source);
       gain.disconnect();
@@ -165,6 +250,7 @@ export class AudioEngine {
   }
 
   private stop(source: number): void {
+    this.waiting.delete(source);
     const p = this.playing.get(source);
     if (!p) return;
     this.playing.delete(source);
@@ -177,7 +263,7 @@ export class AudioEngine {
     return {
       state: (this.ctx as AudioContext | undefined)?.state ?? 'none',
       sounds: this.sounds.size, playing: this.playing.size,
-      played: c.played, dropped: c.dropped, maxPlaying: c.maxPlaying,
+      played: c.played, dropped: c.dropped, undecodable: c.undecodable, maxPlaying: c.maxPlaying,
       delayAvgMs: c.played ? +(c.delayTotal / c.played).toFixed(2) : 0, delayMaxMs: +c.delayMax.toFixed(2),
     };
   }

@@ -1,0 +1,11 @@
+{
+  "trace": true, "record": true, "voices": "Citadel of Darkness/.*\\.(ogg|wav)$",
+  "steps": [
+    {"click": [512, 354]}, {"wait": 1000}, {"click": [512, 514]}, {"wait": 1500},
+    {"click": [543, 75]}, {"wait": 700},
+    {"click": [750, 199]}, {"wait": 500}, {"shot": "map-chosen"}, {"click": [380, 709]}, {"wait": 6000},
+    {"eval": "kmrAudio.music.stats().forEach((s) => kmrAudio.music.apply({ op: 'musicGain', stream: s.stream, gain: 0 }))"},
+    {"key": "F7"}, {"click": [167, 31]}, {"wait": 28000}, {"shot": "lake"},
+    {"eval": "kmrAudio.engine.stats()"}
+  ]
+}

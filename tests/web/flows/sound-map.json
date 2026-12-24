@@ -1,0 +1,8 @@
+{
+  "trace": true, "record": true, "tones": [440, 700, 900, 1200, 1500, 1800, 2100],
+  "steps": [
+    {"click": [512, 354]}, {"wait": 1000}, {"click": [512, 514]}, {"wait": 1500},
+    {"click": [543, 105]}, {"wait": 700},
+    {"click": [750, 199]}, {"wait": 500}, {"shot": "map-chosen"}, {"click": [380, 709]}, {"wait": 27000}, {"shot": "mission"}
+  ]
+}

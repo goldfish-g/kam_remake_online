@@ -157,3 +157,52 @@ export function lazyFetcher(
     return data;
   };
 }
+
+/** A sound of the game: a unit's voice, a notification, a sound of a scripted map; music is not one. */
+export const isSound = (path: string): boolean => /\.(wav|ogg)$/i.test(path) && !/(^|\/)music\//i.test(path);
+
+/**
+ * Fetches the other on-demand sounds of a folder in the background, one after another, once the
+ * game has opened one of them: a unit's other voices, a map's other sounds. Opening a file holds
+ * the game up for as long as the fetch takes (lazyFetcher); this way it happens once for a unit
+ * or a map, not at every new word. Resolves to the number fetched; a folder under way is left.
+ */
+export function besideFetcher(
+  site: URL,
+  cache: AssetCache,
+  get: typeof fetch = fetch,
+  report: (text: string) => void = () => {},
+): (file: VFile) => Promise<number> {
+  const underWay = new Set<object>();
+  return async (file) => {
+    const dir = file.parent;
+    if (!dir || underWay.has(dir)) return 0;
+    underWay.add(dir);
+    let fetched = 0;
+    let bytes = 0;
+    try {
+      for (const node of [...dir.children.values()]) {
+        // The game may have opened it meanwhile, or changed or deleted it
+        if (node.kind !== 'file' || node === file || !node.lazy || !isSound(node.name)) continue;
+        const want = node.lazy;
+        const r = await get(new URL(`assets/${want.sha256}`, site), { cache: 'no-store' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = new Uint8Array(await r.arrayBuffer());
+        if (data.length !== want.size || (await hashOf(data)) !== want.sha256) throw new Error(`${node.name} arrived damaged`);
+        cache.put(want.sha256, data).catch(() => {});
+        fetched++;
+        bytes += data.length;
+        if (node.lazy !== want) continue;
+        node.data = data;
+        node.lazy = undefined;
+      }
+    } catch (e) {
+      // Offline, or the server refused: each file is still fetched when the game opens it
+      report(`sounds beside ${file.name}: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      underWay.delete(dir);
+    }
+    if (fetched > 0) report(`fetched ${fetched} more sounds beside ${file.name} (${(bytes / 1024).toFixed(0)} KB)`);
+    return fetched;
+  };
+}

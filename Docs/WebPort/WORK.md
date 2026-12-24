@@ -356,7 +356,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 **P5.9 Browser test harness** — groundwork exists: `tools/browsers.sh` runs a page headless in Chromium, Firefox and WebKit through Playwright in Docker and collects its report (built for T1); first version 2026-12-20
 - Does: Playwright runs that boot the game, drive the scene harness, capture frames and compare them with the `sdl-layer` images.
-- State: `tools/web.sh check` serves the site inside `kmr-browsers` and opens it in Chromium (headless, SwiftShader), Firefox (a window under Xvfb: headless Firefox has no WebGL there) and WebKit, keeps screenshots and console output, and plays a flow of clicks and keys (`tests/web/flows/`). Playwright's WebKit offers no WebGL in a worker in any mode (Safari does from version 17), so it stops at start-up: covering WebKit needs either a way to run the game on the page's own thread or a real Safari. Flows can also drag with any mouse button, touch with several fingers (synthetic touch pointer events, as Playwright only taps), and turn on the input trace.
+- State: `tools/web.sh check` serves the site inside `kmr-browsers` and opens it in Chromium (headless, SwiftShader), Firefox (a window under Xvfb: headless Firefox has no WebGL there) and WebKit, keeps screenshots and console output, and plays a flow of clicks and keys (`tests/web/flows/`). Playwright's WebKit offers no WebGL in a worker in any mode (Safari does from version 17), so it stops at start-up: covering WebKit needs either a way to run the game on the page's own thread or a real Safari. Flows can also drag with any mouse button, touch with several fingers (synthetic touch pointer events, as Playwright only taps), and turn on the input trace. Since P6.2 they can record what the browser plays and find tones and known sound files in it.
 
 **P5.10 T7 and G2**
 - Does: sub-checks a to g of T7.
@@ -372,10 +372,20 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 - State: §8.1 as built.
   - Built: the stand-in `src/web/shim/openal.pas` and the page's `web/shell/audio.ts`; the worker sends plays at once; WAV files are read in the stand-in.
   - Tests: `tests/web/audio.test.ts` (sample formats). `FLOW=audio` gives, offline in Chromium and Firefox, OpenAL's distance gains to three decimals, panning both ways and 32 sources at once; live in Chromium, every sound played, with a delay of 0.1 ms without music and 3–5 ms with it.
-  - Firefox's live audio could not run in the test container (no sound server); for T7c.
-  - OGG sounds are skipped until P6.2.
+  - Firefox's live audio could not run in the test container (no sound server); covered since P6.2.
+  - Changed in P6.2: stereo sounds have no distance, no sound exceeds a level of 1, and clicks and voices are 3 dB quieter, all as OpenAL has it (§8.1).
 
-**P6.2 OGG and speech** — encoded buffers decoded by the host; duration read from the container; speech fetched on demand. Done when: a scripted map's custom sounds and unit speech play in all three browsers, or the Safari fallback of D12 is scheduled.
+**P6.2 OGG and speech** — encoded buffers decoded by the host; duration read from the container; speech fetched on demand. Done when: a scripted map's custom sounds and unit speech play in all three browsers, or the Safari fallback of D12 is scheduled. — done 2026-12-24
+- State: §8.1 as built (P6.2).
+  - Built: `alutLoadOGGFile` and the encoded buffer format in `src/web/shim/openal.pas`, a block in `KM_Sound`, decoding and OpenAL's loudness rules in `web/shell/audio.ts`, background fetching of a folder's other sounds in `web/worker/assets.ts`.
+  - Checks play the game and record the browser's sound output (`tests/web/check.mjs` with `record`, `tests/web/listen.mjs`). `tests/web/sound-map.sh` makes the small game folder they use. In Chromium and Firefox:
+    - `FLOW=sound-map`: a map with our own script and tones. Each scripted sound is heard when, as loud, and on the side it should be: following the listener, placed left and right, stereo, looped until stopped, from a WAV file, and with the music faded for it.
+    - `FLOW=voices`: units selected and sent somewhere answer with their own voices. The files are found in the recording with a match of 0.995 to 1; the best wrong file reaches 0.35.
+    - `FLOW=release-map`: the ducks of the release's Citadel of Darkness, OGG files, match 0.97 to 1; the best wrong file 0.05. A placed script sound is heard only where the map is explored, a rule of the game (`KM_ScriptSound`).
+  - WebKit cannot start the game in the test container (P5.9), so there the page's part alone is checked (`FLOW=sound-probes`): it decodes all 69 OGG files of the release, and the engine plays the tones at the same levels as in the other two.
+  - Tests: `tests/web/audio.test.ts` and `assets.test.ts` (54 cases in the suite). `tests/fpc/t_sound_files.lpr` reads rate and length of all 69 OGG files and 117 WAV files as ffprobe does, and comes back from 74,400 damaged versions of them. All flavours build, and two headless fixtures agree with native.
+  - The Safari fallback of D12 is scheduled in P8.1.
+  - Not checked: Apple's Safari, and by ear.
 
 **P6.3 Music** — the `Bass` stand-in and audio elements (§8.2). Done when: menu and in-game tracks play, fade under briefings, and advance at track end. — done 2026-12-22
 - State: §8.2 as built.
@@ -429,7 +439,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 ## P8. Hardening and release
 
-**P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions. Safari's engine is covered by WebKit on Linux (`tools/browsers.sh`); the owner has no Mac, so a run in Apple's Safari needs a remote-browser service.
+**P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions. Safari's engine is covered by WebKit on Linux (`tools/browsers.sh`); the owner has no Mac, so a run in Apple's Safari needs a remote-browser service. That run also decides D12's fallback: Safari decodes Ogg Vorbis from version 18.4, but only on macOS 15.4 and iOS 18.4 or later, so Safari 18.4 on an older macOS may lack scripted maps' OGG sounds. If it does, add a small Vorbis decoder for it, as for MP2 (§8.2), or list the gap.
 
 **P8.2 Size and load** — compressed delivery, pack tuning from real measurements, `wasm-opt` in the release build.
 

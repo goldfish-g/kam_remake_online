@@ -11,6 +11,8 @@ unit OpenAL;
   "audio" imports below:
   - a buffer's samples cross once: KM_Sound uploads a sound's samples on every play, so they are
     known again by a hash of their bytes and the page keeps the sound it was sent;
+  - an OGG sound of a scripted map crosses as its file, which the browser decodes (work package
+    P6.2): a buffer takes one as AL_FORMAT_VORBIS_EXT, and its length is read from the file here;
   - play carries everything the page needs to start a source; gain, position and listener
     changes follow as they happen.
 
@@ -66,6 +68,8 @@ const
   AL_FORMAT_MONO16 = $1101;
   AL_FORMAT_STEREO8 = $1102;
   AL_FORMAT_STEREO16 = $1103;
+  // A whole Ogg Vorbis file as a buffer's data (OpenAL's AL_EXT_vorbis extension)
+  AL_FORMAT_VORBIS_EXT = $10003;
   AL_LINEAR_DISTANCE_CLAMPED = $D004;
 
   ALC_FALSE = 0;
@@ -99,6 +103,9 @@ function alcOpenDevice(deviceName: PALCuByte): TALCdevice;
 procedure alutExit;
 procedure alutLoadWAVFile(fname: string; var format: TALenum; var data: TALvoid; var size: TALsizei; var freq: TALsizei; var loop: TALint);
 procedure alutUnloadWAV(format: TALenum; data: TALvoid; size: TALsizei; freq: TALsizei);
+// Not in ALUT: an OGG file, for alBufferData as it is, with its sample rate and its length in
+// samples. alutUnloadWAV frees it
+procedure alutLoadOGGFile(fname: string; var format: TALenum; var data: TALvoid; var size: TALsizei; var freq: TALsizei; var samples: TALsizei);
 
 implementation
 uses
@@ -111,6 +118,7 @@ uses
 // --- the page's audio engine (web/shell/audio.ts) ---
 {$IFDEF KMR_SILENT}
 procedure audio_buffer_pcm(aBuffer, aFormat, aFrequency: Integer; aData: Pointer; aSize: Integer); begin end;
+procedure audio_buffer_encoded(aBuffer: Integer; aData: Pointer; aSize: Integer); begin end;
 procedure audio_source_play(aSource, aBuffer: Integer; aGain, aX, aY, aZ, aRefDist, aMaxDist, aRolloff: Single;
   aLooping, aRelative: LongBool); begin end;
 procedure audio_source_stop(aSource: Integer); begin end;
@@ -120,6 +128,8 @@ procedure audio_listener(aX, aY, aZ: Single); begin end;
 {$ELSE}
 // A sound's samples, as AL_FORMAT_*: aBuffer is the page's number for them, kept for good
 procedure audio_buffer_pcm(aBuffer, aFormat, aFrequency: Integer; aData: Pointer; aSize: Integer); external 'audio' name 'audio_buffer_pcm';
+// The same for an OGG file, which the browser decodes
+procedure audio_buffer_encoded(aBuffer: Integer; aData: Pointer; aSize: Integer); external 'audio' name 'audio_buffer_encoded';
 // Starts a source (stopping what it played): its sound, gain, position, linear clamped distance
 // model, and whether it follows the listener (no distance, no direction)
 procedure audio_source_play(aSource, aBuffer: Integer; aGain, aX, aY, aZ, aRefDist, aMaxDist, aRolloff: Single;
@@ -193,17 +203,77 @@ begin
 end;
 
 
+function U16(data: PByte): Word; inline;
+begin
+  Result := data[0] or (data[1] shl 8);
+end;
+
+
+function U32(data: PByte): Cardinal; inline;
+begin
+  Result := data[0] or (data[1] shl 8) or (data[2] shl 16) or (Cardinal(data[3]) shl 24);
+end;
+
+
+// What an Ogg Vorbis file says of itself, with nothing decoded: the sample rate, from the header
+// in its first page, and the length in samples, the position at which its last page ends
+function OggVorbisInfo(data: PByte; size: Cardinal; out rate, samples: Cardinal): Boolean;
+const
+  PAGE_HEADER = 27; // then one byte for each segment of the page
+  VORBIS_HEADER = 30;
+var
+  at, stream: Cardinal;
+
+  function IsPage(aAt: Cardinal): Boolean;
+  begin
+    Result := (data[aAt] = Ord('O')) and (data[aAt + 1] = Ord('g')) and (data[aAt + 2] = Ord('g')) and (data[aAt + 3] = Ord('S'))
+              and (data[aAt + 4] = 0);
+  end;
+
+begin
+  Result := False;
+  rate := 0;
+  samples := 0;
+  if (size < PAGE_HEADER + 1 + VORBIS_HEADER) or not IsPage(0) then Exit;
+  stream := U32(@data[14]);
+
+  // #1'vorbis', version (4 bytes), channels (1), sample rate (4)
+  at := PAGE_HEADER + data[26];
+  if (at + VORBIS_HEADER > size) or (data[at] <> 1) or (data[at + 1] <> Ord('v')) or (data[at + 2] <> Ord('o'))
+    or (data[at + 3] <> Ord('r')) or (data[at + 4] <> Ord('b')) or (data[at + 5] <> Ord('i')) or (data[at + 6] <> Ord('s')) then
+    Exit;
+  rate := U32(@data[at + 12]);
+  if rate = 0 then Exit;
+
+  // The last page of the stream with a position: 8 bytes, all ones where no packet ends in the page
+  for at := size - PAGE_HEADER downto 1 do
+    if (data[at] = Ord('O')) and IsPage(at) and (U32(@data[at + 14]) = stream) and (U32(@data[at + 10]) = 0) then
+    begin
+      samples := U32(@data[at + 6]);
+      Break;
+    end;
+  Result := samples > 0;
+end;
+
+
 procedure alBufferData(buffer: TALuint; format: TALenum; data: Pointer; size, freq: TALsizei);
 var
   I: Integer;
   hash: Cardinal;
   known: TKnownSound;
+  rate, samples: Cardinal;
 begin
   if (buffer = 0) or (buffer > Cardinal(Length(gBuffers))) then Exit;
   gBuffers[buffer - 1].Sound := 0;
   gBuffers[buffer - 1].LengthMs := 0;
   if (data = nil) or (size = 0) or (freq = 0) then Exit;
-  gBuffers[buffer - 1].LengthMs := (QWord(size) div BytesPerFrame(format)) * 1000 div freq;
+  if format = AL_FORMAT_VORBIS_EXT then
+  begin
+    if not OggVorbisInfo(data, size, rate, samples) then Exit;
+    gBuffers[buffer - 1].LengthMs := QWord(samples) * 1000 div rate;
+  end
+  else
+    gBuffers[buffer - 1].LengthMs := (QWord(size) div BytesPerFrame(format)) * 1000 div freq;
 
   hash := HashOf(data, size);
   for I := 0 to High(gKnown) do
@@ -221,7 +291,10 @@ begin
   SetLength(gKnown, Length(gKnown) + 1);
   gKnown[High(gKnown)] := known;
   gBuffers[buffer - 1].Sound := known.Sound;
-  audio_buffer_pcm(known.Sound, format, freq, data, size);
+  if format = AL_FORMAT_VORBIS_EXT then
+    audio_buffer_encoded(known.Sound, data, size)
+  else
+    audio_buffer_pcm(known.Sound, format, freq, data, size);
 end;
 
 
@@ -434,27 +507,30 @@ end;
 procedure alutExit; begin end;
 
 
+function FileBytes(const fname: string): TBytes;
+var
+  fs: TFileStream;
+begin
+  fs := TFileStream.Create(fname, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(Result, fs.Size);
+    if fs.Size > 0 then
+      fs.ReadBuffer(Result[0], fs.Size);
+  finally
+    fs.Free;
+  end;
+end;
+
+
 // A RIFF WAVE file's samples (the "fmt " and "data" chunks of PCM); a file that is not one
 // gives no data, and KM_Sound then plays nothing
 procedure alutLoadWAVFile(fname: string; var format: TALenum; var data: TALvoid; var size: TALsizei; var freq: TALsizei; var loop: TALint);
 var
   bytes: TBytes;
-  fs: TFileStream;
   at, chunk: Cardinal;
   id: AnsiString;
   channels, bits: Word;
   dataAt, dataSize, rate: Cardinal;
-
-  function U32(aAt: Cardinal): Cardinal;
-  begin
-    Result := bytes[aAt] or (bytes[aAt + 1] shl 8) or (bytes[aAt + 2] shl 16) or (Cardinal(bytes[aAt + 3]) shl 24);
-  end;
-
-  function U16(aAt: Cardinal): Word;
-  begin
-    Result := bytes[aAt] or (bytes[aAt + 1] shl 8);
-  end;
-
 begin
   // Without samples the frequency is still 1: KM_Sound divides by it for the length
   format := AL_FORMAT_MONO8;
@@ -462,14 +538,7 @@ begin
   size := 0;
   freq := 1;
   loop := 0;
-  fs := TFileStream.Create(fname, fmOpenRead or fmShareDenyNone);
-  try
-    SetLength(bytes, fs.Size);
-    if fs.Size > 0 then
-      fs.ReadBuffer(bytes[0], fs.Size);
-  finally
-    fs.Free;
-  end;
+  bytes := FileBytes(fname);
   if Length(bytes) < 12 then Exit;
   SetString(id, PAnsiChar(@bytes[0]), 4);
   if id <> 'RIFF' then Exit;
@@ -482,20 +551,22 @@ begin
   while at + 8 <= Cardinal(Length(bytes)) do
   begin
     SetString(id, PAnsiChar(@bytes[at]), 4);
-    chunk := U32(at + 4);
-    if (id = 'fmt ') and (at + 24 <= Cardinal(Length(bytes))) and (U16(at + 8) = 1) then
+    chunk := U32(@bytes[at + 4]);
+    // No chunk goes past the end; one that says so (a program writing to a pipe does not know the
+    // length and puts $FFFFFFFF) is the last
+    if chunk > Cardinal(Length(bytes)) - at - 8 then
+      chunk := Cardinal(Length(bytes)) - at - 8;
+    if (id = 'fmt ') and (at + 24 <= Cardinal(Length(bytes))) and (U16(@bytes[at + 8]) = 1) then
     begin
-      channels := U16(at + 10);
-      rate := U32(at + 12);
-      bits := U16(at + 22);
+      channels := U16(@bytes[at + 10]);
+      rate := U32(@bytes[at + 12]);
+      bits := U16(@bytes[at + 22]);
     end
     else
     if id = 'data' then
     begin
       dataAt := at + 8;
       dataSize := chunk;
-      if dataAt + dataSize > Cardinal(Length(bytes)) then
-        dataSize := Cardinal(Length(bytes)) - dataAt;
     end;
     at := at + 8 + chunk + (chunk and 1);
   end;
@@ -515,6 +586,26 @@ procedure alutUnloadWAV(format: TALenum; data: TALvoid; size: TALsizei; freq: TA
 begin
   if data <> nil then
     FreeMem(data);
+end;
+
+
+procedure alutLoadOGGFile(fname: string; var format: TALenum; var data: TALvoid; var size: TALsizei; var freq: TALsizei; var samples: TALsizei);
+var
+  bytes: TBytes;
+  rate, count: Cardinal;
+begin
+  format := AL_FORMAT_VORBIS_EXT;
+  data := nil;
+  size := 0;
+  freq := 1;
+  samples := 0;
+  bytes := FileBytes(fname);
+  if (Length(bytes) = 0) or not OggVorbisInfo(@bytes[0], Length(bytes), rate, count) then Exit;
+  freq := rate;
+  samples := count;
+  GetMem(data, Length(bytes));
+  Move(bytes[0], data^, Length(bytes));
+  size := Length(bytes);
 end;
 
 end.

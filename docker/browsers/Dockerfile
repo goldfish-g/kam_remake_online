@@ -10,6 +10,9 @@ FROM mcr.microsoft.com/playwright:v1.65.1-noble
 ARG PLAYWRIGHT_VERSION=1.65.1
 WORKDIR /e2e
 RUN npm init -y >/dev/null && npm install --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} >/dev/null
+# A sound server with a silent device, so that browsers play for real and tests can record what they
+# play (flows with "record", tests/web/check.mjs; work package P6.2)
+RUN apt-get update >/dev/null && apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils >/dev/null && rm -rf /var/lib/apt/lists/*
 COPY --from=smoke /work/out/web /web
 COPY tests/smoke/browsers/run-browsers.mjs /e2e/run-browsers.mjs
 CMD ["node", "/e2e/run-browsers.mjs", "/web", "/out", "3584"]

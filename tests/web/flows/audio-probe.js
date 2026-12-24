@@ -2,8 +2,9 @@
 // renders a tone through the page's own audio engine (kmrAudio.Engine) into an
 // OfflineAudioContext and compares what comes out with OpenAL's model as the game sets it up:
 // linear clamped distance, reference distance 4, maximum 32, rolloff 1, the listener 24 above
-// the map. A mono sound placed by the game is panned with equal power, so left and right
-// together carry its gain; a sound that follows the listener plays unpanned on both sides.
+// the map, and never louder than 1. A mono sound is shared by left and right at equal power,
+// placed or following the listener, so the two together carry its gain; a stereo sound has
+// neither distance nor direction. Measured against OpenAL Soft (DESIGN.md 8.1).
 async () => {
   const { Engine } = globalThis.kmrAudio;
   const rate = 22050;
@@ -26,9 +27,9 @@ async () => {
     rolloff: 1, loop: false, relative: false, sent: 0, ...o }, 0);
   const round = (v) => Math.round(v * 1000) / 1000;
 
-  // The tone unpanned: each side carries it whole
+  // The tone following the listener, straight ahead: the measure of the others
   const ref = await render((e) => play(e, 1, { relative: true }));
-  const mono = (ref.l + ref.r) / 2;
+  const mono = Math.hypot(ref.l, ref.r);
   const level = (m) => Math.hypot(m.l, m.r) / mono;
 
   // Placed east (dx > 0) and west of a listener at (10, 10, 24)
@@ -46,6 +47,19 @@ async () => {
   const directionOk = placed.every((p) => (p.dx > 0 && p.want > 0 ? p.side === 'right' : p.dx < 0 && p.want > 0 ? p.side === 'left' : true))
     && placed.find((p) => p.dx === 0).side === 'centre';
 
+  // Louder than 1 stops at 1: four times the gain of a sound that is heard at 0.79 of it
+  const loud = await render((e) => {
+    e.apply({ op: 'listener', x: 10, y: 10, z: 24 }, 0);
+    play(e, 1, { x: 10, y: 10, gain: 4, max: 100 });
+  });
+  // Stereo: the tone in the left channel only, placed far to the right
+  const both = new Uint8Array(pcm.length * 2);
+  for (let i = 0; i < frames; i++) both.set(pcm.subarray(i * 2, i * 2 + 2), i * 4);
+  const stereo = await render((e) => {
+    e.apply({ op: 'buffer', id: 2, format: 0x1103, freq: rate, data: both }, 0);
+    play(e, 1, { buffer: 2, x: 30, y: 10 });
+  });
+
   const many = await render((e) => { for (let s = 1; s <= 32; s++) play(e, s, { relative: true }); });
   const half = await render((e) => { play(e, 1, { relative: true }); e.apply({ op: 'gain', source: 1, gain: 0.5 }, 0); });
   const stopped = await render((e) => { play(e, 1, { relative: true }); e.apply({ op: 'stop', source: 1 }, 0); });
@@ -53,6 +67,8 @@ async () => {
 
   return {
     placed, distanceOk, directionOk,
+    loudest: { level: round(level(loud)), ok: Math.abs(level(loud) - 1) < 0.02 },
+    stereo: { left: round(stereo.l / mono), right: round(stereo.r / mono), ok: Math.abs(stereo.l / mono - 1) < 0.02 && stereo.r === 0 },
     sources32: { level: round(level(many) / level(ref)), playing: many.playing, ok: Math.abs(level(many) / level(ref) - 32) < 0.5 && many.playing === 32 },
     gainHalf: { level: round(level(half) / level(ref)), ok: Math.abs(level(half) / level(ref) - 0.5) < 0.02 },
     stop: { level: round(level(stopped) / level(ref)), ok: level(stopped) / level(ref) < 0.01 },

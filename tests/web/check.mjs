@@ -6,7 +6,7 @@
 // Usage: node check.mjs <site dir> <out dir> [--flow <file.json>] [chromium|firefox|webkit ...]
 //
 // A flow is a list of steps run after the game has started, each one of:
-//   {"click": [x, y]}, {"move": [x, y]}, {"drag": [x0, y0, x1, y1], "button": "middle"} (default
+//   {"click": [x, y], "button": "right"}, {"move": [x, y]}, {"drag": [x0, y0, x1, y1], "button": "middle"} (default
 //   left), {"key": "ArrowDown", "hold": ms}, {"press": "Control+A"}, {"type": "text"},
 //   {"synthkey": {"key": "é", "code": "Digit2"}} (a synthetic key-down and key-up, for characters
 //   Playwright can only insert as text),
@@ -22,13 +22,20 @@
 // A flow may also be an object {"viewport": [width, height], "mobile": true, "trace": true,
 // "probes": ["lazy"], "timezone": "Europe/Berlin", "steps": [...]}: a phone-sized page with
 // touch; trace logs the input the page sends the game and what the page does for it; probes test
-// what the browser offers, even where the game cannot start (see below); timezone sets the
+// what the browser offers, even where the game cannot start: "lazy" (see below), or a page script
+// as {"run"} takes it, such as "ogg-probe"; timezone sets the
 // browser's. The browser's own dialogs (the leave-page question) are logged and accepted.
+// "record": true keeps what the browser played as <browser>.wav, and logs what is heard in it
+// (listen.mjs): "tones": [700, 900] (pitches in Hz: when each sounds, how loud left and right)
+// and "voices": "speech.eng/axeman/" (a pattern of paths: which of those files is heard, a unit's
+// voice or a map's OGG sound).
 // Without a flow, one screenshot <browser>.png a few seconds after the start.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, access, stat } from 'node:fs/promises';
 import { join, extname, resolve, sep, dirname } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { chromium, firefox, webkit } from 'playwright';
+import { fromS16, heard, toWav, voices } from './listen.mjs';
 
 const root = resolve(process.argv[2] ?? '/w/site');
 const outDir = resolve(process.argv[3] ?? '/out');
@@ -83,16 +90,46 @@ const engines = { chromium, firefox, webkit };
 const launchOptions = {
   // Software WebGL: SwiftShader in Chromium; Firefox has WebGL only with a window, which Xvfb
   // gives it (tools/web.sh runs this under xvfb-run), through Mesa. Playwright's WebKit offers no
-  // WebGL in a worker in any mode (Safari does from version 17). Sound: the container has no audio
-  // device. Chromium plays into a silent one of its own; Firefox's audio context never starts
-  // there (not with its null-output setting, an ALSA null device, nor autoplay allowed), so its
-  // sound is checked offline (flows/audio-probe.js) until the image gains a PulseAudio null sink
-  chromium: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
+  // WebGL in a worker in any mode (Safari does from version 17), so the game does not start there
+  chromium: {
+    args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'],
+    ignoreDefaultArgs: ['--mute-audio'],
+  },
   firefox: { headless: false },
   webkit: { headless: false },
 };
 
+// A sound server whose device is silent: browsers play into it as into a real one. Without it
+// Firefox's audio context never starts
+const RATE = 44100;
+const soundServer = spawnSync('pulseaudio', ['--start', '--exit-idle-time=-1', '-n', '--load=module-native-protocol-unix',
+  `--load=module-null-sink sink_name=kmr rate=${RATE} channels=2`]).status === 0;
+if (!soundServer) console.log('no sound server: browsers play into nothing, and nothing is recorded');
+
 let failures = 0;
+// The site's on-demand sounds of a pattern of paths, as mono WAV files: an OGG as the browser
+// decodes it, its channels mixed as listen.mjs mixes the recording's
+async function soundFiles(page, wantedPaths) {
+  const pattern = new RegExp(wantedPaths, 'i');
+  const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
+  return Promise.all(manifest.lazy.filter((f) => pattern.test(f.path)).map(async (f) => {
+    if (!/\.ogg$/i.test(f.path)) return { path: f.path, bytes: await readFile(join(root, 'assets', f.sha256)) };
+    const samples = await page.evaluate(async ({ url, rate }) => {
+      const file = await (await fetch(url)).arrayBuffer();
+      const b = await new OfflineAudioContext(1, 1, rate).decodeAudioData(file);
+      const out = new Int16Array(b.length);
+      for (let c = 0; c < b.numberOfChannels; c++) b.getChannelData(c).forEach((v, i) => { out[i] += (v * 32767) / b.numberOfChannels; });
+      const url64 = await new Promise((ok) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result);
+        r.readAsDataURL(new Blob([out]));
+      });
+      return url64.slice(url64.indexOf(',') + 1);
+    }, { url: `assets/${f.sha256}`, rate: RATE });
+    return { path: f.path, bytes: toWav(Buffer.from(samples, 'base64'), RATE, 1) };
+  }));
+}
+
 for (const name of wanted.length ? wanted : Object.keys(engines)) {
   const log = [];
   const t0 = Date.now();
@@ -100,6 +137,13 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
   serverLog = { push: (line) => log.push(`${stamp()} ${line}`) };
   let browser;
   let outcome = 'unknown';
+  // What plays from now on, as interleaved 16-bit stereo; the device gives silence between sounds
+  const recorded = [];
+  let compared = []; // sound files to look for in the recording
+  let recordedFrom = 0;
+  const recorder = flow?.record && soundServer
+    ? spawn('parec', ['--device=kmr.monitor', '--format=s16le', `--rate=${RATE}`, '--channels=2', '--latency-msec=20']) : undefined;
+  recorder?.stdout.on('data', (d) => { recordedFrom ||= Date.now(); recorded.push(d); });
   try {
     browser = await engines[name].launch(launchOptions[name]);
     const [vw, vh] = flow?.viewport ?? [1024, 768];
@@ -152,6 +196,14 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
       const ok = probe.status === 200 && probe.size === probe.expected;
       log.push(`${stamp()} probe lazy: ${ok ? 'works' : 'FAILS'} ${JSON.stringify(probe)}`);
     }
+    const runPageScript = async (script, arg) => {
+      // A page script beside the flows (tests/web/flows/<name>.js: one function expression)
+      const source = await readFile(join(dirname(flowFile), `${script}.js`), 'utf8');
+      const body = source.replace(/^\s*\/\/.*$/gm, '').trim();
+      const result = await page.evaluate(`(${body})(${JSON.stringify(arg ?? null)})`);
+      log.push(`${stamp()} run ${script} = ${JSON.stringify(result)}`);
+    };
+    for (const probe of flow?.probes ?? []) if (probe !== 'lazy') await runPageScript(probe);
     // Notices are the page's, not the game's picture: logged, then hidden for the screenshot
     for (const n of await page.evaluate(() => [...document.querySelectorAll('.notice')].map((e) => e.textContent)))
       log.push(`${stamp()} notice: ${n}`);
@@ -183,7 +235,7 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
         }
         for (const { id, f } of fingers) await fire('up', id, f[2], f[3]);
       }
-      else if (step.click) await page.mouse.click(step.click[0], step.click[1]);
+      else if (step.click) await page.mouse.click(step.click[0], step.click[1], { button: step.button ?? 'left' });
       else if (step.drag) {
         const [x0, y0, x1, y1] = step.drag;
         await page.mouse.move(x0, y0);
@@ -205,13 +257,7 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
       else if (step.type) await page.keyboard.type(step.type, { delay: 60 });
       else if (step.wait) await page.waitForTimeout(step.wait);
       else if (step.eval) log.push(`${stamp()} eval ${step.eval} = ${JSON.stringify(await page.evaluate(step.eval))}`);
-      else if (step.run) {
-        // A page script beside the flows (tests/web/flows/<name>.js: one function expression)
-        const source = await readFile(join(dirname(flowFile), `${step.run}.js`), 'utf8');
-        const body = source.replace(/^\s*\/\/.*$/gm, '').trim();
-        const result = await page.evaluate(`(${body})(${JSON.stringify(step.arg ?? null)})`);
-        log.push(`${stamp()} run ${step.run} = ${JSON.stringify(result)}`);
-      }
+      else if (step.run) await runPageScript(step.run, step.arg);
       else if (step.button) {
         // A button of the page's own (a question's answer), by its label
         await page.getByRole('button', { name: step.button, exact: true }).click({ timeout: 10000 })
@@ -222,11 +268,26 @@ for (const name of wanted.length ? wanted : Object.keys(engines)) {
         log.push(`${stamp()} shot ${step.shot}`);
       }
     }
+    if (flow?.voices) compared = await soundFiles(page, flow.voices);
   } catch (e) {
     outcome = `error: ${e.message}`;
     log.push(`${stamp()} ${outcome}`);
   } finally {
     await browser?.close().catch(() => {});
+    recorder?.kill();
+  }
+  if (recorded.length > 0) {
+    const bytes = Buffer.concat(recorded);
+    await writeFile(join(outDir, `${name}.wav`), toWav(bytes, RATE));
+    const recording = fromS16(bytes, RATE);
+    log.push(`recorded ${(bytes.length / RATE / 4).toFixed(1)} s from ${((recordedFrom - t0) / 1000).toFixed(1)}s on; times below count from there`);
+    for (const hz of flow.tones ?? [])
+      for (const h of heard(recording, hz)) log.push(`heard ${hz} Hz ${h.from}-${h.to} s left ${h.left} right ${h.right}`);
+    if (flow.voices) {
+      const found = voices(recording, compared);
+      log.push(`voices compared: ${found.length}`);
+      for (const v of found.slice(0, 6)) log.push(`voice ${v.match} at ${v.at} s ${v.path}`);
+    }
   }
   if (outcome !== 'started') failures++;
   await writeFile(join(outDir, `${name}.log`), log.join('\n') + '\n');
