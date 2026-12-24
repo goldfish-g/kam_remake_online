@@ -37,7 +37,7 @@ if [ "${1:-}" = --site ]; then
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
   for f in worker gl idb assets tz; do $T web/worker/$f.ts site/worker/$f.js; done
-  for f in main keys touch audio; do $T web/shell/$f.ts site/$f.js; done
+  for f in main keys touch audio music mp2 mp2-worker; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js
@@ -57,9 +57,9 @@ build_site() {
   {
     tar -c tools/web.sh web tests/smoke/web/transpile.ts KM_Revision.inc
     tar -c -C "$WEB" --transform 's,^,wasm/,' KaM_RemakeWeb
-    # Not sent, as the pack tool leaves them out anyway: prebuilt atlases, map caches, music
+    # Not sent, as the pack tool leaves them out anyway: prebuilt atlases, map caches
     (cd "$game" && tar -c --transform 's,^,g/,' --exclude='*.rxa' --exclude='*.mi' \
-      data Sounds Maps MapsMP Campaigns Tutorials)
+      data Sounds Maps MapsMP Campaigns Tutorials Music)
   } | docker run --rm -i --network none --memory 3g --memory-swap 3g "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C / w/site'
 }

@@ -5,11 +5,16 @@ import { KEY_CODES, BROWSER_KEYS } from './keys.ts';
 import { TouchInput, onScreenKeyboard } from './touch.ts';
 import { AudioEngine } from './audio.ts';
 import type { AudioOp } from './audio.ts';
+import { MusicPlayer } from './music.ts';
+import { Mp2Decoder } from './mp2.ts';
+import type { MusicOp } from './music.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
 const audio = new AudioEngine();
-(globalThis as any).kmrAudio = { engine: audio, Engine: AudioEngine };
+// Music through the same audio context; a track's end goes back to the game (kmr_music_ended)
+const music = new MusicPlayer(() => audio.ctx, (stream) => worker.postMessage({ type: 'musicEnded', stream }));
+(globalThis as any).kmrAudio = { engine: audio, Engine: AudioEngine, music, Music: MusicPlayer, Mp2: Mp2Decoder };
 
 // Shift-state bits and buttons, as KM_WebApp takes them
 const SHIFT = 1, ALT = 2, CTRL = 4, LEFT = 8, RIGHT = 16, MIDDLE = 32;
@@ -383,7 +388,13 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'openUrl': window.open(m.url, '_blank', 'noopener'); break;
     case 'clipboard': writeClipboard(m.text); break;
     case 'audio':
-      for (const op of m.ops as AudioOp[]) audio.apply(op);
+      for (const op of m.ops as (AudioOp | MusicOp)[]) {
+        if (op.op.startsWith('music')) {
+          if (TRACE) console.log('music', JSON.stringify({ ...op, data: undefined }));
+          music.apply(op as MusicOp);
+        }
+        else audio.apply(op as AudioOp);
+      }
       break;
     case 'question': ask(m.dialog, m.buttons, m.text); break;
     case 'fullscreen':

@@ -458,6 +458,23 @@ procedure music_fade(aChannel: Integer; aTargetGain: Single; aMilliseconds: Inte
 
 The host plays through an audio element per channel, streaming from the asset source. End of track arrives as `kmr_music_ended`. Track discovery (`ScanTracks`, `src/media/KM_Music.pas:292-302`) uses `FindFirst` over `/kmr/Music/`, which the file system answers from the manifest without fetching anything.
 
+As built (P6.3; `src/web/shim/bass.pas`, `web/shell/music.ts`, `mp2.ts`, `mp2-worker.ts`):
+- **No audio elements.** The game's tracks are MP2 (MPEG-1 Layer II, 192 kbit/s). Neither Chromium nor Firefox decodes MP2: Web Audio refuses it and media elements answer "no" (probed 2026-12-22). They do take MP3, Ogg Vorbis and Opus.
+- **Decoded in the page,** so that the files stay as the game has them and the local-import source (7.3) plays them too. The decoder is JSMpeg's (MIT; based on kjmp2), with its dequantisation replaced by the standard's.
+  - kjmp2's fixed-point form spaces N levels as N + 1 and drops the factor C, which made the music half as loud and the high subbands quieter still.
+  - Against ffmpeg on a whole game track: SNR 64.8 dB, gain 1.00002, no delay, and all of the difference in the 70 frames where ffmpeg clips the track's peaks at 1.0. On a test tone file without clipping: 86.8 dB.
+  - The window and matrixing are checked against the standard's structure (`tests/web/mp2.test.ts`).
+- **Chunks.** A decode worker sends one-second chunks, two seconds ahead; the page plays them back to back into one gain node per stream. At the music's own 44.1 kHz the chunks join sample-exactly (`tests/web/flows/music-probe.js`, both browsers). Each chunk's end also drives the decoding on, since a hidden page's timers slow down but its audio does not.
+- **Other formats** a player drops into `Music/`, and briefing voice-overs (`.mp3`), go to the browser's own decoder whole.
+- **Calls.** Streams are BASS handles, not channels; `music_gain` is added. Pause keeps the unplayed part of the queued chunks for resume. Volume, slides and state are kept in the stand-in (`BASS_ChannelIsActive`, `BASS_ChannelGetAttribute`).
+- **Files.** The pack tool lists `Music/` as on-demand files (89 MB). The worker hands the page the asset's address, fetched in the background, or the bytes when the file is in memory.
+- **`KM_Music` names the file** with `PChar(FileName)`. Without `UNICODE`, as in every Free Pascal build, that reads the UTF-16 name as bytes. It now passes UTF-8 there, two lines, which fixes the native Free Pascal builds too.
+- **Checked in Chromium** (`FLOW=music`, `FLOW=briefing`, trace of the music commands):
+  - the menu track waits for the first click, then plays, fading in over 500 ms;
+  - a track's end (`kmrAudio.music.skip()`) moves the game to the next;
+  - a campaign briefing fades the music out over 2 s, pauses it, and plays the voice-over; after it the music resumes and fades in;
+  - the mission's music plays on.
+
 ---
 
 ## 9. Networking

@@ -377,7 +377,15 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P6.2 OGG and speech** — encoded buffers decoded by the host; duration read from the container; speech fetched on demand. Done when: a scripted map's custom sounds and unit speech play in all three browsers, or the Safari fallback of D12 is scheduled.
 
-**P6.3 Music** — the `Bass` stand-in and audio elements (§8.2). Done when: menu and in-game tracks play, fade under briefings, and advance at track end.
+**P6.3 Music** — the `Bass` stand-in and audio elements (§8.2). Done when: menu and in-game tracks play, fade under briefings, and advance at track end. — done 2026-12-22
+- State: §8.2 as built.
+  - Not audio elements: the game's MP2 tracks are decoded in the page by `web/shell/mp2.ts` in a worker (JSMpeg's decoder, with the standard's dequantisation), and played by `web/shell/music.ts`. The stand-in is `src/web/shim/bass.pas`; `Music/` is on-demand.
+  - Tests:
+    - `tests/web/mp2.test.ts`: window, matrixing, and a two-tone file made with ffmpeg.
+    - Against ffmpeg on a game track: 64.8 dB, the rest being ffmpeg's clipping.
+    - `music-probe`: chunks join sample-exactly, in both browsers.
+    - `FLOW=music` and `FLOW=briefing` in Chromium: the menu track fades in on the first click; a track's end moves to the next; a briefing fades the music out, pauses it and plays its voice-over; then the music resumes and fades in.
+  - Found on the way: `KM_Music` passed `PChar` of a UnicodeString to BASS, which no Free Pascal build could open; two lines.
 
 **P6.4 Autosave hitch** (only if T3 or T7f flagged it) — raw save bytes handed to the host for compression. Done when: no frame exceeds 50 ms during an autosave on the heaviest fixture.
 

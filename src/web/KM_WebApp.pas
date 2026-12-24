@@ -47,13 +47,15 @@ procedure kmr_dialog_result(aDialog, aAnswer: Integer);
 // The page entered or left full screen by itself (the player pressed Esc, or the page's own
 // button): the game's setting follows, so the options show it and the next start asks for it
 procedure kmr_fullscreen(aActive: LongBool);
+// A music stream's track has played to its end (the BASS stand-in, work package P6.3)
+procedure kmr_music_ended(aStream: Integer);
 
 // False once the game has quit or crashed: the host stops calling kmr_frame
 function kmr_running: LongBool;
 
 implementation
 uses
-  Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs,
+  Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
   KM_HostAPI, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings;
 
@@ -307,6 +309,17 @@ begin
   try
     if gMainSettings <> nil then
       gMainSettings.FullScreen := aActive;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_music_ended(aStream: Integer);
+begin
+  if not Ready then Exit;
+  try
+    MusicEnded(aStream);
   except
     on E: Exception do Crash(E);
   end;

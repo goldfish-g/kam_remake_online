@@ -1,7 +1,7 @@
 {
   "trace": true,
   "steps": [
-    {"run": "audio-probe"},
+    {"run": "audio-probe"}, {"run": "music-probe"},
     {"click": [512, 354]}, {"wait": 1500}, {"click": [512, 354]}, {"wait": 20000},
     {"move": [600, 400]}, {"wait": 5000},
     {"eval": "kmrAudio.engine.stats()"}

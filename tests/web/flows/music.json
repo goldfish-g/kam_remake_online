@@ -1,0 +1,14 @@
+{
+  "trace": true,
+  "steps": [
+    {"wait": 1000}, {"eval": "kmrAudio.music.stats()"},
+    {"click": [120, 720]}, {"wait": 4000},
+    {"eval": "kmrAudio.music.stats()"},
+    {"eval": "kmrAudio.engine.ctx && kmrAudio.engine.ctx.state"},
+    {"eval": "kmrAudio.music.skip()"}, {"wait": 3000},
+    {"eval": "kmrAudio.music.stats()"},
+    {"click": [512, 354]}, {"wait": 1500}, {"click": [512, 354]}, {"wait": 20000},
+    {"eval": "kmrAudio.music.stats()"},
+    {"eval": "kmrAudio.engine.stats()"}
+  ]
+}

@@ -62,7 +62,8 @@ export function classify(path: string): { group: Group; why?: string } {
       // Campaign description and sprites (the campaign map) are needed to list campaigns
       return { group: MISSION.has(ext) || ext === 'cmp' || ext === 'rxx' ? 'campaigns' : 'lazy' };
     case 'music':
-      return { group: 'skip', why: 'music: streamed by the page (work package P6.3)' };
+      // Listed for the game's track scan, fetched by the page when a track plays (DESIGN.md 8.2)
+      return { group: 'lazy' };
     default:
       return { group: 'skip', why: 'outside the folders the game reads' };
   }

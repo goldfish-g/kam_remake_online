@@ -192,7 +192,7 @@ begin
   {$ENDIF}
   {$IFDEF USEBASS}
   BASS_StreamFree(fBassStream); //Free the existing stream (will just return False if the stream is invalid)
-  fBassStream := BASS_StreamCreateFile(FALSE, PChar(FileName), 0, 0, BASS_STREAM_AUTOFREE {$IFDEF UNICODE} or BASS_UNICODE{$ENDIF});
+  fBassStream := BASS_StreamCreateFile(FALSE, {$IFDEF UNICODE}PChar(FileName){$ELSE}PAnsiChar(UTF8Encode(FileName)){$ENDIF}, 0, 0, BASS_STREAM_AUTOFREE {$IFDEF UNICODE} or BASS_UNICODE{$ENDIF}); // Not PChar of a UnicodeString without UNICODE: that reads its UTF-16 data as bytes
 
   BASS_ChannelPlay(fBassStream, True); //Start playback from the beggining
 
@@ -226,7 +226,7 @@ begin
   {$ENDIF}
   {$IFDEF USEBASS}
   BASS_StreamFree(fBassOtherStream); //Free the existing stream (will just return False if the stream is invalid)
-  fBassOtherStream := BASS_StreamCreateFile(FALSE, PChar(FileName), 0, 0, BASS_STREAM_AUTOFREE {$IFDEF UNICODE} or BASS_UNICODE{$ENDIF});
+  fBassOtherStream := BASS_StreamCreateFile(FALSE, {$IFDEF UNICODE}PChar(FileName){$ELSE}PAnsiChar(UTF8Encode(FileName)){$ENDIF}, 0, 0, BASS_STREAM_AUTOFREE {$IFDEF UNICODE} or BASS_UNICODE{$ENDIF}); // Not PChar of a UnicodeString without UNICODE: that reads its UTF-16 data as bytes
 
   BASS_ChannelPlay(fBassOtherStream, True); //Start playback from the beggining
 

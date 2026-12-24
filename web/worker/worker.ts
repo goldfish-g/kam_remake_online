@@ -31,6 +31,7 @@ interface GameExports {
   kmr_paste(ptr: number, len: number): void;
   kmr_dialog_result(dialog: number, answer: number): void;
   kmr_fullscreen(active: number): void;
+  kmr_music_ended(stream: number): void;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
 }
@@ -118,14 +119,14 @@ function flushAudio(): void {
   audioTransfer = [];
 }
 function queueAudio(op: { op: string }, transfer: Transferable[] = []): void {
-  const now = op.op === 'play';
+  const now = op.op === 'play' || op.op === 'musicPlay';
   if (audioOps.length === 0 && !now) queueMicrotask(flushAudio);
   audioOps.push(op);
   audioTransfer.push(...transfer);
   if (now) flushAudio();
 }
 
-function audioImports(): Record<string, (...a: any[]) => any> {
+function audioImports(fs: MemFS): Record<string, (...a: any[]) => any> {
   return {
     audio_buffer_pcm: (id: number, format: number, freq: number, ptr: number, size: number) => {
       const data = new Uint8Array(size);
@@ -141,6 +142,24 @@ function audioImports(): Record<string, (...a: any[]) => any> {
     audio_source_position: (source: number, x: number, y: number, z: number) =>
       queueAudio({ op: 'position', source, x, y, z }),
     audio_listener: (x: number, y: number, z: number) => queueAudio({ op: 'listener', x, y, z }),
+    // Music (the BASS stand-in; DESIGN.md 8.2, work package P6.3). A track not yet fetched goes to
+    // the page as its asset's address, which the page fetches without holding up the game; one in
+    // memory goes as its bytes
+    music_play: (stream: number, ptr: number, len: number, gain: number) => {
+      const path = text(ptr, len);
+      const node = fs.resolve(fs.root, path);
+      if (node?.kind === 'file' && node.lazy)
+        queueAudio({ op: 'musicPlay', stream, path, gain, url: new URL(`assets/${node.lazy.sha256}`, SITE).href });
+      else if (node?.kind === 'file') {
+        const data = node.data.slice(0, node.size);
+        queueAudio({ op: 'musicPlay', stream, path, gain, data }, [data.buffer]);
+      } else queueAudio({ op: 'musicPlay', stream, path, gain });
+    },
+    music_stop: (stream: number) => queueAudio({ op: 'musicStop', stream }),
+    music_pause: (stream: number) => queueAudio({ op: 'musicPause', stream }),
+    music_resume: (stream: number) => queueAudio({ op: 'musicResume', stream }),
+    music_gain: (stream: number, gain: number) => queueAudio({ op: 'musicGain', stream, gain }),
+    music_fade: (stream: number, gain: number, ms: number) => queueAudio({ op: 'musicFade', stream, gain, ms }),
   };
 }
 
@@ -287,7 +306,7 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.importsFor(module),
     sys: sysImports(),
-    audio: audioImports(),
+    audio: audioImports(fs),
     gl: glBackend.imports(),
   } as WebAssembly.Imports);
   game = instance.exports as unknown as GameExports;
@@ -338,6 +357,9 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'dialogResult':
         if (running && game) game.kmr_dialog_result(m.dialog, m.answer);
+        break;
+      case 'musicEnded':
+        if (running && game) game.kmr_music_ended(m.stream);
         break;
       case 'fullscreen':
         if (running && game) game.kmr_fullscreen(m.active ? 1 : 0);

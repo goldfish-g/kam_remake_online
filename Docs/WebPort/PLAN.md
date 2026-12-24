@@ -179,6 +179,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
   - Video: none.
 - **Proven by.** T7c (latency, simultaneous sources, OGG decoding in Safari).
 - **If Safari cannot decode OGG Vorbis.** Ship a small Vorbis decoder for that browser only.
+- **Changed 2026-12-22 (P6.3).** No browser decodes the game's music, which is MP2: neither Web Audio nor media elements, in Chromium and Firefox. So the page decodes MP2 itself, in a worker, and plays it through Web Audio in one-second chunks, instead of an audio element (DESIGN.md 8.2). This works for both sources of 7.3, including the player's own files.
 
 ### D13. Scripting: PascalScript's RTTI call path on Free Pascal's WebAssembly `Rtti.Invoke`
 

@@ -43,7 +43,7 @@ test('the pack tool sorts files as DESIGN.md 7.2 says', () => {
   assert.equal(g('Campaigns/The Shattered Kingdom/info.cmp'), 'campaigns');
   assert.equal(g('Campaigns/The Shattered Kingdom/images.rxx'), 'campaigns');
   assert.equal(g('Campaigns/The Shattered Kingdom/TSK01/TSK01.eng.mp3'), 'lazy');
-  assert.equal(g('Music/menu.ogg'), 'skip');
+  assert.equal(g('Music/01 - Spirit.mp2'), 'lazy');
   assert.equal(g('KaM_Remake.exe'), 'skip');
 });
 
@@ -92,14 +92,14 @@ test('first visit fetches every pack; a repeat visit fetches the manifest alone'
   try {
     const { manifest, report } = buildAssets(f.game, f.site, 'r1');
     assert.deepEqual(manifest.packs.map((p) => p.id), ['core', 'game', 'maps', 'maps-mp', 'campaigns']);
-    assert.deepEqual(manifest.lazy.map((l) => l.path).sort(), ['Maps/m1/m1.ogg', 'MapsMP/x/x.tiles']);
-    assert.equal(report.skipped['music: streamed by the page (work package P6.3)'].files, 1);
+    assert.deepEqual(manifest.lazy.map((l) => l.path).sort(), ['Maps/m1/m1.ogg', 'MapsMP/x/x.tiles', 'Music/a.ogg']);
+    assert.equal(report.skipped['prebuilt atlases: the game builds them (DESIGN.md 7.4)'].files, 1);
 
     const cache = new MemoryAssetCache();
     const fs = new MemFS();
     const first = await loadAssets(fs, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
     assert.equal(first.files, 8);
-    assert.equal(first.lazy, 2);
+    assert.equal(first.lazy, 3);
     assert.ok(first.fetchedBytes > 0);
     assert.equal(first.cachedBytes, 0);
     assert.equal(str(fs.readFile('/kmr/MAPS/M1/m1.map')), 'map one terrain');

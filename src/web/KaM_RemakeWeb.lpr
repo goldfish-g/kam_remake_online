@@ -30,6 +30,7 @@ procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer); begin KM_WebApp.kmr_
 procedure kmr_paste(aText: PAnsiChar; aLen: Integer); begin KM_WebApp.kmr_paste(aText, aLen); end;
 procedure kmr_dialog_result(aDialog, aAnswer: Integer); begin KM_WebApp.kmr_dialog_result(aDialog, aAnswer); end;
 procedure kmr_fullscreen(aActive: LongBool); begin KM_WebApp.kmr_fullscreen(aActive); end;
+procedure kmr_music_ended(aStream: Integer); begin KM_WebApp.kmr_music_ended(aStream); end;
 
 // Memory the page writes into before a call that takes a pointer (pasted text)
 function kmr_alloc(aSize: Integer): Pointer; begin Result := GetMem(aSize); end;
@@ -38,7 +39,7 @@ procedure kmr_free(aPtr: Pointer); begin FreeMem(aPtr); end;
 exports
   kmr_init, kmr_frame, kmr_resize, kmr_focus, kmr_shutdown, kmr_running,
   kmr_key_down, kmr_key_up, kmr_char, kmr_mouse_down, kmr_mouse_up, kmr_mouse_move, kmr_mouse_wheel,
-  kmr_paste, kmr_dialog_result, kmr_fullscreen, kmr_alloc, kmr_free;
+  kmr_paste, kmr_dialog_result, kmr_fullscreen, kmr_music_ended, kmr_alloc, kmr_free;
 
 begin
 end.
