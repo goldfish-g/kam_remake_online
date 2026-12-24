@@ -600,6 +600,8 @@ begin
         finally
           oggFileStream.Free;
         end;
+        {$ELSE}
+        Exit; // Without the Vorbis library (the web build) the browser decodes OGG: work package P6.2
         {$ENDIF}
       end
       else

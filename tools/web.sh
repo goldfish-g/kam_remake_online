@@ -37,7 +37,7 @@ if [ "${1:-}" = --site ]; then
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
   for f in worker gl idb assets tz; do $T web/worker/$f.ts site/worker/$f.js; done
-  for f in main keys touch; do $T web/shell/$f.ts site/$f.js; done
+  for f in main keys touch audio; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js

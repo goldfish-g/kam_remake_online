@@ -3,6 +3,13 @@
 // the game asks of the page: title, cursors, notices, links, clipboard.
 import { KEY_CODES, BROWSER_KEYS } from './keys.ts';
 import { TouchInput, onScreenKeyboard } from './touch.ts';
+import { AudioEngine } from './audio.ts';
+import type { AudioOp } from './audio.ts';
+
+// Sound (audio.ts). The engine and its class are reachable from the console and the browser
+// tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
+const audio = new AudioEngine();
+(globalThis as any).kmrAudio = { engine: audio, Engine: AudioEngine };
 
 // Shift-state bits and buttons, as KM_WebApp takes them
 const SHIFT = 1, ALT = 2, CTRL = 4, LEFT = 8, RIGHT = 16, MIDDLE = 32;
@@ -96,6 +103,7 @@ document.addEventListener('fullscreenchange', () => {
 function playerInput(): void {
   askToPersist();
   enterFullscreen();
+  audio.start();
 }
 
 // --- questions (sys_question): a dialog over the game, which gets no input until it is answered.
@@ -259,6 +267,8 @@ canvas.addEventListener('pointerdown', (e) => {
 
 canvas.addEventListener('pointerup', (e) => {
   if (!started) return;
+  // On touch, browsers count the release as the player's action that may start audio
+  audio.start();
   if (e.pointerType === 'touch') return touch.up(e.pointerId, false);
   const button = buttonOf(e.button);
   if (button < 0 || (buttons & maskOf(e.button)) === 0) return;
@@ -372,6 +382,9 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'notice': showNotice(m.text, m.kind); break;
     case 'openUrl': window.open(m.url, '_blank', 'noopener'); break;
     case 'clipboard': writeClipboard(m.text); break;
+    case 'audio':
+      for (const op of m.ops as AudioOp[]) audio.apply(op);
+      break;
     case 'question': ask(m.dialog, m.buttons, m.text); break;
     case 'fullscreen':
       wantFullscreen = m.enable;

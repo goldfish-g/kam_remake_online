@@ -103,6 +103,47 @@ async function keepFiles(fs: MemFS): Promise<void> {
   });
 }
 
+// The module's "audio" imports (DESIGN.md 8.1; work package P6.1): what the OpenAL stand-in
+// would have asked of OpenAL, for the page's audio engine (web/shell/audio.ts). In order; a play
+// goes at once with what came before it, the rest at the end of the task. A play must not wait
+// for the task: a click's sound comes before the click starts a mission, which loads for seconds
+// in the same task. A play carries the moment it was asked, in time both threads share, so the
+// page can measure the delay (trial T7 item c)
+let audioOps: unknown[] = [];
+let audioTransfer: Transferable[] = [];
+function flushAudio(): void {
+  if (audioOps.length === 0) return;
+  post('audio', { ops: audioOps }, audioTransfer);
+  audioOps = [];
+  audioTransfer = [];
+}
+function queueAudio(op: { op: string }, transfer: Transferable[] = []): void {
+  const now = op.op === 'play';
+  if (audioOps.length === 0 && !now) queueMicrotask(flushAudio);
+  audioOps.push(op);
+  audioTransfer.push(...transfer);
+  if (now) flushAudio();
+}
+
+function audioImports(): Record<string, (...a: any[]) => any> {
+  return {
+    audio_buffer_pcm: (id: number, format: number, freq: number, ptr: number, size: number) => {
+      const data = new Uint8Array(size);
+      data.set(new Uint8Array(game!.memory.buffer, ptr >>> 0, size));
+      queueAudio({ op: 'buffer', id, format, freq, data }, [data.buffer]);
+    },
+    audio_source_play: (source: number, buffer: number, gain: number, x: number, y: number, z: number,
+      ref: number, max: number, rolloff: number, loop: number, relative: number) =>
+      queueAudio({ op: 'play', source, buffer, gain, x, y, z, ref, max, rolloff, loop: loop !== 0,
+        relative: relative !== 0, sent: performance.timeOrigin + performance.now() }),
+    audio_source_stop: (source: number) => queueAudio({ op: 'stop', source }),
+    audio_source_gain: (source: number, gain: number) => queueAudio({ op: 'gain', source, gain }),
+    audio_source_position: (source: number, x: number, y: number, z: number) =>
+      queueAudio({ op: 'position', source, x, y, z }),
+    audio_listener: (x: number, y: number, z: number) => queueAudio({ op: 'listener', x, y, z }),
+  };
+}
+
 // The module's "sys" imports (DESIGN.md 3.3). None blocks.
 function sysImports(): Record<string, (...a: any[]) => any> {
   return {
@@ -246,6 +287,7 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.importsFor(module),
     sys: sysImports(),
+    audio: audioImports(),
     gl: glBackend.imports(),
   } as WebAssembly.Imports);
   game = instance.exports as unknown as GameExports;

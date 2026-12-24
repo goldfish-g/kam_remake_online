@@ -432,6 +432,18 @@ procedure audio_listener(aX, aY, aZ: Single);
 - **Distance.** The game sets `AL_LINEAR_DISTANCE_CLAMPED` with reference distance 4, a maximum distance and rolloff 1 (`src/media/KM_Sound.pas:246, 669-671`). Web Audio's panner has the same model: `distanceModel = 'linear'` with the same three parameters.
 - The host creates the audio context on the first click or key press. Until then, play commands are dropped.
 
+As built (P6.1; `src/web/shim/openal.pas`, `web/shell/audio.ts`):
+- **Calls.** `audio_source_play` also carries `aRelative`: a source that follows the listener plays without a panner. `audio_buffer_encoded` waits for P6.2; until then the web build skips OGG sounds (`KM_Sound`, under `NO_OGG_SOUND`).
+- **Samples cross once.** `KM_Sound` uploads a sound's samples on every play. The stand-in knows them again by an FNV-1a hash of their bytes, size, rate and format, and the page keeps each sound it was sent.
+- **Delay.** A play is posted at once with the commands before it, the rest at the end of the worker's task. The first version batched everything per task: the click that starts a mission played its sound only after the mission had loaded, up to 2.1 s late. Each play carries its moment in time both threads share, and the page measures the delay (`kmrAudio.engine.stats()`). In Chromium with music playing: 3–5 ms on average, 16 ms at most; without music, 0.1 ms.
+- **Audio context** at 44.1 kHz (8.2), created on the player's first input; on touch, the release starts it.
+- **Checked offline** in Chromium and Firefox (`tests/web/flows/audio-probe.js`, an `OfflineAudioContext` through the page's own engine):
+  - with the game's listener 24 above the map, every placed sound's level equals OpenAL's linear clamped gain to three decimals, out to the 32-tile maximum;
+  - east pans right, west left, straight below is centred;
+  - 32 sources at once give 32 times the level;
+  - gain changes, stops and loops behave.
+- **Checked live** in Chromium only. In the test container Firefox's audio context never starts, neither with its null-output setting, an ALSA null device, nor autoplay allowed: there is no sound server. A PulseAudio null sink in the browser image would cover it, for T7c.
+
 ### 8.2 Music
 
 The stand-in `Bass` unit implements the 11 functions over:

@@ -83,7 +83,10 @@ const engines = { chromium, firefox, webkit };
 const launchOptions = {
   // Software WebGL: SwiftShader in Chromium; Firefox has WebGL only with a window, which Xvfb
   // gives it (tools/web.sh runs this under xvfb-run), through Mesa. Playwright's WebKit offers no
-  // WebGL in a worker in any mode (Safari does from version 17)
+  // WebGL in a worker in any mode (Safari does from version 17). Sound: the container has no audio
+  // device. Chromium plays into a silent one of its own; Firefox's audio context never starts
+  // there (not with its null-output setting, an ALSA null device, nor autoplay allowed), so its
+  // sound is checked offline (flows/audio-probe.js) until the image gains a PulseAudio null sink
   chromium: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
   firefox: { headless: false },
   webkit: { headless: false },

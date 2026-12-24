@@ -366,7 +366,14 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P6. Single-player completeness
 
-**P6.1 Sound effects** — the `OpenAL` stand-in and the page's audio engine (§8.1). Done when: effects play with correct direction and distance falloff, and 32 simultaneous sources do not drop out.
+Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-through has sound and T7c measures the real path (owner's decision of 2026-12-22).
+
+**P6.1 Sound effects** — the `OpenAL` stand-in and the page's audio engine (§8.1). Done when: effects play with correct direction and distance falloff, and 32 simultaneous sources do not drop out. — done 2026-12-22
+- State: §8.1 as built.
+  - Built: the stand-in `src/web/shim/openal.pas` and the page's `web/shell/audio.ts`; the worker sends plays at once; WAV files are read in the stand-in.
+  - Tests: `tests/web/audio.test.ts` (sample formats). `FLOW=audio` gives, offline in Chromium and Firefox, OpenAL's distance gains to three decimals, panning both ways and 32 sources at once; live in Chromium, every sound played, with a delay of 0.1 ms without music and 3–5 ms with it.
+  - Firefox's live audio could not run in the test container (no sound server); for T7c.
+  - OGG sounds are skipped until P6.2.
 
 **P6.2 OGG and speech** — encoded buffers decoded by the host; duration read from the container; speech fetched on demand. Done when: a scripted map's custom sounds and unit speech play in all three browsers, or the Safari fallback of D12 is scheduled.
 

@@ -243,9 +243,12 @@ begin
     // the log's name is in local time too
     WasiUtil.UTCTimeOffset := -GetLocalTimeOffset(Now, True);
     {$ENDIF}
-    // No sound effects until the page's audio engine exists (work package P6.1). Without this the
-    // game would greet every start with a notice about a sound device the player cannot fix
+    {$IFDEF KMR_HOST_SDL}
+    // The SDL host plays no sound (it serves scenes and screenshots); without this the game would
+    // greet every start with a notice about a sound device. The browser plays through the page
+    // (the OpenAL stand-in, work package P6.1)
     SKIP_SOUND := True;
+    {$ENDIF}
     // Until the first pointer event: the centre, where it does not scroll the view
     TrackPointer(aWidth div 2, aHeight div 2);
     // Before Start: the cursors are made while the resources load
