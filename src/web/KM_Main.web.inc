@@ -50,6 +50,9 @@ type
     fTickSchedule: Cardinal;
     fUpdateStateSchedule: Cardinal;
     fRenderSchedule: Cardinal;
+    {$IFDEF KMR_BROWSER}
+    fLastSlotMs: Double; // the display frame of the last render slot (Frame)
+    {$ENDIF}
     fLastRenderTime: Cardinal;
     fFrameCount: Cardinal;
     fFrameTimes: Cardinal;
@@ -101,7 +104,7 @@ implementation
 uses
   SysUtils, Math, StrUtils,
   Forms, ExtCtrls,
-  KM_GameApp, KM_Log, KM_CommonUtils, KM_System, KM_Video, KM_WebThreads, KM_KeysSettings, KM_MapTypes
+  KM_GameApp, {$IFDEF KMR_BROWSER}KM_Game, {$ENDIF}KM_Log, KM_CommonUtils, KM_System, KM_Video, KM_WebThreads, KM_KeysSettings, KM_MapTypes
   {$IFNDEF KMR_HEADLESS}, KM_HostAPI{$ENDIF};
 
 const
@@ -308,9 +311,9 @@ begin
   // 1. Timers (the TTimer stand-ins count in GetTickCount64 milliseconds)
   FireDueTimers(Cardinal(GetTickCount64));
 
-  // 2. A tick, if one is due
+  // 2. A tick, if one is due; or the automatic save the last one asked for (TKMGame.AutoSave)
   elapsed := TimeSince(fTickSchedule);
-  if elapsed >= fGameTickInterval then
+  if {$IFDEF KMR_BROWSER}not gGame.DoDueAutosave and{$ENDIF} (elapsed >= fGameTickInterval) then
   begin
     gGameApp.DoGameTick;
     fTickSchedule := CalculateSchedule(fTickSchedule, elapsed, fGameTickInterval);
@@ -331,10 +334,18 @@ begin
   // 5. Idle state and render, on the render schedule, as the desktop's DoRender: UpdateStateIdle
   //    gets the time since the last render slot and moves scrolling and zoom by it, so it runs
   //    once per slot however often the host calls. Hidden, the slots still run (networking is
-  //    pumped there) and only the drawing is skipped
+  //    pumped there) and only the drawing is skipped.
+  //    In the browser the slots are the display's own frames, whose times come with the call: a frame
+  //    is drawn when two thirds of the limit's interval lie between it and the last one drawn, so every
+  //    one up to 90 Hz and every second one at 120 Hz. By the clock, the frame after a long tick came
+  //    too soon after the end of that one's work and was left out, ten times a second (T7f)
   renderInterval := GetRenderInterval;
+  {$IFDEF KMR_BROWSER}
+  if Abs(aNowMs - fLastSlotMs) * 3 >= renderInterval * 2 then
+  {$ELSE}
   elapsed := TimeSince(fRenderSchedule);
   if (renderInterval = 0) or (elapsed >= renderInterval) then
+  {$ENDIF}
   begin
     frameTime := TimeSince(fLastRenderTime);
     fLastRenderTime := TimeGet;
@@ -344,8 +355,12 @@ begin
       UpdateFPS(frameTime);
       gGameApp.Render;
     end;
+    {$IFDEF KMR_BROWSER}
+    fLastSlotMs := aNowMs;
+    {$ELSE}
     if renderInterval > 0 then
       fRenderSchedule := CalculateSchedule(fRenderSchedule, elapsed, renderInterval);
+    {$ENDIF}
   end;
 end;
 

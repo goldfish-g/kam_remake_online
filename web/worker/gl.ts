@@ -41,9 +41,28 @@ export class GLBackend {
   private encoder = new TextEncoder();
   /** Draw calls made, for the counters (DESIGN.md 5.7) */
   calls = 0;
+  /** Draw calls are counted but not made: a speed test of the game's own work, without a graphics card */
+  dry = false;
+  /** What the textures take, at four bytes a pixel */
+  textureBytes = 0;
+  private textureSizes = new Map<number, number>();
+  private unit = 0;
+  private bound = new Map<number, number>(); // texture unit -> handle
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
+  }
+
+  /** The graphics card, as far as the browser tells. */
+  renderer(): string {
+    const info = this.gl.getExtension('WEBGL_debug_renderer_info');
+    return String(this.gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER));
+  }
+
+  private setTextureSize(handle: number, bytes: number): void {
+    this.textureBytes += bytes - (this.textureSizes.get(handle) ?? 0);
+    if (bytes > 0) this.textureSizes.set(handle, bytes);
+    else this.textureSizes.delete(handle);
   }
 
   bind(memory: WebAssembly.Memory): void {
@@ -119,17 +138,28 @@ export class GLBackend {
         gl.vertexAttribPointer(i, size, type, normalized !== 0, stride, offset),
 
       createTexture: () => this.textures.add(gl.createTexture()),
-      deleteTexture: (h: number) => gl.deleteTexture(this.textures.remove(h)),
-      activeTexture: (unit: number) => gl.activeTexture(unit),
-      bindTexture: (target: number, h: number) => gl.bindTexture(target, this.textures.get(h)),
+      deleteTexture: (h: number) => {
+        this.setTextureSize(h, 0);
+        gl.deleteTexture(this.textures.remove(h));
+      },
+      activeTexture: (unit: number) => {
+        this.unit = unit;
+        gl.activeTexture(unit);
+      },
+      bindTexture: (target: number, h: number) => {
+        this.bound.set(this.unit, h);
+        gl.bindTexture(target, this.textures.get(h));
+      },
       texImage2D: (target: number, level: number, internalFormat: number, width: number, height: number,
-        format: number, type: number, ptr: number, len: number) =>
-        gl.texImage2D(target, level, internalFormat, width, height, 0, format, type, ptr === 0 ? null : this.bytes(ptr, len)),
+        format: number, type: number, ptr: number, len: number) => {
+        this.setTextureSize(this.bound.get(this.unit) ?? 0, width * height * 4);
+        gl.texImage2D(target, level, internalFormat, width, height, 0, format, type, ptr === 0 ? null : this.bytes(ptr, len));
+      },
       texParameteri: (target: number, name: number, value: number) => gl.texParameteri(target, name, value),
       pixelStorei: (name: number, value: number) => gl.pixelStorei(name, value),
 
-      drawArrays: (mode: number, first: number, count: number) => { this.calls++; gl.drawArrays(mode, first, count); },
-      drawElements: (mode: number, count: number, type: number, offset: number) => { this.calls++; gl.drawElements(mode, count, type, offset); },
+      drawArrays: (mode: number, first: number, count: number) => { this.calls++; if (!this.dry) gl.drawArrays(mode, first, count); },
+      drawElements: (mode: number, count: number, type: number, offset: number) => { this.calls++; if (!this.dry) gl.drawElements(mode, count, type, offset); },
 
       enable: (cap: number) => gl.enable(cap),
       disable: (cap: number) => gl.disable(cap),

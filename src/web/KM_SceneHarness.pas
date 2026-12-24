@@ -2,7 +2,9 @@ unit KM_SceneHarness;
 { Scene harness (Docs/WebPort/WORK.md P3.7; trial T6): puts the game into a chosen state and
   captures one frame, the same way every time, so that the pictures two builds draw (the legacy
   renderer and the GL compatibility layer) can be compared pixel by pixel. The scenes of T6 are in
-  tests/scenes/scenes.tsv; tools/scenes.sh runs them. Native SDL host only.
+  tests/scenes/scenes.tsv; tools/scenes.sh runs them. Captures are for the native SDL host only; the
+  browser runs steps (RunSceneSteps) and then plays on, for its speed test (web/shell/bench.ts,
+  trial T7 item f).
 
   A scene is a list of steps separated by ';'. Words are separated by spaces, and a word holding
   spaces goes in double quotes. Paths are relative to the game folder.
@@ -12,10 +14,14 @@ unit KM_SceneHarness;
                                           start a single map, as HeadlessSim --map (seed 4)
     sav <path.sav>                        load a save and replay on from it, as HeadlessSim --sav;
                                           its replay ends where the save was made
+    load <name>                           load a single-player save from Saves/, to play it on, as
+                                          the menu does
+    save <name>                           save the game, as the menu does
     replay <path.sav>                     play the replay of this save from the game's start, as
                                           HeadlessSim --replay
     editor <path.dat>                     open a map in the map editor
     ticks <n>                             play until the game's tick counter has moved on by n
+    reveal                                show the player the whole map
     view <x> <y>                          centre the view on this tile
     hand <n>                              centre the view on player n's start (counting from 0)
     pan <dx> <dy>                         move the view by this many tiles
@@ -40,18 +46,27 @@ unit KM_SceneHarness;
 
 interface
 
+// Runs the steps against the started game, which then plays on in real time. On failure aError says
+// which step failed and why
+function RunSceneSteps(const aSteps: string; out aError: string): Boolean;
+
+{$IFDEF KMR_HOST_SDL}
 // Runs the steps against the started game, then writes the frame to aShotFile as PNG.
 // On failure aError says which step failed and why.
 function RunScene(const aSteps, aShotFile: string; out aError: string): Boolean;
+{$ENDIF}
 
 implementation
 uses
   SysUtils, Classes, TypInfo,
   KM_Defaults, KM_CommonTypes, KM_CommonUtils, KM_Points, KM_GameTypes, KM_MapTypes, KM_InterfaceTypes,
-  KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_Render, KM_WebThreads, KM_HandsCollection,
-  KM_MapEditor,
+  KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_WebThreads, KM_HandsCollection,
+  KM_HandSpectator, KM_MapEditor,
+  {$IFDEF KMR_HOST_SDL}
+  KM_Render, KM_IoGraphicUtils, KM_HostSDL,
   {$IFDEF KMR_GL_LAYER}KM_GLLayer,{$ENDIF}
-  KM_IoGraphicUtils, KM_WebApp, KM_HostSDL;
+  {$ENDIF}
+  KM_WebApp;
 
 
 type
@@ -295,6 +310,13 @@ begin
     StartedGame(aStep);
   end
   else
+  if cmd = 'load' then
+  begin
+    CUSTOM_SEED_VALUE := 0;
+    gGameApp.NewGameSingleSave(Arg(w, 1));
+    StartedGame(aStep);
+  end
+  else
   if cmd = 'replay' then
   begin
     CUSTOM_SEED_VALUE := 0;
@@ -310,6 +332,18 @@ begin
   else
   if cmd = 'ticks' then
     PlayTicks(IntArg(w, 1))
+  else
+  if cmd = 'save' then
+  begin
+    NeedGame(cmd);
+    gGame.Save(Arg(w, 1));
+  end
+  else
+  if cmd = 'reveal' then
+  begin
+    NeedGame(cmd);
+    gMySpectator.Hand.FogOfWar.RevealEverything;
+  end
   else
   if cmd = 'view' then
   begin
@@ -396,6 +430,7 @@ begin
 end;
 
 
+{$IFDEF KMR_HOST_SDL}
 // The game's whole-map export: it draws into a framebuffer object and reads that back. It names
 // the file itself, after the date, under 'screenshots\'; that file is moved to the shot's place
 procedure CaptureMapImage(const aShotFile: string);
@@ -511,6 +546,31 @@ begin
 end;
 
 
+{$ENDIF}
+
+
+function RunSceneSteps(const aSteps: string; out aError: string): Boolean;
+var
+  step: string;
+begin
+  aError := '';
+  step := '';
+  // The steps play their ticks one per update; afterwards the game goes by the clock again
+  DBG_SIMPLE_TICK_RATE := True;
+  SKIP_SETTINGS_SAVE := True;
+  try
+    for step in aSteps.Split([';']) do
+      RunStep(Trim(step));
+  except
+    on E: Exception do
+      aError := Format('step "%s": %s: %s', [Trim(step), E.ClassName, E.Message]);
+  end;
+  DBG_SIMPLE_TICK_RATE := False;
+  Result := aError = '';
+end;
+
+
+{$IFDEF KMR_HOST_SDL}
 function RunScene(const aSteps, aShotFile: string; out aError: string): Boolean;
 var
   steps: TStringArray;
@@ -545,5 +605,6 @@ begin
   end;
   Result := aError = '';
 end;
+{$ENDIF}
 
 end.

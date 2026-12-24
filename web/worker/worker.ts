@@ -10,6 +10,8 @@ import type { FileStore, StoredFile } from '../wasi/persist.ts';
 import { GLBackend } from './gl.ts';
 import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
+import { SaveCompressor, inWorker } from './compress.ts';
+import { EchoCheck, FrameStats } from './stats.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet } from './assets.ts';
 
 interface GameExports {
@@ -32,6 +34,7 @@ interface GameExports {
   kmr_dialog_result(dialog: number, answer: number): void;
   kmr_fullscreen(active: number): void;
   kmr_music_ended(stream: number): void;
+  kmr_scene(ptr: number, len: number): number;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
 }
@@ -63,6 +66,13 @@ let persister: Persister | undefined;
 let running = false;
 let visible = true;
 let scheduled = false;
+// Counters, when the page asks for them (stats.ts)
+let stats: FrameStats | undefined;
+let echo: EchoCheck | undefined;
+let backend: GLBackend | undefined;
+let compressor: SaveCompressor | undefined;
+let files: MemFS | undefined;
+let presented = false;
 const decoder = new TextDecoder('utf-8');
 const encoder = new TextEncoder();
 
@@ -78,12 +88,12 @@ function stop(reason: string): void {
 // Saves, settings and everything else the game writes outlive the page (DESIGN.md 6.3): the files
 // kept in IndexedDB are applied over the game's files before the module starts. Without
 // IndexedDB the game still runs, and the player is told nothing will be kept.
-async function keepFiles(fs: MemFS): Promise<void> {
+async function keepFiles(fs: MemFS, database?: string): Promise<void> {
   fs.sealBase();
   let store: FileStore;
   let records: StoredFile[];
   try {
-    store = await openStore();
+    store = await openStore(database);
     records = await store.all();
   } catch (e) {
     store = new MemoryStore();
@@ -175,7 +185,7 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     sys_log: (level: number, ptr: number, len: number) => console.log(`[game] ${text(ptr, len)}`),
     sys_set_title: (ptr: number, len: number) => post('title', { text: text(ptr, len) }),
     // The canvas is presented when the frame's task ends
-    sys_present: () => {},
+    sys_present: () => { presented = true; },
     sys_vsync: () => {},
     sys_cursor_define: (id: number, width: number, height: number, hotX: number, hotY: number, ptr: number) => {
       const rgba = new Uint8ClampedArray(width * height * 4);
@@ -203,6 +213,8 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       post('status', { text: `Starting: ${what}` });
     },
     sys_fullscreen: (enable: number) => post('fullscreen', { enable: enable !== 0 }),
+    // A saved game to compress while the game plays on (compress.ts; work package P6.4)
+    sys_compress_later: (ptr: number, len: number, tail: number) => compressor?.later(text(ptr, len), tail >>> 0),
     sys_leave_warning: (enable: number) => post('leaveWarning', { enable: enable !== 0 }),
   };
 }
@@ -218,15 +230,45 @@ function applyInput(e: InputEvent): void {
     case 'mouseMove': g.kmr_mouse_move(e.shift, e.x, e.y); break;
     case 'wheel': g.kmr_mouse_wheel(e.shift, e.steps, e.x, e.y); break;
     case 'focus': g.kmr_focus(e.active ? 1 : 0); break;
-    case 'paste': {
-      const data = encoder.encode(e.text);
-      const ptr = g.kmr_alloc(Math.max(data.length, 1));
-      new Uint8Array(g.memory.buffer, ptr >>> 0, data.length).set(data);
-      g.kmr_paste(ptr, data.length);
-      g.kmr_free(ptr);
-      break;
-    }
+    case 'paste': withText(e.text, (ptr, len) => g.kmr_paste(ptr, len)); break;
   }
+}
+
+// Calls the module with a text in its memory
+function withText<T>(value: string, call: (ptr: number, len: number) => T): T {
+  const g = game!;
+  const data = encoder.encode(value);
+  const ptr = g.kmr_alloc(Math.max(data.length, 1));
+  new Uint8Array(g.memory.buffer, ptr >>> 0, data.length).set(data);
+  const result = call(ptr, data.length);
+  g.kmr_free(ptr);
+  return result;
+}
+
+// The game's frame with its counters: when it began and ended, whether it drew, what it drew with,
+// and whether it wrote a saved game
+function countedFrame(s: FrameStats, now: number): void {
+  presented = false;
+  const calls = backend!.calls;
+  const changes = files!.changes.size;
+  const start = performance.now();
+  game!.kmr_frame(now, visible ? 1 : 0);
+  const end = performance.now();
+  // Paths changed are listed until they are written back, seconds later (persist.ts)
+  const saved = files!.changes.size > changes && [...files!.changes.keys()].some((k) => k.endsWith('.sav'));
+  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved });
+  if (end - statsSent >= 1000) sendStats(end);
+}
+
+let statsSent = 0;
+let renderer = '';
+function sendStats(now: number): void {
+  statsSent = now;
+  post('stats', {
+    second: stats!.takeSecond(now), ...stats!.summary(), start: marks, visible,
+    memoryMB: Math.round(game!.memory.buffer.byteLength / 1048576), texturesMB: Math.round(backend!.textureBytes / 1048576),
+    renderer, socket: echo?.summary(),
+  });
 }
 
 // One frame, then the next is scheduled: an animation frame while visible (where the worker has
@@ -234,7 +276,8 @@ function applyInput(e: InputEvent): void {
 function frame(now: number): void {
   scheduled = false;
   if (!running || !game) return;
-  game.kmr_frame(now, visible ? 1 : 0);
+  if (stats) countedFrame(stats, now);
+  else game.kmr_frame(now, visible ? 1 : 0);
   if (running && game.kmr_running() === 0) {
     stop('the game has quit');
     return;
@@ -256,9 +299,39 @@ function schedule(again = false): void {
 }
 
 // Start-up timings, in milliseconds since the worker began (trial T7 item g: load times)
-const mark = (step: string) => console.log(`[start] ${performance.now().toFixed(0)} ms: ${step}`);
+const marks: { step: string; ms: number }[] = [];
+const mark = (step: string) => {
+  marks.push({ step, ms: Math.round(performance.now()) });
+  console.log(`[start] ${performance.now().toFixed(0)} ms: ${step}`);
+};
 
-async function start(m: { canvas: OffscreenCanvas; width: number; height: number }): Promise<void> {
+// The speed test's saved game (web/shell/bench.ts). A test site has it under Bench/, where the game
+// does not look; the test finds it among its saves, and keeps what it writes in a database of its
+// own, so that a player's saves are not touched
+const BENCH_DB = 'kmr-fs-bench';
+async function prepareBench(fs: MemFS): Promise<void> {
+  const from = fs.resolve(fs.root, '/kmr/Bench');
+  if (from?.kind !== 'dir') throw new Error('This site has no saved game for the speed test');
+  const saves = fs.mkdirp('/kmr/Saves');
+  for (const node of [...from.children.values()]) {
+    fs.detach(from, node.name);
+    fs.attach(saves, node);
+  }
+  await new Promise((done) => {
+    const r = indexedDB.deleteDatabase(BENCH_DB);
+    r.onsuccess = r.onerror = r.onblocked = done;
+  });
+}
+
+interface StartMessage {
+  canvas: OffscreenCanvas;
+  width: number;
+  height: number;
+  // Counters, and for tests: an echo server's address, the speed test, and draw calls left out
+  stats?: { echo?: string; bench?: boolean; dry?: boolean };
+}
+
+async function start(m: StartMessage): Promise<void> {
   mark('start message');
   canvas = m.canvas;
   canvas.width = m.width;
@@ -301,11 +374,15 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
     + `${assets.removed} old cache entries removed; ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   post('status', { text: 'Loading your saved games and settings' });
   mark('game files');
-  await keepFiles(fs);
+  files = fs;
+  if (m.stats?.bench) await prepareBench(fs);
+  await keepFiles(fs, m.stats?.bench ? BENCH_DB : undefined);
   mark('saved files');
   const module = await modulePromise;
   mark('module compiled');
   post('status', { text: 'Starting' });
+
+  compressor = new SaveCompressor(fs, inWorker(module), (t) => console.log(`[files] ${t}`));
 
   const wasi = new Wasi({
     fs,
@@ -315,7 +392,9 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
     stdout: (line) => console.log(`[out] ${line}`),
     stderr: (line) => console.warn(`[err] ${line}`),
   });
-  const glBackend = new GLBackend(gl);
+  const glBackend = backend = new GLBackend(gl);
+  glBackend.dry = !!m.stats?.dry;
+  if (m.stats) renderer = glBackend.renderer();
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.importsFor(module),
     sys: sysImports(),
@@ -339,6 +418,11 @@ async function start(m: { canvas: OffscreenCanvas; width: number; height: number
     stop('the game did not start');
     return;
   }
+  if (m.stats) {
+    stats = new FrameStats(performance.now());
+    if (!visible) stats.setVisible(false, performance.now());
+    if (m.stats.echo) echo = new EchoCheck(m.stats.echo);
+  }
   running = true;
   post('started');
   schedule();
@@ -357,6 +441,7 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'visibility':
         visible = m.visible;
+        stats?.setVisible(visible, performance.now());
         // A hidden page may be closed or discarded without another word
         if (!visible) persister?.flush();
         if (running) schedule(true);
@@ -367,6 +452,17 @@ self.onmessage = (ev: MessageEvent) => {
           canvas.height = m.height;
           game.kmr_resize(m.width, m.height);
         }
+        break;
+      // The speed test: puts the game into a state (KM_SceneHarness), and names what is measured next
+      case 'scene':
+        if (running && game) {
+          const from = performance.now();
+          const ok = withText(m.steps as string, (ptr, len) => game!.kmr_scene(ptr, len)) !== 0;
+          post('sceneDone', { ok, ms: Math.round(performance.now() - from) });
+        }
+        break;
+      case 'segment':
+        if (stats) post('segmentDone', { summary: stats.begin(m.name, performance.now()) });
         break;
       case 'dialogResult':
         if (running && game) game.kmr_dialog_result(m.dialog, m.answer);

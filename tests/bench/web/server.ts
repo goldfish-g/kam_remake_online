@@ -1,8 +1,13 @@
-// Serves the T3 speed test page and stores the results browsers send back.
+// Serves the T3 speed test page and the game's site (tools/web.sh start), and stores the results
+// browsers send back: each T3 result in a file of its own; the game's counters (web/shell/stats.ts)
+// in one file for each visit, replaced as the visit goes on. A WebSocket on /echo gets back what it
+// sends (trial T7 item a: does a hidden page keep its connection?).
 // Usage: node server.ts <web root> <port> <reports directory>
 // A file with a .gz copy next to it is sent compressed to browsers that accept gzip.
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, access, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import type { Socket } from 'node:net';
+import { readFile, readdir, rename, rm, writeFile, mkdir, access, stat } from 'node:fs/promises';
 import { join, extname, resolve, sep } from 'node:path';
 
 const root = resolve(process.argv[2]);
@@ -17,9 +22,11 @@ const types: Record<string, string> = {
 };
 let counter = 0;
 
+// A visit's report is named <kind>-<date>-<time>-<letters>
+const stampOf = (name: string) => name.replace(/^[a-z]+-/, '');
 const exists = (path: string) => access(path).then(() => true, () => false);
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'POST' && url.pathname === '/report') {
@@ -32,6 +39,19 @@ createServer(async (req, res) => {
       }
       const report = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       await mkdir(reports, { recursive: true });
+      if (typeof report.session === 'string') {
+        // The server may be reachable from outside: small reports only, and the oldest make room
+        if (!/^[a-z0-9-]{1,60}$/.test(report.session) || size > 1024 * 1024) throw new Error('bad report');
+        const kept = (await readdir(reports)).filter((n) => !n.startsWith('report-')).sort((a, b) => stampOf(a).localeCompare(stampOf(b)));
+        for (const old of kept.slice(0, Math.max(0, kept.length - 500))) await rm(join(reports, old));
+        // Put in place whole, so that nobody reads half a report
+        await writeFile(join(reports, `${report.session}.part`), JSON.stringify(report));
+        await rename(join(reports, `${report.session}.part`), join(reports, `${report.session}.json`));
+        console.log(`REPORT ${report.session} | ${report.minutes} min | ${report.renderer} | ${report.device?.userAgent}`);
+        res.writeHead(204).end();
+        return;
+      }
+      if (counter >= 500) throw new Error('enough reports');
       const file = join(reports, `report-${String(++counter).padStart(3, '0')}.json`);
       await writeFile(file, JSON.stringify(report));
       const timing = report.result?.stderr?.find((l: string) => l.includes('timing:')) ?? report.error;
@@ -69,4 +89,32 @@ createServer(async (req, res) => {
   } catch (e) {
     res.writeHead((e as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500).end();
   }
-}).listen(port, '0.0.0.0', () => console.log(`serving ${root} on port ${port}`));
+});
+
+// WebSocket frames as RFC 6455 has them: short text messages come back, pings are answered, and a
+// close is confirmed. Nothing the echo check does not send (long or split messages) is handled
+server.on('upgrade', (req, socket: Socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (req.url !== '/echo' || !key) return void socket.destroy();
+  const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  console.log(`ECHO open ${socket.remoteAddress}`);
+  let waiting = Buffer.alloc(0);
+  socket.on('data', (d) => {
+    waiting = Buffer.concat([waiting, d]);
+    while (waiting.length >= 6) {
+      const size = waiting[1] & 127;
+      if (size > 125) return void socket.destroy();
+      if (waiting.length < 6 + size) return;
+      const opcode = waiting[0] & 15;
+      const text = waiting.subarray(6, 6 + size).map((b, i) => b ^ waiting[2 + (i % 4)]);
+      waiting = waiting.subarray(6 + size);
+      socket.write(Buffer.concat([Buffer.from([0x80 | (opcode === 9 ? 10 : opcode), size]), text]));
+      if (opcode === 8) socket.end();
+    }
+  });
+  socket.on('error', () => {});
+  socket.on('close', () => console.log(`ECHO closed ${socket.remoteAddress}`));
+});
+
+server.listen(port, '0.0.0.0', () => console.log(`serving ${root} on port ${port}`));

@@ -82,6 +82,10 @@ type
     fLastSaveFileRel: UnicodeString;  // Relative pathname to last savegame we are playing, so game could restart from this point
 
     fAutosavesCnt: Integer;
+    {$IFDEF KMR_BROWSER}
+    fAutosaveDue: Boolean; // See AutoSave
+    fAutosaveTimestamp: TDateTime;
+    {$ENDIF}
     fLastSaves: TKMLimitedUniqueList<string>;
 
     fIsStarted: Boolean;
@@ -183,6 +187,9 @@ type
     procedure WaitForAllSavesToBeDone;
 
     procedure AutoSave(aTimestamp: TDateTime);
+    {$IFDEF KMR_BROWSER}
+    function DoDueAutosave: Boolean;
+    {$ENDIF}
     procedure AutoSaveAfterPT(aTimestamp: TDateTime);
     procedure MakeSavePoint;
     procedure SaveMapEditor(const aPathName: UnicodeString); overload;
@@ -1406,12 +1413,35 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// Web port: makes the save AutoSave put off; False if there is none
+function TKMGame.DoDueAutosave: Boolean;
+begin
+  Result := (Self <> nil) and fAutosaveDue;
+  if Result then
+    AutoSave(fAutosaveTimestamp);
+end;
+{$ENDIF}
+
+
 procedure TKMGame.AutoSave(aTimestamp: TDateTime);
 {$IFDEF WDC}
 var
   localIsMultiPlayerOrSpec: Boolean;
 {$ENDIF}
 begin
+  {$IFDEF KMR_BROWSER}
+  // Web port: a long game's tick and its save together would hold up the picture, so the save is made
+  // in the next frame, before the next tick (TKMMain.Frame). Not in multiplayer, where every player
+  // saves at the same moment of the game and the files must be the same
+  if not fAutosaveDue and not fParams.IsMultiPlayerOrSpec then
+  begin
+    fAutosaveDue := True;
+    fAutosaveTimestamp := aTimestamp;
+    Exit;
+  end;
+  fAutosaveDue := False;
+  {$ENDIF}
   Save(AUTOSAVE_SAVE_NAME, aTimestamp, fAutoSaveWorkerThreadHolder.Worker); //Save to temp file
 
   // If possible perform file deletion/renaming in a different thread so we don't delay game
@@ -2308,7 +2338,9 @@ begin
   end;
 
   mainStream.Write(True); // Save is compressed
-  AsyncSaveStreamsToFileAndFree(mainStream, headerStream, bodyStream, aPathName, SAVE_HEADER_MARKER, SAVE_BODY_MARKER, aSaveWorkerThread);
+  // Web port: back in the lobby the players' files are compared at once, by their bytes
+  AsyncSaveStreamsToFileAndFree(mainStream, headerStream, bodyStream, aPathName, SAVE_HEADER_MARKER, SAVE_BODY_MARKER, aSaveWorkerThread,
+                                SameText(ChangeFileExt(ExtractFileName(aPathName), ''), RETURN_TO_LOBBY_SAVE));
 
   // Save .sav.txt file
   if gGameSettings.DebugSaveGameAsText and DBG_SAVE_GAME_AS_TEXT then

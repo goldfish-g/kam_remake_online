@@ -1,0 +1,97 @@
+// Shared by the checks of trial T7 (Docs/WebPort/trials/T7.md), which run inside kmr-browsers
+// (tools/web.sh t7 <check>): the project's test server over the site in /w/site, whose reports the
+// game's counters send (web/shell/stats.ts), and the browsers.
+import { spawn, execFileSync } from 'node:child_process';
+import { readdir, readFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium, firefox, webkit } from 'playwright';
+
+export const OUT = '/out';
+export const REPORTS = join(OUT, 'reports');
+export const engines = { chromium, firefox, webkit };
+export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+export const load = async () => (await readFile('/proc/loadavg', 'utf8')).split(' ').slice(0, 3).join(' ');
+
+/** Software WebGL, as in check.mjs: there is no graphics card in the container. */
+export const LAUNCH = {
+  chromium: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
+  firefox: { headless: false },
+  webkit: { headless: false },
+};
+
+/** The test server (tests/bench/web/server.ts) on `port`; resolves once it answers. */
+export async function serve(port = 8080, site = '/w/site') {
+  await mkdir(REPORTS, { recursive: true });
+  const server = spawn('node', ['--no-warnings', '/w/server.ts', site, String(port), REPORTS], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const log = [];
+  server.stdout.on('data', (d) => log.push(...String(d).split('\n').filter((l) => l && !l.startsWith('GET '))));
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false)) break;
+    await sleep(100);
+  }
+  return { log, stop: () => server.kill() };
+}
+
+/** The reports visits have sent, by name. */
+export async function reports() {
+  const names = (await readdir(REPORTS).catch(() => [])).filter((n) => n.endsWith('.json')).sort();
+  return Promise.all(names.map(async (n) => JSON.parse(await readFile(join(REPORTS, n), 'utf8'))));
+}
+
+/** Processor time in seconds and resident memory in MB of the processes whose command matches. */
+export function processes(pattern) {
+  const out = execFileSync('ps', ['-eo', 'pid,rss,pss,cputimes,args', '--no-headers']).toString();
+  return out.split('\n').map((l) => l.trim().split(/\s+/)).filter((f) => f.length > 4 && pattern.test(f.slice(4).join(' ')))
+    .map(([pid, rss, pss, cpu, ...args]) => ({ pid: +pid, rssMB: Math.round(+rss / 1024), pssMB: Math.round(+pss / 1024), cpu: +cpu, args: args.join(' ').slice(0, 300) }));
+}
+
+const run = (command, args) => execFileSync(command, args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+/** xdotool: real key presses and clicks, which reach the browser before the page. */
+export const xdo = (...args) => { try { return run('xdotool', args.map(String)).trim(); } catch { return ''; } };
+
+/**
+ * A browser as a player runs it: its own window, no automation driving it, which would keep hidden
+ * pages awake and swallow the browser's shortcuts. The profile lasts as long as `profile`.
+ */
+export async function realBrowser(name, url, profile = `/tmp/profile-${name}`, app = false) {
+  if (!realBrowser.manager) {
+    realBrowser.manager = spawn('openbox', [], { stdio: 'ignore' });
+    await sleep(500);
+  }
+  await mkdir(profile, { recursive: true });
+  // Mozilla's Firefox: Playwright's keeps every tab visible
+  const exe = name === 'firefox' ? '/opt/firefox/firefox' : engines[name].executablePath();
+  if (name === 'firefox') {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(join(profile, 'user.js'), [
+      ['browser.shell.checkDefaultBrowser', false], ['browser.aboutwelcome.enabled', false], ['datareporting.policy.dataSubmissionEnabled', false],
+      ['browser.startup.homepage_override.mstone', 'ignore'], ['browser.tabs.warnOnClose', false], ['browser.warnOnQuit', false],
+      ['browser.sessionstore.resume_from_crash', false], ['app.update.enabled', false], ['browser.preonboarding.enabled', false], ['termsofuse.bypassNotification', true],
+      ['browser.startup.firstrunSkipsHomepage', false], ['trailhead.firstrun.didSeeAboutWelcome', true],
+    ].map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
+  }
+  const args = name === 'firefox' ? ['-no-remote', '-profile', profile, '-width', '1600', '-height', '1000', url]
+    : ['--no-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', `--user-data-dir=${profile}`,
+      '--window-size=1600,1000', '--window-position=0,0', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--password-store=basic', app ? `--app=${url}` : url];
+  const child = spawn(exe, args, { stdio: 'ignore', env: { ...process.env, HOME: '/tmp' } });
+  let gone = false;
+  child.on('exit', () => { gone = true; });
+  const windowOf = () => xdo('search', '--onlyvisible', '--class', name === 'firefox' ? 'firefox|nightly' : 'chrom').split('\n').filter(Boolean).pop();
+  return {
+    name, child, gone: () => gone, windowOf,
+    focus() { const w = windowOf(); if (w) xdo('windowactivate', '--sync', w); },
+    title() { const w = windowOf(); return w ? xdo('getwindowname', w) : ''; },
+    async close() { child.kill('SIGTERM'); for (let i = 0; i < 50 && !gone; i++) await sleep(100); if (!gone) child.kill('SIGKILL'); },
+  };
+}
+
+/** Waits until `test` gives something, at most `ms`. */
+export async function until(test, ms = 180000, every = 500) {
+  for (let t = 0; t < ms; t += every) {
+    const v = await test();
+    if (v) return v;
+    await sleep(every);
+  }
+  return undefined;
+}
+export const screenshot = (file) => run('import', ['-window', 'root', file]);

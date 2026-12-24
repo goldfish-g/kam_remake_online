@@ -50,6 +50,15 @@ procedure kmr_fullscreen(aActive: LongBool);
 // A music stream's track has played to its end (the BASS stand-in, work package P6.3)
 procedure kmr_music_ended(aStream: Integer);
 
+// What sys_compress_later asks for, called in a second instance of the module, whose game never
+// starts: the end of a saved game's file, compressed as the game would have (TKMemoryStream).
+// aData is freed; the result is aOutSize bytes for the caller to free
+function kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer;
+
+// Runs scene steps (KM_SceneHarness), UTF-8, and plays on from there; False when one failed, which
+// the log says. For the browser's speed test (trial T7 item f), not for players
+function kmr_scene(aSteps: PAnsiChar; aLen: Integer): LongBool;
+
 // False once the game has quit or crashed: the host stops calling kmr_frame
 function kmr_running: LongBool;
 
@@ -57,7 +66,7 @@ implementation
 uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
-  KM_HostAPI, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings;
+  KM_HostAPI, KM_CommonClasses, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_SceneHarness;
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -489,6 +498,51 @@ begin
   try
     SetString(s, aText, aLen);
     Clipboard.Receive(UTF8Decode(s));
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+function kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer;
+var
+  S: TKMemoryStream;
+begin
+  Result := nil;
+  aOutSize^ := 0;
+  try
+    try
+      S := TKMemoryStream.CompressAppended(aData, aSize);
+    finally
+      FreeMem(aData);
+    end;
+    try
+      Result := GetMem(S.Size);
+      Move(S.Memory^, Result^, S.Size);
+      aOutSize^ := S.Size;
+    finally
+      S.Free;
+    end;
+  except
+    // The file stays as it is, larger and valid
+    on E: Exception do
+      HostLog(2, 'compressing a saved game failed: ' + E.Message);
+  end;
+end;
+
+
+function kmr_scene(aSteps: PAnsiChar; aLen: Integer): LongBool;
+var
+  s: UTF8String;
+  error: string;
+begin
+  Result := False;
+  if not Ready then Exit;
+  try
+    SetString(s, aSteps, aLen);
+    Result := RunSceneSteps(UTF8Decode(s), error);
+    if not Result then
+      HostLog(2, 'scene failed: ' + error);
   except
     on E: Exception do Crash(E);
   end;

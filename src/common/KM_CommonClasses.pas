@@ -117,6 +117,11 @@ type
     procedure LoadFromStreamCompressed(aStream: TKMemoryStream; const aMarker: string = '');
 
     procedure AppendStream(aStream: TKMemoryStream; const aMarker: string);
+    // Web port: appends a stream that should be compressed as it is, for the host to compress later.
+    // Returns where its flag, size and bytes begin, which end the stream; CompressAppended gives what
+    // AppendStream would have written there
+    function AppendStreamUncompressed(aStream: TKMemoryStream; const aMarker: string): Cardinal;
+    class function CompressAppended(aData: Pointer; aSize: Cardinal): TKMemoryStream;
     procedure TrimToPosition;
 
     procedure LoadToStream(aStream: TKMemoryStream; const aMarker: string);
@@ -526,6 +531,37 @@ begin
     AppendNotCompressedStream(S, aMarker);
   finally
     S.Free;
+  end;
+end;
+
+
+function TKMemoryStream.AppendStreamUncompressed(aStream: TKMemoryStream; const aMarker: string): Cardinal;
+begin
+  PlaceMarker(aMarker);
+  Result := Position;
+  Write(False);
+  Write(Cardinal(aStream.Size));
+  CopyFrom(aStream, 0);
+end;
+
+
+class function TKMemoryStream.CompressAppended(aData: Pointer; aSize: Cardinal): TKMemoryStream;
+var
+  source, marker: TKMemoryStream;
+begin
+  source := TKMemoryStreamBinary.Create(True);
+  marker := TKMemoryStreamBinary.Create;
+  Result := TKMemoryStreamBinary.Create;
+  try
+    source.WriteBuffer(aData^, aSize);
+    Result.AppendStream(source, '');
+    // Without the marker, which is in place already
+    marker.PlaceMarker('');
+    Move((PByte(Result.Memory) + marker.Size)^, Result.Memory^, Result.Size - marker.Size);
+    Result.Size := Result.Size - marker.Size;
+  finally
+    source.Free;
+    marker.Free;
   end;
 end;
 

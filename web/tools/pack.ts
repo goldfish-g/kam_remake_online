@@ -6,6 +6,8 @@
 // them all.
 //
 // Usage: node --no-warnings web/tools/pack.ts <game folder> <site folder> <game revision>
+//        node --no-warnings web/tools/pack.ts --add <folder> <site folder> <path in the game folder>
+//                                               adds a folder's files to a site, as on-demand files
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -155,9 +157,35 @@ export function buildAssets(game: string, site: string, gameRevision: string): {
   return { manifest, report };
 }
 
+/** Adds the files of `folder` to a site as on-demand files under `at`, in place of any it has there. */
+export function addFiles(folder: string, site: string, at: string): Manifest {
+  const file = join(site, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
+  manifest.lazy = manifest.lazy.filter((f) => !f.path.toLowerCase().startsWith(`${at.toLowerCase()}/`));
+  mkdirSync(join(site, 'assets'), { recursive: true });
+  for (const path of [...walk(folder)].sort()) {
+    const data = readFileSync(join(folder, path));
+    const sha256 = hash(data);
+    writeFileSync(join(site, 'assets', sha256), data);
+    manifest.lazy.push({ path: `${at}/${path}`, size: data.length, sha256 });
+  }
+  const json = JSON.stringify(manifest);
+  writeFileSync(file, json);
+  writeFileSync(`${file}.gz`, gzipSync(json, { level: 9 }));
+  return manifest;
+}
+
 const MB = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--add') {
+  const [folder, site, at] = process.argv.slice(3);
+  if (!folder || !site || !at || !existsSync(folder) || !existsSync(join(site, 'manifest.json'))) {
+    console.error('usage: node pack.ts --add <folder> <site folder> <path in the game folder>');
+    process.exit(2);
+  }
+  const added = addFiles(folder, site, at).lazy.filter((f) => f.path.startsWith(`${at}/`));
+  for (const f of added) console.log(`added ${f.path} (${MB(f.size)})`);
+} else if (import.meta.url === `file://${process.argv[1]}`) {
   const [game, site, revision] = process.argv.slice(2);
   if (!game || !site || !revision || !existsSync(game)) {
     console.error('usage: node pack.ts <game folder> <site folder> <game revision>');

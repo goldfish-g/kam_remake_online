@@ -34,6 +34,9 @@
     {$IFNDEF UNIX}{$DEFINE UNIX}{$ENDIF}
     // OGG sounds are decoded by the browser, not by the native Vorbis library (DESIGN.md 8.1)
     {$DEFINE NO_OGG_SOUND}
+    // The game in the browser, with the page as its host: not the headless simulation, nor the native
+    // build on SDL
+    {$IFDEF CPUWASM32}{$IFNDEF KMR_HEADLESS}{$DEFINE KMR_BROWSER}{$ENDIF}{$ENDIF}
   {$ENDIF}
 
   // Currently FPC does not define UNICODE define because in Delphi it means more than just a

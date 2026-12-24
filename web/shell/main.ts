@@ -1,13 +1,14 @@
 // The page (Docs/WebPort/DESIGN.md 10; work packages P5.1, P5.4, P5.8). It hands the canvas to the
 // game's worker, captures input on the main thread and forwards it in order, and carries out what
 // the game asks of the page: title, cursors, notices, links, clipboard.
-import { KEY_CODES, BROWSER_KEYS } from './keys.ts';
+import { KEY_CODES, isBrowserKey } from './keys.ts';
 import { TouchInput, onScreenKeyboard } from './touch.ts';
 import { AudioEngine } from './audio.ts';
 import type { AudioOp } from './audio.ts';
 import { MusicPlayer } from './music.ts';
 import { Mp2Decoder } from './mp2.ts';
 import type { MusicOp } from './music.ts';
+import type { StatsReport } from './stats.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
@@ -34,6 +35,7 @@ const worker = new Worker('worker/worker.js', { type: 'module' });
 // and the browser scales it down to the window
 let scale = 1; // backing pixels per CSS pixel
 let gameSize = { width: MIN_WIDTH, height: MIN_HEIGHT };
+let fixedSize: { width: number; height: number } | undefined; // the speed test's
 
 function fitCanvas(): { width: number; height: number } {
   const cssWidth = Math.max(window.innerWidth, 1);
@@ -41,7 +43,7 @@ function fitCanvas(): { width: number; height: number } {
   scale = Math.max(1, MIN_WIDTH / cssWidth, MIN_HEIGHT / cssHeight);
   canvas.style.width = `${cssWidth}px`;
   canvas.style.height = `${cssHeight}px`;
-  gameSize = { width: Math.round(cssWidth * scale), height: Math.round(cssHeight * scale) };
+  gameSize = fixedSize ?? { width: Math.round(cssWidth * scale), height: Math.round(cssHeight * scale) };
   return gameSize;
 }
 
@@ -53,9 +55,13 @@ const gameY = (e: { offsetY: number }) => toGame(e.offsetY);
 // --- input, in order, sent in batches at most once a task ---
 let queue: unknown[] = [];
 // ?trace in the address logs every event sent to the game, to see what a gesture becomes
-const TRACE = new URLSearchParams(location.search).has('trace');
+const ADDRESS = new URLSearchParams(location.search);
+const TRACE = ADDRESS.has('trace');
 function send(event: unknown): void {
-  if (TRACE) console.log('input', JSON.stringify(event));
+  if (TRACE) {
+    console.log('input', JSON.stringify(event));
+    report?.trace(event);
+  }
   if (queue.length === 0) queueMicrotask(() => {
     worker.postMessage({ type: 'input', events: queue });
     queue = [];
@@ -91,10 +97,13 @@ function askToPersist(): void {
 // --- full screen: the game's setting and the browser's state follow each other (work package
 // P5.8, sys_fullscreen and kmr_fullscreen). Browsers grant full screen only in answer to the
 // player's input, so a request the browser refuses waits for the next click or key ---
-let wantFullscreen = false;
+let wantFullscreen = ADDRESS.has('fullscreen'); // ?fullscreen: from the first click or key on
 function enterFullscreen(): void {
   if (!wantFullscreen || document.fullscreenElement || !document.fullscreenEnabled) return;
-  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(
+    // Esc closes the game's menus; where the browser lets a page have it (Chromium, on HTTPS), it leaves
+    // full screen only when held (T7b). Elsewhere it leaves full screen, and the game does not see it
+    () => (navigator as any).keyboard?.lock?.(['Escape']), () => {}).catch(() => {});
 }
 document.addEventListener('fullscreenchange', () => {
   const active = !!document.fullscreenElement;
@@ -158,7 +167,7 @@ const holdPage = (e: BeforeUnloadEvent) => {
 };
 
 window.addEventListener('keydown', (e) => {
-  if (!started || question || BROWSER_KEYS.has(e.code)) return;
+  if (!started || question || isBrowserKey(e)) return;
   playerInput();
   // Ctrl+V reaches the game after the paste event has brought the text (DESIGN.md 10)
   if (e.ctrlKey && e.code === 'KeyV') {
@@ -177,7 +186,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  if (!started || question || BROWSER_KEYS.has(e.code)) return;
+  if (!started || question || isBrowserKey(e)) return;
   const vk = KEY_CODES[e.code];
   e.preventDefault();
   if (e.code === 'KeyV') pasteKey = false;
@@ -330,10 +339,36 @@ document.addEventListener('visibilitychange', () => {
   if (started && document.hidden) releaseAll();
   worker.postMessage({ type: 'visibility', visible: !document.hidden });
 });
-window.addEventListener('resize', () => {
+function resized(): { width: number; height: number } {
   const s = fitCanvas();
   if (started) worker.postMessage({ type: 'resize', ...s });
-});
+  return s;
+}
+window.addEventListener('resize', resized);
+
+// --- counters (?stats) and the speed test (?bench), for tests: trial T7, stats.ts and bench.ts ---
+const BENCH = ADDRESS.has('bench') ? new Set((ADDRESS.get('bench') || 'button').split(',')) : undefined;
+let report: StatsReport | undefined;
+async function count(): Promise<void> {
+  if (!BENCH && !ADDRESS.has('stats')) return;
+  (globalThis as any).kmrWorker = worker; // for the checks in tests/web/t7
+  const { StatsReport } = await import('./stats.ts');
+  report = new StatsReport(BENCH ? 'bench' : 'stats', () => {
+    const ctx = audio.ctx as AudioContext | undefined;
+    return { size: gameSize, audio: { ...audio.stats(), baseLatency: ctx?.baseLatency, outputLatency: ctx?.outputLatency } };
+  });
+}
+async function bench(): Promise<void> {
+  if (!BENCH || !report) return;
+  const { runBench } = await import('./bench.ts');
+  await runBench({
+    worker, send, report, options: BENCH, begin: playerInput,
+    size(fixed) {
+      fixedSize = fixed;
+      return resized();
+    },
+  });
+}
 
 // --- what the game asks of the page ---
 const cursors = new Map<number, string>();
@@ -380,7 +415,9 @@ worker.onmessage = (ev: MessageEvent) => {
       started = true;
       status.remove();
       canvas.focus();
+      void bench();
       break;
+    case 'stats': report?.update(m); break;
     case 'title': document.title = m.text; break;
     case 'cursorDefine': cursors.set(m.id, cursorCss(m.width, m.height, m.hotX, m.hotY, m.rgba)); break;
     case 'cursor': canvas.style.cursor = cursors.get(m.id) ?? 'default'; break;
@@ -417,6 +454,13 @@ worker.onmessage = (ev: MessageEvent) => {
   }
 };
 
-const s = fitCanvas();
+await count();
 const offscreen = canvas.transferControlToOffscreen();
-worker.postMessage({ type: 'start', canvas: offscreen, ...s }, [offscreen]);
+worker.postMessage({
+  type: 'start', canvas: offscreen, ...fitCanvas(),
+  stats: report && {
+    bench: !!BENCH, dry: BENCH?.has('dry'),
+    // ?echo: a connection to the server that lives as long as the page (trial T7 item a)
+    echo: ADDRESS.has('echo') ? new URL('echo', location.href.replace(/^http/, 'ws')).href : undefined,
+  },
+}, [offscreen]);

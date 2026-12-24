@@ -45,6 +45,11 @@ const
   KMR_NOTICE_WARNING = 1;
   KMR_NOTICE_ERROR = 2;
 
+// A saved game just written, whose last part, from byte aTail on, is not compressed: the page has
+// kmr_compress do that in a second worker, and puts the result in its place (WORK.md P6.4). The SDL
+// host does nothing: the file is valid as it is
+procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);
+
 // Pascal-side helpers over the raw calls
 procedure HostLog(aLevel: Integer; const aText: string);
 procedure HostSetTitle(const aText: string);
@@ -52,6 +57,7 @@ procedure HostCrash(const aText: string);
 procedure HostClipboardWrite(const aText: string);
 procedure HostNotice(aKind: Integer; const aText: string);
 procedure HostOpenURL(const aUrl: string);
+procedure HostCompressLater(const aFileName: string; aTail: Cardinal);
 procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
 procedure HostLoading(aStep, aTotal: Integer; const aText: string);
 
@@ -129,6 +135,10 @@ procedure sys_leave_warning(aEnable: LongBool);
 begin
   SDLHostLeaveWarning(aEnable);
 end;
+
+procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);
+begin
+end;
 {$ELSE}
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_log';
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_set_title';
@@ -144,6 +154,7 @@ procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integ
 procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_loading';
 procedure sys_fullscreen(aEnable: LongBool); external 'sys' name 'sys_fullscreen';
 procedure sys_leave_warning(aEnable: LongBool); external 'sys' name 'sys_leave_warning';
+procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal); external 'sys' name 'sys_compress_later';
 {$ENDIF}
 
 
@@ -216,6 +227,15 @@ var
 begin
   s := UTF8String(aText);
   sys_loading(aStep, aTotal, PAnsiChar(s), Length(s));
+end;
+
+
+procedure HostCompressLater(const aFileName: string; aTail: Cardinal);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aFileName);
+  sys_compress_later(PAnsiChar(s), Length(s), aTail);
 end;
 
 end.

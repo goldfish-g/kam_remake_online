@@ -6,15 +6,23 @@
 #                                                       builds the site into <site dir>
 #   WEB=<dir> tools/web.sh code <site dir>              puts new scripts and module into a site
 #                                                       built before, keeping its game files
+#   tools/web.sh bench <saved game folder> <site dir>   puts the speed test's saved game into a
+#                                                       site: a folder holding "Speed test.sav",
+#                                                       .bas and .rpl (trial T7 item f); ?bench in
+#                                                       the address then runs it. ?stats shows and
+#                                                       sends the counters of an ordinary visit
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
-#                                                       http://10.253.0.1:<port>/ over WireGuard
+#                                                       http://<this machine>:<port>/
 #   tools/web.sh log | stop
+#   tools/web.sh reports <dir>                          copies the reports visits have sent
 #   WEB=<dir> tools/web.sh check <game folder> <out dir> [chromium|firefox|webkit ...]
 #                                                       opens it headless in each browser (default
 #                                                       all three), keeps a screenshot after the
 #                                                       game has started and its console output
 #                                                       FLOW=<name> runs tests/web/flows/<name>.json
 #                                                       instead: clicks, keys, touch, screenshots
+#   SITE=<site dir> tools/web.sh t7 <check> <out dir> [arguments ...]
+#                                                       a check of trial T7: tests/web/t7/<check>.mjs
 #   tools/web.sh test                                   unit tests of the page's code
 #                                                       (tests/web/*.test.ts) in Node
 #
@@ -36,8 +44,8 @@ if [ "${1:-}" = --site ]; then
   T="node --no-warnings tests/smoke/web/transpile.ts"
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
-  for f in worker gl idb assets tz; do $T web/worker/$f.ts site/worker/$f.js; done
-  for f in main keys touch audio music mp2 mp2-worker; do $T web/shell/$f.ts site/$f.js; done
+  for f in worker gl idb assets tz stats compress compress-worker; do $T web/worker/$f.ts site/worker/$f.js; done
+  for f in main keys touch audio music mp2 mp2-worker stats bench; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js
@@ -91,24 +99,47 @@ case "${1:-}" in
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C /w/site .' \
       | tar -x -C "$OUT"
     ;;
+  bench)
+    SAVED=${2:?usage: tools/web.sh bench <saved game folder> <site dir>}
+    OUT=${3:?site dir}
+    [ -f "$SAVED/Speed test.sav" ] || { echo "$SAVED holds no 'Speed test.sav'" >&2; exit 2; }
+    {
+      tar -c web/tools
+      tar -c -C "$SAVED" --transform 's,^\.,bench/Speed test,' .
+      tar -c -C "$OUT" --transform 's,^,site/,' manifest.json
+    } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+        sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --add bench site Bench >&2 && tar -c -C site .' \
+      | tar -x -C "$OUT"
+    ;;
   start)
     GAME=${2:?usage: WEB=<dir> tools/web.sh start <game folder> [port]}
     PORT=${3:-8767}
+    # What visits have reported to the server it replaces is kept
+    KEPT=$(mktemp -d)
+    trap 'rm -rf "$KEPT"' EXIT
+    docker cp "$NAME:/w/reports/." "$KEPT/" >/dev/null 2>&1 || true
     docker rm -f "$NAME" >/dev/null 2>&1 || true
-    docker create --name "$NAME" -p "$PORT:$PORT" --memory 1g --memory-swap 1g "$IMAGE" \
+    # It starts again by itself after a reboot, its site being in the container. Not unless-stopped:
+    # the host stops its containers as it shuts down, and those would stay off (owner, 2026-12-24)
+    docker create --name "$NAME" --restart always -p "$PORT:$PORT" --memory 1g --memory-swap 1g "$IMAGE" \
       node --no-warnings /w/server.ts /w/site "$PORT" /w/reports >/dev/null
     tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$NAME:/"
+    tar -c -C "$KEPT" --transform 's,^\.,w/reports,' . | docker cp - "$NAME:/"
     site_tar "$GAME" | docker cp - "$NAME:/"
     docker start "$NAME" >/dev/null
     sleep 2
     docker logs "$NAME" 2>&1 | tail -3
-    echo "open http://10.253.0.1:$PORT/ (over WireGuard), or http://<build host>:$PORT/"
+    echo "open http://<this machine>:$PORT/"
     ;;
   log)
     docker logs "$NAME" 2>&1 | grep -v '^GET ' ;;
   test)
-    tar -c web tests/web | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+    tar -c web tests/web src/res/KM_ResKeys.pas | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x && node --no-warnings --test tests/web/*.test.ts' ;;
+  reports)
+    OUT=${2:?usage: tools/web.sh reports <dir>}
+    mkdir -p "$OUT"
+    docker cp "$NAME:/w/reports/." "$OUT/" 2>/dev/null || echo 'no reports yet' >&2 ;;
   stop)
     docker rm -f "$NAME" >/dev/null ;;
   check)
@@ -129,6 +160,23 @@ case "${1:-}" in
     docker start -a "$C" || rc=$?
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     exit $rc ;;
+  t7)
+    CHECK=${2:?usage: SITE=<site dir> tools/web.sh t7 <check> <out dir> [arguments ...]}
+    OUT=${3:?out dir}
+    : "${SITE:?set SITE to a site built before}"
+    shift 3
+    mkdir -p "$OUT"
+    C=kmr-web-t7-$CHECK-$$
+    trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+    docker create --name "$C" --init --shm-size=2g --network none --add-host kmr-server:127.0.0.1 --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" \
+      "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1920x1080x24" node /e2e/t7/$CHECK.mjs "$@" >/dev/null
+    tar -c --transform 's,^tests/web/,e2e/,' tests/web/t7 | docker cp - "$C:/"
+    tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$C:/"
+    site_tar - | docker cp - "$C:/"
+    rc=0
+    docker start -a "$C" || rc=$?
+    docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
+    exit $rc ;;
   *)
-    sed -n '2,26p' "$0" >&2; exit 2 ;;
+    sed -n '2,34p' "$0" >&2; exit 2 ;;
 esac

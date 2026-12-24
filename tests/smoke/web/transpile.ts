@@ -11,7 +11,8 @@ for (const rule of rewrites) {
   const [from, to] = rule.split('=');
   code = code.split(`'${from}`).join(`'${to}`);
 }
-// import specifiers: './x.ts' -> './x.js'
+// import specifiers, static and dynamic: './x.ts' -> './x.js'
 code = code.replace(/(from\s+'[^']+)\.ts'/g, "$1.js'");
+code = code.replace(/(\bimport\('[^']+)\.ts'\)/g, "$1.js')");
 mkdirSync(dirname(dest), { recursive: true });
 writeFileSync(dest, code);

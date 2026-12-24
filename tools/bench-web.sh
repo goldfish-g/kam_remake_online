@@ -70,7 +70,7 @@ case "${1:-}" in
     docker start "$NAME" >/dev/null
     sleep 2
     docker logs "$NAME" 2>&1 | grep -E 'scenarios:|serving'
-    echo "open http://10.253.0.1:$PORT/ on the phone (over WireGuard), or http://<build host>:$PORT/"
+    echo "open http://<this machine>:$PORT/ on the phone"
     ;;
   results)
     OUT=${2:?usage: tools/bench-web.sh results <dir>}
