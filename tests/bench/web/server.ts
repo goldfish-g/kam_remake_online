@@ -79,12 +79,12 @@ const server = createServer(async (req, res) => {
     };
     if (gzip) headers['content-encoding'] = 'gzip';
     if (req.headers['if-none-match'] === etag) {
-      console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 304`);
+      console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 304 0`);
       res.writeHead(304, headers).end();
       return;
     }
     const body = await readFile(sent);
-    console.log(`GET ${url.pathname} ${req.socket.remoteAddress}`);
+    console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 200 ${body.length}`);
     res.writeHead(200, headers).end(body);
   } catch (e) {
     res.writeHead((e as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500).end();
