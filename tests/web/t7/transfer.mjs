@@ -11,7 +11,7 @@
 //           damaged or hostile files are refused; nothing is replaced unasked; it survives a reload
 //   progress  how far a campaign is, out of one browser and into another (a site with the campaigns)
 //   update  saves kept with an older build of the site (WITH/site-before) are there with this one
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
 import { readZip, writeZip } from '/w/site/worker/zip.js';
@@ -357,11 +357,16 @@ const PARTS = {
 
   async update(browser) {
     const v = await visit({ browser, tag: 'update' });
+    // Which build the page has: the size of its program
+    const has = (dir) => stat(`${dir}/kmr.wasm`).then((s) => s.size);
+    const got = () => v.page.evaluate(() => fetch('kmr.wasm').then((r) => r.arrayBuffer()).then((b) => b.byteLength));
+    const [before, now] = [await has('/with/site-before'), await has('/w/site')];
+    check('the two builds differ', before !== now, `${before} and ${now} bytes`);
     // The site as it was before, in the place of this one
     await rename('/w/site', '/w/site-new');
     await rename('/with/site-before', '/w/site');
     await v.open();
-    check('the older build runs', !(await v.page.evaluate(() => fetch('files.js').then((r) => r.ok))));
+    check('the older build runs', await got() === before);
     await v.menu(512, 354);
     await v.menu(512, 354);
     await until(() => v.playing(), 60000);
@@ -377,7 +382,7 @@ const PARTS = {
     await rename('/w/site', '/w/site-old');
     await rename('/w/site-new', '/w/site');
     await v.open();
-    check('the new build runs', await v.page.evaluate(() => fetch('files.js').then((r) => r.ok)));
+    check('the new build runs', await got() === now);
     check('the save is still kept', (await v.kept(/^\/kmr\/saves\/before the update\//)).length === kept?.length);
     await toLoadList(v);
     await v.shot('list');
