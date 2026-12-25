@@ -44,9 +44,10 @@ type
     fResolutions: TKMResolutions;
     fFPSString: String;
     fStopRequested: Boolean;
-    fMapCacheUpdater: TTMapsCacheUpdater;
     {$IFDEF KMR_BROWSER}
-    fFilesReady: Boolean; // every map has arrived and is still to be looked through (Frame)
+    fMapsToCache: TStringList; // names of maps, each with its kind (FilesReady)
+    {$ELSE}
+    fMapCacheUpdater: TTMapsCacheUpdater;
     {$ENDIF}
 
     // Frame loop (DESIGN.md 4), in the game's own milliseconds (TimeGet)
@@ -67,6 +68,9 @@ type
     function GetRenderInterval: Cardinal;
     procedure LoadingStep;
     procedure LoadingText(const aData: UnicodeString);
+    {$IFDEF KMR_BROWSER}
+    procedure CacheMaps;
+    {$ENDIF}
   public
     constructor Create;
     destructor Destroy; override;
@@ -116,6 +120,9 @@ uses
 const
   UI_UPDATE_INTERVAL = 100;
   FPS_INTERVAL = 1000;
+  {$IFDEF KMR_BROWSER}
+  CACHE_MAPS_MS = 4; // of a frame, see CacheMaps
+  {$ENDIF}
 
 
 // As the desktop unit: the millisecond clock wraps
@@ -159,6 +166,9 @@ begin
   fGameTickInterval := 100;
   fFormMain := TKMWebFormMain.Create;
   fResolutions := TKMResolutions.Create;
+  {$IFDEF KMR_BROWSER}
+  fMapsToCache := TStringList.Create;
+  {$ENDIF}
 end;
 
 
@@ -171,8 +181,10 @@ begin
       gLog.AddTime('Stopping game application...');
     FreeAndNil(gSystem);
     FreeAndNil(fResolutions);
+    {$IFNDEF KMR_BROWSER}
     if fMapCacheUpdater <> nil then
       fMapCacheUpdater.Stop;
+    {$ENDIF}
     // Key settings are saved while gGameApp's resources still exist
     if (gKeySettings <> nil) and (gGameApp <> nil) then
       gKeySettings.SaveToXML;
@@ -187,6 +199,9 @@ begin
         gLog.AddTime('Exception while closing game app: ' + E.Message);
   end;
   fFormMain.Free;
+  {$IFDEF KMR_BROWSER}
+  fMapsToCache.Free;
+  {$ENDIF}
   inherited;
 end;
 
@@ -244,7 +259,7 @@ begin
 
   {$IFNDEF KMR_BROWSER}
   // Update map cache files (*.mi), as the desktop does; the job runs from the frame loop.
-  // In the browser most maps are still to arrive (FilesReady)
+  // In the browser most maps are still to arrive (CacheMaps)
   fMapCacheUpdater := TTMapsCacheUpdater.Create([mkSP, mkMP, mkDL]);
   {$ENDIF}
 
@@ -308,10 +323,48 @@ end;
 
 
 {$IFDEF KMR_BROWSER}
-// The page has all of the game's files (kmr_files_ready)
+// The page has all of the game's files (kmr_files_ready). Now every map can get its cache file (*.mi),
+// which the desktop's TTMapsCacheUpdater sees to in a thread
 procedure TKMMain.FilesReady;
+var
+  MK: TKMMapKind;
+  searchRec: TSearchRec;
 begin
-  fFilesReady := True;
+  for MK in [mkSP, mkMP, mkDL] do
+    if FindFirst(ExeDir + MAP_FOLDER_NAME[MK] + PathDelim + '*', faDirectory, searchRec) = 0 then
+    try
+      repeat
+        if (searchRec.Name <> '.') and (searchRec.Name <> '..')
+        and FileExists(TKMapsCollection.FullPath(searchRec.Name, '.dat', MK))
+        and FileExists(TKMapsCollection.FullPath(searchRec.Name, '.map', MK)) then
+          fMapsToCache.AddObject(searchRec.Name, TObject(PtrUInt(Ord(MK))));
+      until FindNext(searchRec) <> 0;
+    finally
+      FindClose(searchRec);
+    end;
+end;
+
+
+// One map after another, for a few milliseconds of a frame: all of them take a second and more, which
+// the menu would stand still for
+procedure TKMMain.CacheMaps;
+var
+  from: Cardinal;
+  last: Integer;
+begin
+  from := TimeGet;
+  while (fMapsToCache.Count > 0) and (TimeSince(from) < CACHE_MAPS_MS) do
+  begin
+    last := fMapsToCache.Count - 1;
+    try
+      // Creating the TKMMapInfo updates the cache file
+      TKMMapInfo.Create(fMapsToCache[last], False, TKMMapKind(PtrUInt(fMapsToCache.Objects[last]))).Free;
+    except
+      on E: Exception do
+        gLog.AddTime('Error loading map "%s"', [fMapsToCache[last]]);
+    end;
+    fMapsToCache.Delete(last);
+  end;
 end;
 {$ENDIF}
 
@@ -360,12 +413,8 @@ begin
 
   // 4. The jobs the desktop runs on threads (map, save and campaign scans)
   {$IFDEF KMR_BROWSER}
-  // Looking through all maps for the first time takes a second or more, which no game must stand still for
-  if fFilesReady and (gGame = nil) then
-  begin
-    fFilesReady := False;
-    fMapCacheUpdater := TTMapsCacheUpdater.Create([mkSP, mkMP, mkDL]);
-  end;
+  if gGame = nil then
+    CacheMaps;
   {$ENDIF}
   TKMInlineThread.RunPending;
 
