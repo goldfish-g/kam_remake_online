@@ -5,7 +5,7 @@
 // "in use" what is left once Chromium has cleared away what nothing uses any more.
 //
 // Usage: memory.mjs [--mbit <n>] [browser ...]    (--mbit: the line's speed; default: as fast as it goes)
-import { LAUNCH, engines, line, load, processes, reports, serve, sleep } from './lib.mjs';
+import { LAUNCH, allHere, engines, line, load, processes, reports, serve, sleep } from './lib.mjs';
 
 const args = process.argv.slice(2);
 const mbit = args[0] === '--mbit' ? Number(args.splice(0, 2)[1]) : 0;
@@ -61,8 +61,7 @@ for (const name of args.length > 0 ? args : ['chromium', 'firefox']) {
   const menu = () => page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 240000, polling: 100 });
   await part('first visit, to the menu', async () => { await page.goto(`http://127.0.0.1:${mbit ? 8081 : 8080}/?stats`); await menu(); });
   await part('in the menu, until all is here', async () => {
-    const coming = (some) => page.waitForFunction((s) => !!document.getElementById('coming')?.textContent === s, some, { timeout: some ? 5000 : 240000, polling: 50 });
-    await coming(true).then(() => coming(false), () => {}); // the site of before has nothing to come
+    await allHere(page);
     await sleep(8000);
   });
   await part('into the first mission', async () => {

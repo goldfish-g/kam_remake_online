@@ -16,7 +16,7 @@ import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, allHere, engines, load, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', ...parts] = process.argv.slice(2);
 const PLAIN = 'http://kmr-server:8080', SECURE = 'http://127.0.0.1:8080';
@@ -172,6 +172,7 @@ const PARTS = {
   async both() {
     const a = await visit({ tag: 'both', query: '?trace' });
     await a.started('the ordinary way starts');
+    await allHere(a.page);
     await a.page.close();
     const b = await visit({ context: a.context, tag: 'both' });
     check('the own way asks all the same', /your own files/.test(await b.text()));

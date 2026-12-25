@@ -58,6 +58,12 @@ export function line(mbit, port, to) {
   }).listen(port, '127.0.0.1');
 }
 
+/** Resolves once the files that come after the start are here (web/worker/later.ts), if any are to come. */
+export async function allHere(page) {
+  const coming = (some) => page.waitForFunction((s) => !!document.getElementById('coming')?.textContent === s, some, { timeout: some ? 5000 : 240000, polling: 50 });
+  await coming(true).then(() => coming(false), () => {});
+}
+
 /** The reports visits have sent, by name. */
 export async function reports() {
   const names = (await readdir(REPORTS).catch(() => [])).filter((n) => n.endsWith('.json')).sort();
