@@ -259,6 +259,7 @@ end;
 procedure TKMGUICommonOptions.CreateRes(var aTopBlock: Integer; var aLeftBlock: Integer);
 begin
   if not IsMenu then Exit;
+  {$IFDEF KMR_BROWSER}Exit;{$ENDIF} // The page has the size of its window. Full screen is with the graphics
 
   // Resolutions section
   Panel_Res := TKMPanel.Create(Panel_Options, aLeftBlock, aTopBlock, 280, 175);
@@ -303,8 +304,14 @@ begin
 
     if IsMenu then
     begin
+      {$IFDEF KMR_BROWSER}
+      // The browser always waits for the display
+      CheckBox_FullScreen := TKMCheckBox.Create(Panel_GFX, 10, 70, 260, 20, gResTexts[TX_MENU_OPTIONS_FULLSCREEN], fntMetal);
+      CheckBox_FullScreen.OnClick := ApplyResolution;
+      {$ELSE}
       CheckBox_VSync := TKMCheckBox.Create(Panel_GFX, 10, 70, 260, 20, gResTexts[TX_MENU_OPTIONS_VSYNC], fntMetal);
       CheckBox_VSync.OnClick := Change;
+      {$ENDIF}
 
       CheckBox_ShadowQuality := TKMCheckBox.Create(Panel_GFX, 10, 90, 260, 20, gResTexts[TX_MENU_OPTIONS_SHADOW_QUALITY], fntMetal);
       CheckBox_ShadowQuality.OnClick := Change;
@@ -600,7 +607,9 @@ begin
   // Only in Menu
   if IsMenu then
   begin
+    {$IFNDEF KMR_BROWSER}
     CheckBox_VSync.Checked         := gMainSettings.VSync;
+    {$ENDIF}
     CheckBox_FullFonts.Enabled     := not gResLocales.LocaleByCode(gGameSettings.Locale).NeedsFullFonts;
     CheckBox_FullFonts.Checked     := gGameSettings.GFX.LoadFullFonts or not CheckBox_FullFonts.Enabled;
     CheckBox_ShadowQuality.Checked := gGameSettings.GFX.AlphaShadows;
@@ -696,11 +705,13 @@ begin
   // Only in Menu
   if IsMenu then
   begin
-    gMainSettings.VSync        := CheckBox_VSync.Checked;
     gGameSettings.GFX.AlphaShadows := CheckBox_ShadowQuality.Checked;
 
     // Menu options
+    {$IFNDEF KMR_BROWSER}
+    gMainSettings.VSync        := CheckBox_VSync.Checked;
     SetupVSync(gMainSettings.VSync);
+    {$ENDIF}
 
     if Sender = CheckBox_FullFonts then
     begin
@@ -809,6 +820,10 @@ begin
   if fResolutions.Count = 0 then Exit;
 
   gMainSettings.FullScreen := CheckBox_FullScreen.Checked;
+  {$IFDEF KMR_BROWSER}
+  gMain.ReinitRender(True);
+  Exit;
+  {$ENDIF}
 
   ResID := DropBox_Resolution.ItemIndex;
   RefID := DropBox_RefreshRate.ItemIndex;
@@ -852,6 +867,11 @@ var
   resIndex: TKMScreenResIndex;
   selectedResolutionIndex: Integer;
 begin
+  {$IFDEF KMR_BROWSER}
+  CheckBox_FullScreen.Checked := gMainSettings.FullScreen;
+  Exit;
+  {$ENDIF}
+
   DropBox_Resolution.Clear;
   DropBox_RefreshRate.Clear;
 

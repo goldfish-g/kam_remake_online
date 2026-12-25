@@ -192,7 +192,7 @@ const PARTS = {
     const v = await visit({ browser, tag: 'lists' });
     await v.open();
     // Replays
-    await v.menu(512, 474, 1500);
+    await v.menu(512, 434, 1500);
     await v.shot('replays-empty');
     check('a save comes in from the replay list', await v.choose(445, 686, native) === '');
     await sleep(1500);
@@ -204,7 +204,7 @@ const PARTS = {
     const moves = await until(async () => Buffer.compare(frame, await v.page.screenshot()) !== 0, 10000, 1000);
     check('it is watched', !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)) && moves);
     await v.open();
-    await v.menu(512, 474, 1500);
+    await v.menu(512, 434, 1500);
     await v.menu(300, 174);
     const replay = await v.file(() => v.menu(265, 686));
     check('the replay goes to a file', /Saves\/Long mission\/Long mission\.rpl/.test(names(replay.entries)), names(replay.entries));
@@ -235,7 +235,7 @@ const PARTS = {
     await v.menu(372, 709, 500); // Start
     await v.plays('the map is played', 'map-played');
     await v.open();
-    await v.menu(512, 434, 3000);
+    await v.menu(512, 394, 3000);
     await v.menu(520, 104, 800);
     await v.shot('map-editor');
     const edited = await v.file(() => v.menu(412, 615));

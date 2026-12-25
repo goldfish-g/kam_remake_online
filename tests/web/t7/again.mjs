@@ -13,7 +13,7 @@ const check = (ok, text, more = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} 
 let server;
 const site = async (before) => { server?.stop(); await sleep(300); server = await serve(8080, before ? '/with/site-before' : '/w/site'); };
 // The menu's lines have moved since: the options in the site before and in this one
-const OPTIONS = { before: [512, 514], now: [512, 514] };
+const OPTIONS = { before: [512, 514], now: [512, 474] };
 
 const browser = await engines[name].launch(LAUNCH[name]);
 let context, page, log;

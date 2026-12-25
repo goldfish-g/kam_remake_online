@@ -8,10 +8,10 @@
     {"press": "Control+A"}, {"type": "Desync test"}, {"wait": 300}, {"click": [100, 727]}, {"wait": 8000},
     {"run": "desync-replay", "arg": "/kmr/saves/desync test/desync test.rpl"},
     {"reload": true},
-    {"click": [512, 474]}, {"wait": 2000},
+    {"click": [512, 434]}, {"wait": 2000},
     {"click": [250, 173]}, {"wait": 500}, {"click": [355, 575]}, {"wait": 40000}, {"shot": "question"},
     {"button": "No"}, {"wait": 3000}, {"shot": "after-no"},
-    {"click": [212, 644]}, {"wait": 1500}, {"click": [512, 474]}, {"wait": 2000},
+    {"click": [212, 644]}, {"wait": 1500}, {"click": [512, 434]}, {"wait": 2000},
     {"click": [250, 173]}, {"wait": 500}, {"click": [355, 575]}, {"wait": 40000},
     {"button": "Yes to all"}, {"wait": 10000}, {"shot": "continued"}
   ]

@@ -28,7 +28,7 @@ async function visit() {
 }
 const click = async (x, y, ms = 600) => { await page.mouse.click(x, y); await sleep(ms); };
 const shot = (file) => page.screenshot({ path: `${OUT}/${file}.png` });
-const OPTIONS = [512, 514];
+const OPTIONS = [512, 474];
 
 // The settings file as the browser keeps it, read by a page of the site that runs no game
 const reader = await context.newPage();

@@ -69,6 +69,17 @@ begin
       Button_MM_Options.OnClick      := ButtonClick;
       Button_MM_Credits.OnClick      := ButtonClick;
       Button_MM_Quit.OnClick         := ButtonClick;
+
+      {$IFDEF KMR_BROWSER}
+      // There is no multiplayer in the browser yet (Docs/WebPort/WORK.md P7), and a page cannot close
+      // its own tab
+      Button_MM_MultiPlayer.Hide;
+      Button_MM_Quit.Hide;
+      Button_MM_MapEd.Top   := 40;
+      Button_MM_Replays.Top := 80;
+      Button_MM_Options.Top := 120;
+      Button_MM_Credits.Top := 160;
+      {$ENDIF}
 end;
 
 

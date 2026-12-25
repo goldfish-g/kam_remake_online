@@ -45,7 +45,7 @@ const
 const
   // Anything that is a debug mechanism not intended for the Release whould be listed here, so that we know at a glance what kind of build we are having
   GAME_VERSION_POSTFIX = ''
-    {$IFDEF DBG_SKIP_SECURE_AUTH} + ' [UNSECURE]' {$ENDIF}
+    {$IFDEF DBG_SKIP_SECURE_AUTH} {$IFNDEF KMR_BROWSER} + ' [UNSECURE]' {$ENDIF} {$ENDIF}
     {$IFDEF DEBUG} + ' [DEBUG]' {$ENDIF}
     {$IFDEF WDC64} + ' [x64]' {$ENDIF}
     {$IFDEF DBG_RNG_SPY} + ' [RNGSPY]' {$ENDIF}

@@ -311,7 +311,7 @@ var
   I: Integer;
   version: UnicodeString;
 begin
-  version := UnicodeString(GAME_VERSION) + ' / ' + gGameApp.RenderVersion;
+  version := UnicodeString(GAME_VERSION){$IFNDEF KMR_BROWSER} + ' / ' + gGameApp.RenderVersion{$ENDIF};
 
   if gMain <> nil then // could be nil if used from utils
     gMain.HandleStatusBarText(spKMRVersion, 'KMR ' +  version);
