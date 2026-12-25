@@ -15,7 +15,7 @@ import { constants, deflateSync, inflateSync } from 'node:zlib';
 import { classify, buildAssets, fontHead } from '../../web/tools/pack.ts';
 import { LAYOUTS, MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
 import type { AssetCache, LoadOptions, LoadResult } from '../../web/worker/assets.ts';
-import type { LaterHost } from '../../web/worker/later.ts';
+import type { LaterHost, Part } from '../../web/worker/later.ts';
 import type { ManifestPack } from '../../web/tools/pack.ts';
 import { readNow } from './blobs.ts';
 
@@ -91,15 +91,17 @@ function fixture() {
   const requests: string[] = [];
   const fetchStub = (async (url: URL, init?: RequestInit) => {
     const rel = decodeURIComponent(url.pathname.replace(/^\/site\//, ''));
-    const from = Number(/^bytes=(\d+)-$/.exec(new Headers(init?.headers).get('range') ?? '')?.[1] ?? 0);
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    const from = Number(range?.[1] ?? 0);
     requests.push(from > 0 ? `${rel} from ${from}` : rel);
     const file = join(site, rel);
-    return existsSync(file) ? new Response(readFileSync(file).subarray(from), { status: from > 0 ? 206 : 200 }) : new Response('', { status: 404 });
+    if (!existsSync(file)) return new Response('', { status: 404 });
+    return range ? new Response(readFileSync(file).subarray(from, Number(range[2]) + 1), { status: 206 }) : new Response(readFileSync(file));
   }) as unknown as typeof fetch;
-  const syncStub = (url: string, from?: number) => {
+  const syncStub = (url: string, part?: Part) => {
     const file = join(site, decodeURIComponent(new URL(url).pathname.replace(/^\/site\//, '')));
-    requests.push(`sync ${file.slice(site.length + 1)}${from === undefined ? '' : ` from ${from}`}`);
-    return existsSync(file) ? new Uint8Array(readFileSync(file).subarray(from ?? 0)) : undefined;
+    requests.push(`sync ${file.slice(site.length + 1)}${part?.from ? ` from ${part.from}` : ''}`);
+    return existsSync(file) ? new Uint8Array(readFileSync(file).subarray(part?.from ?? 0, part?.end)) : undefined;
   };
   const siteUrl = new URL('http://test/site/');
   /** A visit to the site as it is now: the file system once the game could start, reading from it as a worker does. */
@@ -250,6 +252,59 @@ test('a download that broke off goes on from where it was, also when the game ca
       const other = packs.filter((p) => p.later && p !== units).map(asset);
       assert.deepEqual(f.requests, damaged ? [`${asset(units)} from 4`, asset(units), ...other] : [asset(units), `${asset(units)} from 4`, ...other]);
       assert.equal(w.read('data/Sprites/Units_a.rxx'), 'units alpha');
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a pack that gzip does not shrink comes in pieces, also from a server that gives only whole files', async () => {
+  const f = fixture();
+  try {
+    const noise = Buffer.alloc(2.5 * 1048576);
+    for (let i = 0, x = 1; i < noise.length; i++) noise[i] = (x = (x * 48271) % 2147483647) >> 8;
+    writeFileSync(join(f.game, 'data/Sprites/Units_a.rxx'), noise);
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const units = packOf(packs, 'units');
+    assert.equal(units.sent, undefined);
+    for (const whole of [false, true]) {
+      const v = await f.visit(new MemoryAssetCache(), {}, whole ? { fetch: ((url: URL) => f.fetchStub(url)) as unknown as typeof fetch } : {});
+      f.requests.length = 0;
+      await v.later.run();
+      const wanted = whole ? [asset(units)] : [asset(units), `${asset(units)} from 1048576`, `${asset(units)} from 2097152`];
+      assert.deepEqual(f.requests.filter((r) => r.startsWith(asset(units))), wanted);
+      assert.deepEqual(Buffer.from(v.fs.readFile('/kmr/data/Sprites/Units_a.rxx')!), noise);
+      // And when the game cannot wait: the player sees it getting less
+      const missing: (number | undefined)[] = [];
+      const w = await f.visit(new MemoryAssetCache(), {}, { waiting: (_, n) => missing.push(n), ...(whole ? { now: (url: string) => f.syncStub(url) } : {}) });
+      f.requests.length = 0;
+      assert.deepEqual(Buffer.from(w.fs.readFile('/kmr/data/Sprites/Units_a.rxx')!), noise);
+      assert.deepEqual(f.requests, wanted.map((r) => `sync ${r}`));
+      assert.deepEqual(missing, [...whole ? [units.size] : [units.size, units.size - 1048576, units.size - 2097152], undefined]);
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a later pack that is damaged or missing on the server does not keep the others from coming', async () => {
+  const f = fixture();
+  try {
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const units = join(f.site, asset(packOf(packs, 'units')));
+    const maps = packOf(packs, 'maps');
+    for (const spoil of [() => writeFileSync(units, 'units alphA'), () => rmSync(units)]) {
+      spoil();
+      const slept: number[] = [];
+      let far = 0;
+      const v = await f.visit(new MemoryAssetCache(), {}, { sleep: async (ms) => { slept.push(ms); }, progress: (here, of) => { far = here / of; } });
+      f.requests.length = 0;
+      await v.later.run();
+      assert.deepEqual(f.requests.slice(0, 4), [...Array(3).fill(asset(packOf(packs, 'units'))), asset(maps)]);
+      assert.deepEqual(slept, [4000, 8000]);
+      assert.equal(far, 1);
+      assert.equal(v.read('MapsMP/x/x.dat'), 'mp dat');
+      assert.equal(v.fs.readFile('/kmr/data/Sprites/Units_a.rxx'), undefined);
     }
   } finally {
     rmSync(f.root, { recursive: true, force: true });

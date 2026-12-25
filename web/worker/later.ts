@@ -3,7 +3,9 @@
 // beginning, with every file's size, and arrive while the game runs, one after another. When the game
 // opens a file whose pack is not here yet, that pack is fetched at once, and the game waits for it. A
 // pack marked 'asked' comes in no other way. A download that broke off, or that the game cannot wait
-// for, goes on from where it was, unless the whole pack compressed is less than what is missing.
+// for, goes on from where it was, unless the whole pack compressed is less than what is missing. What
+// compression does not shrink comes in pieces: Chromium goes on loading what is called off for as long
+// as the game holds this thread up, so it should not be much.
 //
 // Files of these packs stay where the browser keeps them, on the disk; the game's opening one reads
 // it (MemFS.materialize), and most of the memory is free again afterwards (MemFS.closed).
@@ -14,6 +16,10 @@ import type { ManifestPack } from '../tools/pack.ts';
 import type { AssetCache } from './assets.ts';
 import { sha256, sha256Gently } from '../wasi/sha256.ts';
 
+/** The bytes of a file from `from` up to `end`, without that one. */
+export interface Part { from: number; end: number }
+export const rangeOf = ({ from, end }: Part): string => `bytes=${from}-${end - 1}`;
+
 export interface LaterHost {
   /** How far it is: bytes here of those that were missing at the start. */
   progress?(here: number, of: number): void;
@@ -21,20 +27,24 @@ export interface LaterHost {
   waiting?(pack?: ManifestPack, missing?: number): void;
   report?(text: string): void;
   fetch?: typeof fetch;
-  /** Fetches at once, holding this thread up: all of it, or what follows the first `from` bytes;
-   *  undefined when it fails. */
-  now(url: string, from?: number): Uint8Array | undefined;
+  /** Fetches at once, holding this thread up; undefined when it fails. Of a part asked for, the server
+   *  may give the whole all the same. */
+  now(url: string, part?: Part): Uint8Array | undefined;
   /** Waits; for tests. */
   sleep?(ms: number): Promise<void>;
 }
 
 // A pack to come: what the file system lists of it, and the first bytes of it, if any are here
-interface Waiting { pack: ManifestPack; files: OnDemand[]; data?: Uint8Array; arrived: number }
+interface Waiting { pack: ManifestPack; files: OnDemand[]; data?: Uint8Array; arrived: number; faults: number }
+// So often a pack may come damaged, or not be on the server, before it is left alone until the next visit
+const FAULTS = 3;
+const comes = ({ pack, faults }: Waiting): boolean => pack.later !== 'asked' && faults < FAULTS;
 
 /** The bytes a pack takes on its way here. */
 export const sentSize = (p: ManifestPack): number => p.sent ?? p.size;
-// Part of a pack comes uncompressed
-const goesOn = ({ pack, arrived }: Waiting): boolean => arrived > 0 && pack.size - arrived < sentSize(pack);
+// Whether to ask for what is missing alone, which comes uncompressed
+const inParts = ({ pack, arrived }: Waiting): boolean => pack.size - arrived <= sentSize(pack);
+const PIECE = 1048576;
 
 // Gives files of a pack their places in it
 const placeIn = (pack: ManifestPack, blob: Blob, files: OnDemand[]): void =>
@@ -57,14 +67,14 @@ export class LaterPacks {
 
   /** A pack to fetch later, and its files as the file system lists them, in the pack's order. */
   add(pack: ManifestPack, files: OnDemand[]): void {
-    this.list.set(pack.sha256, { pack, files, arrived: 0 });
+    this.list.set(pack.sha256, { pack, files, arrived: 0, faults: 0 });
     if (pack.later !== 'asked') this.total += sentSize(pack);
   }
 
-  private get next(): Waiting | undefined { return [...this.list.values()].find((w) => w.pack.later !== 'asked'); }
+  private get next(): Waiting | undefined { return [...this.list.values()].find(comes); }
 
   /** How many are still to come by themselves. */
-  get left(): number { return [...this.list.values()].filter((w) => w.pack.later !== 'asked').length; }
+  get left(): number { return [...this.list.values()].filter(comes).length; }
 
   private url(pack: ManifestPack): URL { return new URL(`assets/${pack.sha256}`, this.site); }
 
@@ -90,21 +100,31 @@ export class LaterPacks {
     if (this.under?.sha === sha) this.under.abort.abort();
     const { size } = w.pack;
     const url = this.url(w.pack).href;
-    let from = goesOn(w) ? w.arrived : 0;
-    this.host.waiting?.(w.pack, from > 0 ? size - from : sentSize(w.pack));
+    const data = w.data ??= new Uint8Array(size);
+    const had = inParts(w) ? w.arrived : 0;
     try {
-      for (let i = 0; i < 3; i++, from = 0) {
-        let data = this.host.now(url, from || undefined);
-        if (data?.length !== size - from) continue;
-        if (from > 0) {
-          w.data!.set(data, from);
-          data = w.data!;
+      for (let failures = 0; failures < 3;) {
+        // In pieces the player sees it getting less
+        const parts = inParts(w);
+        const from = parts ? w.arrived : 0;
+        const end = parts ? Math.min(from + PIECE, size) : size;
+        this.host.waiting?.(w.pack, parts ? size - from : sentSize(w.pack));
+        const got = this.host.now(url, parts ? { from, end } : undefined);
+        if (got?.length === size) data.set(got); // the whole, whether asked for or not
+        else if (parts && got?.length === end - from) {
+          data.set(got, from);
+          w.arrived = end;
+          if (end < size) continue;
+        } else {
+          failures++;
+          continue;
         }
         if (sha256(data) !== sha) {
           w.arrived = 0;
+          failures++;
           continue;
         }
-        this.host.report?.(`fetched ${w.pack.id} while the game waited (${(size / 1048576).toFixed(1)} MB${from > 0 ? `, ${(from / 1048576).toFixed(1)} of them were here` : ''})`);
+        this.host.report?.(`fetched ${w.pack.id} while the game waited (${(size / 1048576).toFixed(1)} MB${had > 0 ? `, ${(had / 1048576).toFixed(1)} of them were here` : ''})`);
         void this.arrived(w, data);
         return true;
       }
@@ -125,20 +145,26 @@ export class LaterPacks {
       const abort = new AbortController();
       this.under = { sha: pack.sha256, abort };
       const data = w.data ??= new Uint8Array(pack.size);
-      if (!goesOn(w)) w.arrived = 0;
+      const parts = inParts(w);
+      if (!parts) w.arrived = 0;
       const from = w.arrived;
+      let end = Math.min(from + PIECE, pack.size);
       let answered = false;
       try {
-        const r = await get(this.url(pack), { cache: 'no-store', signal: abort.signal, ...(from > 0 ? { headers: { range: `bytes=${from}-` } } : {}) });
+        const r = await get(this.url(pack), { cache: 'no-store', signal: abort.signal, ...(parts ? { headers: { range: rangeOf({ from, end }) } } : {}) });
+        if (r.status === 404) w.faults++;
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         answered = true;
-        if (r.status !== 206) w.arrived = 0; // the whole, whether asked for or not
+        if (r.status !== 206) { // the whole, whether asked for or not
+          w.arrived = 0;
+          end = pack.size;
+        }
         const reader = r.body!.getReader();
         for (;;) {
           const { done, value } = await reader.read();
           if (abort.signal.aborted) throw new Error('called off');
           if (done) break;
-          if (w.arrived + value.length > data.length) {
+          if (w.arrived + value.length > end) {
             w.arrived = 0;
             throw new Error('it is larger than it should be');
           }
@@ -146,10 +172,15 @@ export class LaterPacks {
           w.arrived += value.length;
           this.host.progress?.(this.here + sentSize(pack) * (w.arrived / pack.size), this.total);
         }
-        if (w.arrived < pack.size) throw new Error('it broke off');
+        if (w.arrived < end) throw new Error('it broke off');
+        if (end < pack.size) { // to the next piece
+          failures = 0;
+          continue;
+        }
         // The game is running on this thread: its pictures must not wait for the check
         if ((await sha256Gently(data)) !== pack.sha256) {
           w.arrived = 0;
+          w.faults++;
           throw new Error('it arrived damaged');
         }
         // The game may have fetched it itself while this was waiting
@@ -157,10 +188,15 @@ export class LaterPacks {
         failures = 0;
       } catch (e) {
         if (abort.signal.aborted) continue;
+        if (!comes(w)) {
+          this.host.report?.(`${pack.id}: ${e instanceof Error ? e.message : e}; left out`);
+          this.host.progress?.(this.here += sentSize(pack), this.total);
+          continue;
+        }
         // An answer that brought nothing on: from the beginning next time. One that brought something:
         // the connection is there
         if (answered && w.arrived <= from) w.arrived = 0;
-        else if (answered) failures = 0;
+        else if (answered && w.arrived > 0) failures = 0;
         failures++;
         this.host.report?.(`${pack.id}: ${e instanceof Error ? e.message : e}; trying again`);
         await sleep(Math.min(60000, 2000 * 2 ** failures));

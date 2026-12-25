@@ -15,8 +15,8 @@
 import { sha256, sha256Gently } from '../wasi/sha256.ts';
 import type { MemFS, OnDemand, VFile } from '../wasi/vfs.ts';
 import type { Earlier, Manifest, ManifestPack } from '../tools/pack.ts';
-import { LaterPacks, sentSize } from './later.ts';
-import type { LaterHost } from './later.ts';
+import { LaterPacks, rangeOf, sentSize } from './later.ts';
+import type { LaterHost, Part } from './later.ts';
 
 /** Where the cache says which file is in which of its packs; everything else in it is named by a hash. */
 export const LAYOUTS = 'packs';
@@ -227,16 +227,16 @@ export async function loadAssets(fs: MemFS, prefix: string, site: URL, cache: As
   return result;
 }
 
-/** A synchronous GET, of what follows the first `from` bytes if given; undefined when it fails.
- *  XMLHttpRequest, which workers may use synchronously. */
-export function syncGet(url: string, from?: number): Uint8Array | undefined {
+/** A synchronous GET, of a part of the file if given; undefined when it fails. The server may give the
+ *  whole all the same. XMLHttpRequest, which workers may use synchronously. */
+export function syncGet(url: string, part?: Part): Uint8Array | undefined {
   try {
     const xhr = new XMLHttpRequest();
     xhr.open('GET', url, false);
-    if (from) xhr.setRequestHeader('range', `bytes=${from}-`);
+    if (part) xhr.setRequestHeader('range', rangeOf(part));
     xhr.responseType = 'arraybuffer';
     xhr.send();
-    return xhr.status === (from ? 206 : 200) ? new Uint8Array(xhr.response as ArrayBuffer) : undefined;
+    return xhr.status === 200 || xhr.status === 206 ? new Uint8Array(xhr.response as ArrayBuffer) : undefined;
   } catch {
     return undefined;
   }

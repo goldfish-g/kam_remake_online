@@ -3,12 +3,14 @@
 // served through a line of a given speed, so the times are those a player on it sees. Counted are
 // the bytes of the answers' bodies as sent.
 //
-// Usage: download.mjs [--mbit <n>] [--secure] [--hurry] [--update <what>] [chromium|firefox ...]
+// Usage: download.mjs [--mbit <n>] [--secure] [--hurry | --old] [--update <what>] [chromium|firefox ...]
 //   --mbit    the line's speed; default 0: as fast as it goes
 //   --secure  as an HTTPS address (127.0.0.1, which browsers treat as one), where browsers take brotli;
 //             otherwise a plain one, as in a home network
 //   --hurry   the player starts the first mission as soon as the menu is there, while files are still
 //             coming, and nothing else is looked at: when the mission runs, and what the page says until then
+//   --old     the player has been on the site in WITH=<site dir>, the one before, until everything was
+//             there, and comes back when this one is in its place
 //   --update  code (the page's code and the module rewritten, their contents the same), text (one
 //             text file of the pack "core" changed) or map (one multiplayer map changed); default all
 import { createServer, connect } from 'node:net';
@@ -23,6 +25,7 @@ const args = process.argv.slice(2);
 const option = (name, or) => { const i = args.indexOf(`--${name}`); return i < 0 ? or : args.splice(i, 2)[1]; };
 const secure = args.includes('--secure') && !!args.splice(args.indexOf('--secure'), 1);
 const hurry = args.includes('--hurry') && !!args.splice(args.indexOf('--hurry'), 1);
+const old = args.includes('--old') && !!args.splice(args.indexOf('--old'), 1);
 const mbit = Number(option('mbit', 0));
 const updates = option('update', 'code,text,map').split(',').filter((u) => u !== 'none');
 const browsers = args.length > 0 ? args : ['chromium'];
@@ -54,7 +57,9 @@ function line(port, to) {
     for (const s of [browser, server]) s.on('error', () => { browser.destroy(); server.destroy(); });
     browser.on('data', (d) => setTimeout(() => server.write(d), 30));
     browser.on('end', () => server.end());
+    browser.on('close', () => server.destroy()); // called off: nothing more of it takes up the line
     server.on('data', (d) => {
+      if (browser.destroyed) return;
       free = Math.max(free, performance.now()) + d.length / perMs;
       // What is on its way at most: a quarter of a second of the line
       if (free - performance.now() > 250) { server.pause(); setTimeout(() => server.resume(), free - performance.now() - 200); }
@@ -64,7 +69,7 @@ function line(port, to) {
   }).listen(port, '127.0.0.1');
 }
 
-const server = await serve(8080, SITE);
+let server = await serve(8080, old ? '/with' : SITE);
 if (mbit) line(8081, 8080);
 const address = `http://${secure ? '127.0.0.1' : 'kmr-server'}:${mbit ? 8081 : 8080}/`;
 nameParts();
@@ -166,7 +171,23 @@ for (const name of browsers) {
     await context.close();
     continue;
   }
-  await visit('first visit', () => page.goto(address));
+  await visit(old ? 'the site before' : 'first visit', () => page.goto(address));
+  if (old) {
+    server.stop();
+    server = await serve(8080, SITE);
+    await visit('this one after it', () => page.reload());
+    await page.mouse.click(512, 354);
+    await sleep(2000);
+    await page.mouse.click(512, 354);
+    await sleep(8000);
+    await page.screenshot({ path: `/out/${name}-old.png` });
+    show(`${name}, into the first mission`);
+    await visit('once more', () => page.reload());
+    await context.close();
+    server.stop();
+    server = await serve(8080, '/with');
+    continue;
+  }
   // The first click starts the music; then the tutorial
   await page.mouse.click(120, 720);
   await sleep(3000);

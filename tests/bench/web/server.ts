@@ -101,14 +101,16 @@ const server = createServer(async (req, res) => {
       res.writeHead(304, headers).end();
       return;
     }
-    // The rest of a file whose first part has arrived already (web/worker/later.ts)
-    const from = named ? Number(/^bytes=(\d+)-$/.exec(String(req.headers.range ?? ''))?.[1] ?? 0) : 0;
-    if (from > 0) {
+    // Part of a file (web/worker/later.ts)
+    const range = named && /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ''));
+    if (range) {
       const whole = await readFile(file);
-      if (from < whole.length) {
-        console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 206 ${whole.length - from}`);
+      const from = Number(range[1]);
+      const part = whole.subarray(from, range[2] ? Number(range[2]) + 1 : undefined);
+      if (part.length > 0) {
+        console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 206 ${part.length}`);
         delete headers['content-encoding'];
-        res.writeHead(206, { ...headers, etag: `"${await hashOf(file)}"`, 'content-range': `bytes ${from}-${whole.length - 1}/${whole.length}` }).end(whole.subarray(from));
+        res.writeHead(206, { ...headers, etag: `"${await hashOf(file)}"`, 'content-range': `bytes ${from}-${from + part.length - 1}/${whole.length}` }).end(part);
         return;
       }
     }
