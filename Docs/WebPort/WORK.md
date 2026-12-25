@@ -336,12 +336,13 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Does: §7.3: folder selection, hashing, the missing-or-different report, storage under the same hashes.
 - Done when: a browser profile with no network access to the asset host starts the game from an imported folder.
 - Order: the last package of P5, after P5.8 (owner's decision of 2026-12-21).
-- State (2026-12-25, begun):
+- State: built and checked 2026-12-25; §7.3 as built. On the test server as an extra, until the owner has seen it.
   - `?own` in the address asks for the folder, or a zip file of it, and starts the game from it (`web/worker/own.ts`, `web/shell/own.ts`; `tests/web/own.test.ts`). The ordinary address is as before.
   - `SITE=<site without assets/> WITH=<folder holding the installation> tools/web.sh t7 own <out> chromium folder secure refuse phone both`: from the r16397 release the game starts and plays with music and voices, in Chromium and Firefox, on a site that has no `assets/` at all. The next visit starts by itself.
   - Only `data/defines/tiles.json` and `data/text/text.cze.libx` differ from the release. The site gives them itself, with the other texts this repository tracks (`web/tools/open.ts`: 30 files, 1.1 MB, none of them the original game's).
-  - On-demand files are kept in bundles: one write for each of the 5,492 took 35 of the 41 seconds (Chromium).
-  - Checked in Chromium: `folder`, `refuse` (four wrong choices, each with its reason) and `phone` (by touch, with a .zip file of 770 MB). Open: Firefox again, how long the import takes on a calm machine, what phones can and cannot do with a proposal, and the test server.
+  - On-demand files are kept in bundles: one write for each of the 5,492 took 35 of the 41 seconds (Chromium). The import takes 18 s now, and 33 instead of about 58 s in Firefox.
+  - All parts of the check pass: `folder` and `phone` (by touch, with a .zip file of 770 MB) in both browsers; `secure`, `refuse` (four wrong choices, each with its reason) and `both` in Chromium. The ordinary way with the same page: `FLOW=persist` in Chromium, `FLOW=revisit` in Firefox.
+  - Open: a real phone, and the owner's word on whether `?own` becomes the ordinary way for others.
 
 **P5.8 `sys` imports** — done 2026-12-21
 - Does: cursor, title, notices, questions, fullscreen, download offers, file import requests, time zone, log, crash.

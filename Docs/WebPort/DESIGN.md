@@ -445,6 +445,17 @@ As built (P5.6; `exedir-kmr`, the r16397 release with the repository's `data/`):
   - **Later visits** ask for nothing. When the site has changed, new packs are made from the old ones and the site's own files, and the folder is asked for only if that is not enough. `?own=again` asks for it anyway.
   - **If the browser refuses to keep the files,** the game runs for this visit from the chosen files, and the page says so.
   - A page outside a secure context (plain `http`, as in a home network) has no `crypto.subtle`; hashing then takes our own code, which is slower.
+  - **Measured** on the build host with the whole release, 10,000 files and 700 MB, from choosing the folder to the report (2026-12-25): Chromium 18 s at a plain address and 11 s at a secure one, Firefox 33 s at a plain one. From a .zip file of 770 MB: 48 s and 45 s. The next visit has the game in 4 to 5 s.
+  - **On phones.** The folder has to be on the phone first, and the release is a Windows installer, which a phone cannot unpack. So a PC is needed once in any case, and what matters is how the files get into the browser:
+
+    | | Folder | .zip file |
+    |---|---|---|
+    | Chrome on Android | from version 132 | yes |
+    | Firefox on Android | from version 142 | yes |
+    | Samsung Internet | from version 29 | yes |
+    | Safari on iPhone and iPad | from version 18.4, on paper | on paper; the game itself has not been tried there (P8.1) |
+
+    The versions are from the browsers' documentation. Tried here, with touch and a phone's screen sizes, was the .zip file in Chromium and Firefox on the build host; no real phone yet. **Proposal for a phone player:** on the PC, make one .zip file of the installed folder, copy it to the phone and choose it on the page, once. The page offers that first on a touch screen and says so. The phone needs about 1.5 GB free while importing, and may delete the .zip file afterwards.
 
 The manifest holds paths, sizes and hashes only, so the site can publish it without publishing the files.
 

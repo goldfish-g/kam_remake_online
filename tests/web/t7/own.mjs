@@ -33,9 +33,8 @@ await mkdir(OUT, { recursive: true });
 spawnSync('pulseaudio', ['--start', '--exit-idle-time=-1', '-n', '--load=module-native-protocol-unix', '--load=module-null-sink sink_name=kmr'], { stdio: 'ignore' });
 const memory = () => { try { return `${Math.round(+readFileSync('/sys/fs/cgroup/memory.peak', 'utf8') / 1048576)} MB at most, ${readFileSync('/sys/fs/cgroup/memory.events', 'utf8').replace(/\s+/g, ' ')}`; } catch { return 'unknown'; } };
 const server = await serve();
-// Firefox looks the address up again after a minute, which now and then fails in a container without
-// a network
-const browser = await engines[name].launch({ ...LAUNCH[name], ...(name === 'firefox' ? { firefoxUserPrefs: { 'network.dnsCacheExpiration': 86400, 'network.dns.disableIPv6': true } } : {}) });
+// In a container without a network Firefox may not find the made-up name: it is told that it is this machine
+const browser = await engines[name].launch({ ...LAUNCH[name], ...(name === 'firefox' ? { firefoxUserPrefs: { 'network.dns.localDomains': 'kmr-server' } } : {}) });
 
 async function visit({ context, url = PLAIN, query = '?own&trace', viewport = [1024, 768], touch = false, tag }) {
   context ??= await browser.newContext({ viewport: { width: viewport[0], height: viewport[1] }, hasTouch: touch, ...(touch && name === 'chromium' ? { isMobile: true } : {}) });
@@ -183,7 +182,10 @@ const PARTS = {
     await b.page.close();
     const c = await visit({ context: a.context, tag: 'both', query: '?trace' });
     await c.started('the ordinary way again');
-    check('which still has its files', !server.requests.some((r) => r.includes('/assets/')), c.marks());
+    // On-demand files are kept for each way by itself: the ordinary one asks for the music it plays, as ever
+    const { lazy } = JSON.parse(readFileSync('/w/site/manifest.json', 'utf8'));
+    const asked = server.requests.filter((r) => r.includes('/assets/')).map((r) => lazy.find((f) => r.includes(f.sha256))?.path ?? r);
+    check('which still has its files', c.log.some((l) => /, 0\.0 MB fetched/.test(l)) && asked.every((p) => /^Music\//.test(p)), asked.join(', '));
     await a.context.close();
   },
 };
