@@ -55,7 +55,8 @@ const
 
   // Limits, named as in Windows
   MAXBYTE = 255;  MAXWORD = 65535;  MAXSHORT = 32767;  MAXLONG = $7FFFFFFF;  MAXDWORD = $FFFFFFFF;
-  MINCHAR = $80; MAXCHAR = $7F; MINSHORT = -32768;  MINLONG = -$7FFFFFFF - 1;
+  // As in Windows' headers, without a sign: the game writes -MINSHORT (TKMLabelScroll, the credits)
+  MINCHAR = $80; MAXCHAR = $7F; MINSHORT = $8000;  MINLONG = $80000000;
 
 implementation
 
