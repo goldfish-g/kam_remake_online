@@ -241,7 +241,7 @@ Per `kmr_frame(nowMs, visible)`:
 
 **Render slots in the browser** (T7f). The schedule of step 5 goes by the clock in the native builds. In the browser it goes by the display's frames, whose times `requestAnimationFrame` hands over and `kmr_frame` passes on: a frame is drawn when at least two thirds of the cap's interval lie between it and the last one drawn. With the 60 FPS cap that is every frame up to 90 Hz and every second one at 120 Hz. By the clock, the frame after each long tick came too soon after the end of that tick's work and was left out, ten to fifteen times a second.
 
-The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden. Confirmed in T7a: hidden for ten minutes with the heaviest save running, Chromium made 35 to 40 calls a second and Firefox 31 to 37. Whether the next animation frame is asked for before or after a frame's work makes no difference in either browser (`tests/web/t7/raf.mjs`).
+The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden. Confirmed in T7a: hidden for ten minutes with the heaviest save running, Chromium made 41 to 42 calls a second and Firefox 39 to 40. Whether the next animation frame is asked for before or after a frame's work makes no difference in either browser (`tests/web/t7/raf.mjs`).
 
 `Set8087CW` and the related assertion do nothing in the web build.
 
@@ -412,7 +412,7 @@ As built (P5.6; `exedir-kmr`, the r16397 release with the repository's `data/`):
   - After a successful load, entries the manifest no longer names are deleted.
   - Without IndexedDB the cache lives in memory, so every visit fetches everything.
   - Measured with the development server (`FLOW=revisit`): a repeat visit transfers no bodies at all, every file answering 304, and has the 195 MB of packs from the cache in 1.2 s (Chromium) and 2.3 s (Firefox).
-  - On reload, Chromium with SwiftShader takes 3.9 s to create the WebGL2 context, against 15 ms on a first visit. Firefox takes 140 ms. This is attributed to the software renderer. In T7g a reload took 2.1 s in Chromium and 1.0 s in Firefox for it, and a first visit 0.1 to 0.2 s, again without a graphics card. The time on real hardware is in every report a visit sends (section 11, `start`).
+  - On reload, Chromium with SwiftShader takes 3.9 s to create the WebGL2 context, against 15 ms on a first visit. Firefox takes 140 ms. This is attributed to the software renderer. In T7g a reload took 1.9 s in Chromium for it and 0.1 s in Firefox, and a first visit less than 0.1 s, again without a graphics card. The time on real hardware is in every report a visit sends (section 11, `start`).
 - **Local import.** The player selects their KaM Remake installation folder. The page hashes each file the manifest names (paths matched case-insensitively), reports anything missing or different, and stores the files in `kmr-assets` under the same hashes. From then on both sources look identical to the file system.
 
 The manifest holds paths, sizes and hashes only, so the site can publish it without publishing the files.

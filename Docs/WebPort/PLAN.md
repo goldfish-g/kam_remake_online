@@ -136,7 +136,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Cost.** Audio, cursor, clipboard, fullscreen and dialogs go through messages. Queries that need an immediate answer (is this sound still playing?) are answered from bookkeeping kept in the worker.
 - **Rejected.** Main thread only: simpler, but item 1 breaks multiplayer in normal use.
 - **Proven by.** T7, T7a.
-- **Confirmed 2026-12-24 (T7a)** in Chromium and Firefox: hidden for ten minutes under the heaviest save, the worker kept 31 to 40 calls a second and the WebSocket stayed open. Chrome can still freeze a hidden, silent tab with heavy computing after five minutes when its Energy Saver is on, and an open WebSocket is not among the published exceptions (T7.md). The fallback below is kept for that case (P7.6).
+- **Confirmed 2026-12-24 (T7a)** in Chromium and Firefox: hidden for ten minutes under the heaviest save, the worker kept 39 to 42 calls a second and the WebSocket stayed open. Chrome can still freeze a hidden, silent tab with heavy computing after five minutes when its Energy Saver is on, and an open WebSocket is not among the published exceptions (T7.md). The fallback below is kept for that case (P7.6).
 - **If hidden-tab ticking fails in a browser.** Keep a silent audio stream alive (audible tabs are not throttled); if that fails too, document the limitation for that browser.
 
 ### D8. Platform layer: a web variant of `KM_Main` replaces the forms

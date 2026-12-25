@@ -80,11 +80,14 @@ export async function runBench(host: BenchHost): Promise<void> {
 
   if (!options.has('auto')) {
     say('Speed test. It loads a large saved game, plays it for about three minutes and measures how smoothly it runs. Please leave this page in front and do not touch anything while it runs.');
+    const wakeLock = (navigator as any).wakeLock; // secure addresses only
+    if (!wakeLock && navigator.maxTouchPoints > 0) say('On a phone or tablet, first set the screen to stay on for five minutes or more: if it switches off, the result does not count.');
     const button = document.createElement('button');
     button.textContent = 'Start the speed test';
     body.append(button);
     button.focus();
     await new Promise((done) => button.addEventListener('click', done, { once: true }));
+    wakeLock?.request('screen').catch(() => {});
     host.begin();
   }
   box.remove();

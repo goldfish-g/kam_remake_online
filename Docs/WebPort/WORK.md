@@ -307,7 +307,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 **P5.3 Frame driver** — first version 2026-12-20
 - Does: animation frames when visible, a 20 ms timer when hidden, switching on visibility changes; stops on the crash flag. Each frame also calls `TKMInlineThread.RunPending`, which runs the background jobs (map, save and campaign scans) that the desktop runs on threads (P1.7).
-- State: animation frames while visible, a 20 ms timer while hidden; a change of visibility schedules afresh (a hidden page may never deliver an animation frame already asked for). `TKMInlineThread.RunPending` runs inside `kmr_frame`. T7a (10 minutes hidden) not yet measured.
+- State: animation frames while visible, a 20 ms timer while hidden; a change of visibility schedules afresh (a hidden page may never deliver an animation frame already asked for). `TKMInlineThread.RunPending` runs inside `kmr_frame`. T7a passed (2026-12-24): 39 to 42 calls a second over ten minutes hidden. Since T7f the render slots go by the display's frames instead of the clock (DESIGN.md 4).
 
 **P5.4 Input capture** — first version 2026-12-20
 - Does: §10 in full: capture on the main thread, ordered forwarding, key table, wheel normalisation, pointer capture, release-all on focus loss. Basic touch (§10 Touch; owner's decision of 2026-12-20).
@@ -361,6 +361,10 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 **P5.10 T7 and G2**
 - Does: sub-checks a to g of T7.
 - Done when: `Docs/WebPort/trials/T7.md` and `G2.md` are filed.
+- State (2026-12-24): both are filed. a to e and g passed in Chromium and Firefox. f and the gate wait for the speed test on the owner's PC and phone, h for the play-through by hand.
+  - Built: the page's counters and speed test (`?stats`, `?bench`; DESIGN.md 11), the checks in `tests/web/t7/` (`tools/web.sh t7`), and a test server that keeps visitors' reports (`tools/web.sh reports`).
+  - Changed because of it: P6.4, the frame pacing (DESIGN.md 4), the keys (DESIGN.md 10).
+  - All flavours build, two headless fixtures agree with native, and the flows `persist`, `sys`, `phone`, `question` and `voices` still pass. Three scenes of T6 (`main-menu`, `mission-start`, `late-game-zoomed-in`), captured again with both native builds, match to the same pixel counts as in T6; the others were not rerun.
 
 ---
 
@@ -373,6 +377,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
   - Built: the stand-in `src/web/shim/openal.pas` and the page's `web/shell/audio.ts`; the worker sends plays at once; WAV files are read in the stand-in.
   - Tests: `tests/web/audio.test.ts` (sample formats). `FLOW=audio` gives, offline in Chromium and Firefox, OpenAL's distance gains to three decimals, panning both ways and 32 sources at once; live in Chromium, every sound played, with a delay of 0.1 ms without music and 3–5 ms with it.
   - Firefox's live audio could not run in the test container (no sound server); covered since P6.2.
+  - By ear (owner, 2026-12-24): the sound is good on the PC and on the phone.
   - Changed in P6.2: stereo sounds have no distance, no sound exceeds a level of 1, and clicks and voices are 3 dB quieter, all as OpenAL has it (§8.1).
 
 **P6.2 OGG and speech** — encoded buffers decoded by the host; duration read from the container; speech fetched on demand. Done when: a scripted map's custom sounds and unit speech play in all three browsers, or the Safari fallback of D12 is scheduled. — done 2026-12-24
@@ -385,7 +390,8 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
   - WebKit cannot start the game in the test container (P5.9), so there the page's part alone is checked (`FLOW=sound-probes`): it decodes all 69 OGG files of the release, and the engine plays the tones at the same levels as in the other two.
   - Tests: `tests/web/audio.test.ts` and `assets.test.ts` (54 cases in the suite). `tests/fpc/t_sound_files.lpr` reads rate and length of all 69 OGG files and 117 WAV files as ffprobe does, and comes back from 74,400 damaged versions of them. All flavours build, and two headless fixtures agree with native.
   - The Safari fallback of D12 is scheduled in P8.1.
-  - Not checked: Apple's Safari, and by ear.
+  - By ear (owner, 2026-12-24): the sound is good on the PC and on the phone.
+  - Not checked: Apple's Safari.
 
 **P6.3 Music** — the `Bass` stand-in and audio elements (§8.2). Done when: menu and in-game tracks play, fade under briefings, and advance at track end. — done 2026-12-22
 - State: §8.2 as built.
@@ -395,9 +401,15 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
     - Against ffmpeg on a game track: 64.8 dB, the rest being ffmpeg's clipping.
     - `music-probe`: chunks join sample-exactly, in both browsers.
     - `FLOW=music` and `FLOW=briefing` in Chromium: the menu track fades in on the first click; a track's end moves to the next; a briefing fades the music out, pauses it and plays its voice-over; then the music resumes and fades in.
+    - By ear (owner, 2026-12-24): the sound is good on the PC and on the phone.
   - Found on the way: `KM_Music` passed `PChar` of a UnicodeString to BASS, which no Free Pascal build could open; two lines.
 
-**P6.4 Autosave hitch** (only if T3 or T7f flagged it) — raw save bytes handed to the host for compression. Done when: no frame exceeds 50 ms during an autosave on the heaviest fixture.
+**P6.4 Autosave hitch** (only if T3 or T7f flagged it) — raw save bytes handed to the host for compression. Done when: no frame exceeds 50 ms during an autosave on the heaviest fixture. — first version 2026-12-24, taken into P5.10 because T7f flagged it
+- State: DESIGN.md 6.3 and 4 as built.
+  - Built: saves are written uncompressed and compressed in a second worker with the game's own code (`TKMemoryStream.AppendStreamUncompressed` and `CompressAppended`, `sys_compress_later`, `kmr_compress`, `web/worker/compress.ts`). A single player's automatic save is made in the frame after its tick.
+  - Tests: `tests/web/compress.test.ts`. `tools/web.sh t7 saves`, in Chromium and Firefox: a save made both ways at the same moment is the same file but for its time stamp, and the game loads it and plays on. `FLOW=persist` still saves, reloads and loads.
+  - Measured on the build host, calm (T7.md f): at normal speed no frame over 50 ms, against 510 to 540 ms before. At three times the speed the picture stood still for up to 39 ms in Chromium and 57 ms in Firefox. With a whole large map in view, where drawing alone takes 27 to 50 ms, a save's frame is over 50 ms.
+  - Not done: the replay's save points, every fifteen minutes of the game (`TKMGameSavePoints`), are still compressed inside the frame, about 0.4 s for the heaviest save on the build host. They are kept in memory until the next save, so they can go the same way.
 
 **P6.5 Atlas cache** — §7.4. Done when: the second start skips bin-packing and the scenes still match.
 
@@ -429,7 +441,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P7.5 Lobby file transfer and reconnection** — map and save transfer land in `MapsDL` and `SavesMP` in the overlay; a dropped WebSocket reconnects into the running game.
 
-**P7.6 Hidden tabs in multiplayer** — the hidden-mode driver under real lockstep load. Done when: a player hidden for five minutes does not stall the others.
+**P7.6 Hidden tabs in multiplayer** — the hidden-mode driver under real lockstep load, and Chrome's freezing of hidden, silent tabs while its Energy Saver is on (T7.md a). Done when: a player hidden for five minutes does not stall the others.
 
 **P7.7 Parity with the official build (T5)** — runs the owner's replays through `headless-ref` and `headless-wasm`; triages divergences; then either enables cross-play or applies the revision segregation of D15. Done when: `Docs/WebPort/trials/T5.md` states outcome A, B or C and what was done. Started 2026-12-08 with replays recorded by the official build under Wine. Early read: outcome A on one single-player recording, for both targets. Comparisons build the release's own upstream commit with the port's changes applied (D16, P0.1).
 
@@ -441,9 +453,9 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions. Safari's engine is covered by WebKit on Linux (`tools/browsers.sh`); the owner has no Mac, so a run in Apple's Safari needs a remote-browser service. That run also decides D12's fallback: Safari decodes Ogg Vorbis from version 18.4, but only on macOS 15.4 and iOS 18.4 or later, so Safari 18.4 on an older macOS may lack scripted maps' OGG sounds. If it does, add a small Vorbis decoder for it, as for MP2 (§8.2), or list the gap.
 
-**P8.2 Size and load** — compressed delivery, pack tuning from real measurements, `wasm-opt` in the release build.
+**P8.2 Size and load** — compressed delivery, pack tuning from real measurements, `wasm-opt` in the release build. Measured in T7f: `wasm-opt -O3` halves the module (19.0 to 9.1 MB) and changes the game's speed by nothing that shows.
 
-**P8.3 Controls on the web** — the default keymap from T7b; fullscreen with keyboard lock where the browser offers it; an install manifest so the game can run in its own window.
+**P8.3 Controls on the web** — the default keymap from T7b; fullscreen with keyboard lock where the browser offers it; an install manifest so the game can run in its own window. The first two are done since T7 (DESIGN.md 10); the manifest is left.
 
 **P8.4 Licence compliance** — a menu link to the exact source revision (AGPL-3.0); licences of vendored code listed.
 
