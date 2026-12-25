@@ -50,6 +50,10 @@ procedure kmr_fullscreen(aActive: LongBool);
 // A music stream's track has played to its end (the BASS stand-in, work package P6.3)
 procedure kmr_music_ended(aStream: Integer);
 
+// Something the player chose came into the game's folders (sys_request_import, or files dropped on
+// the page): aFolder is a KMR_FOLDER_ constant, aName (UTF-8) the save or map to show in its list
+procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);
+
 // What sys_compress_later asks for, called in a second instance of the module, whose game never
 // starts: the end of a saved game's file, compressed as the game would have (TKMemoryStream).
 // aData is freed; the result is aOutSize bytes for the caller to free
@@ -498,6 +502,20 @@ begin
   try
     SetString(s, aText, aLen);
     Clipboard.Receive(UTF8Decode(s));
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);
+var
+  s: UTF8String;
+begin
+  if not Ready then Exit;
+  try
+    SetString(s, aName, aLen);
+    {$IFDEF KMR_BROWSER}gGameApp.FilesImported(aFolder, UTF8Decode(s));{$ENDIF}
   except
     on E: Exception do Crash(E);
   end;

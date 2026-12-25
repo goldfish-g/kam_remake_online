@@ -32,13 +32,13 @@ export const LOGS_KEPT = 5;
  * Applies stored records over the base. Returns how many files were restored and the keys of
  * records to drop from the store: logs beyond the newest LOGS_KEPT. Records no change.
  */
-export function restore(fs: MemFS, records: StoredFile[]): { restored: number; removed: number; drop: string[] } {
+export function restore(fs: MemFS, records: StoredFile[]): { restored: number; removed: number; drop: string[]; kept: string[] } {
   const logs = records
     .filter((r) => !r.whiteout && r.key.startsWith(LOGS_DIR) && !r.key.slice(LOGS_DIR.length).includes('/'))
     .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
   const drop = new Set(logs.slice(LOGS_KEPT).map((r) => r.key));
-  let restored = 0;
   let removed = 0;
+  const kept: string[] = [];
   for (const r of records) {
     if (drop.has(r.key)) continue;
     if (r.whiteout) {
@@ -53,14 +53,14 @@ export function restore(fs: MemFS, records: StoredFile[]): { restored: number; r
       try {
         const file = fs.writeFile(r.path, r.data);
         if (r.mtimeMs !== undefined) file.mtime = BigInt(Math.round(r.mtimeMs)) * 1_000_000n;
-        restored++;
+        kept.push(r.key);
       } catch {
         drop.add(r.key);
       }
     }
   }
   fs.changes.clear();
-  return { restored, removed, drop: [...drop] };
+  return { restored: kept.length, removed, drop: [...drop], kept };
 }
 
 /** The changes recorded since the last call, as store operations. */
@@ -100,14 +100,17 @@ export class Persister {
   fail: (error: unknown) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private last: Promise<void> = Promise.resolve();
+  /** The keys of the files the store holds: what the player and the game have made or changed. */
+  kept: Set<string>;
   /** Totals since start, for the counters overlay and tests. */
   flushes = 0;
   bytesWritten = 0;
 
-  constructor(fs: MemFS, store: FileStore, options: { delayMs?: number; report?: (text: string) => void; fail?: (error: unknown) => void } = {}) {
+  constructor(fs: MemFS, store: FileStore, options: { delayMs?: number; kept?: Iterable<string>; report?: (text: string) => void; fail?: (error: unknown) => void } = {}) {
     this.fs = fs;
     this.store = store;
     this.delayMs = options.delayMs ?? 2000;
+    this.kept = new Set(options.kept);
     this.report = options.report ?? (() => {});
     this.fail = options.fail ?? (() => {});
     fs.onChange = () => {
@@ -122,6 +125,8 @@ export class Persister {
     if (put.length === 0 && remove.length === 0) return this.last;
     this.flushes++;
     this.bytesWritten += bytes;
+    for (const r of put) if (!r.whiteout) this.kept.add(r.key); else this.kept.delete(r.key);
+    for (const k of remove) this.kept.delete(k);
     this.last = this.last
       .then(() => this.store.apply(put, remove))
       .then(() => {

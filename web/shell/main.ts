@@ -9,6 +9,7 @@ import { MusicPlayer } from './music.ts';
 import { Mp2Decoder } from './mp2.ts';
 import type { MusicOp } from './music.ts';
 import type { StatsReport } from './stats.ts';
+import { FilesWindow, dropped } from './files.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
@@ -105,8 +106,15 @@ function enterFullscreen(): void {
     // full screen only when held (T7b). Elsewhere it leaves full screen, and the game does not see it
     () => (navigator as any).keyboard?.lock?.(['Escape']), () => {}).catch(() => {});
 }
+// The browser's file window may end full screen, which is not the player's wish: it comes back with
+// the next click or touch on the game
+let picking = false;
 document.addEventListener('fullscreenchange', () => {
   const active = !!document.fullscreenElement;
+  if (!active && picking) {
+    picking = false;
+    return;
+  }
   // Leaving by Esc or the touch bar ends the wish; entering by the touch bar makes it the setting
   wantFullscreen = active;
   if (TRACE) console.log('full screen', active);
@@ -160,6 +168,29 @@ function ask(dialog: number, buttons: number, text: string): void {
   if (TRACE) console.log('question', JSON.stringify({ dialog, buttons, text }));
 }
 
+// --- saves, replays and maps as files (files.ts; work package P6.6): the window the game's lists
+// open, and files dropped on the page, which the browser would open in the game's place ---
+const files = new FilesWindow({
+  post: (m) => worker.postMessage(m),
+  opening: releaseAll,
+  picking: () => { picking = true; },
+  closed() {
+    picking = false;
+    canvas.focus();
+  },
+});
+window.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = started && !question ? 'copy' : 'none';
+});
+window.addEventListener('drop', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  if (!started || question) return;
+  dropped(e.dataTransfer).then((chosen) => files.examine(chosen), (error) => showNotice(`The files could not be read: ${error?.message ?? error}`, 1));
+});
+
 // --- leaving (sys_leave_warning): the browser asks before closing a page with a game in progress
 const holdPage = (e: BeforeUnloadEvent) => {
   e.preventDefault();
@@ -167,7 +198,7 @@ const holdPage = (e: BeforeUnloadEvent) => {
 };
 
 window.addEventListener('keydown', (e) => {
-  if (!started || question || isBrowserKey(e)) return;
+  if (!started || question || files.open || isBrowserKey(e)) return;
   playerInput();
   // Ctrl+V reaches the game after the paste event has brought the text (DESIGN.md 10)
   if (e.ctrlKey && e.code === 'KeyV') {
@@ -186,7 +217,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  if (!started || question || isBrowserKey(e)) return;
+  if (!started || question || files.open || isBrowserKey(e)) return;
   const vk = KEY_CODES[e.code];
   e.preventDefault();
   if (e.code === 'KeyV') pasteKey = false;
@@ -434,6 +465,15 @@ worker.onmessage = (ev: MessageEvent) => {
       }
       break;
     case 'question': ask(m.dialog, m.buttons, m.text); break;
+    case 'openFiles': files.start(m.own, m.kind); break;
+    case 'importPlan': files.plan(m); break;
+    case 'importDone': files.done(m); break;
+    case 'download': files.download(m); break;
+    case 'downloadFailed': {
+      const text = files.downloadFailed(m);
+      if (text) showNotice(text, 1);
+      break;
+    }
     case 'fullscreen':
       wantFullscreen = m.enable;
       if (m.enable) enterFullscreen();

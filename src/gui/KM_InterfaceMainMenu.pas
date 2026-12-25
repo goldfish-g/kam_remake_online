@@ -82,6 +82,11 @@ type
     procedure DebugControlsUpdated(aSenderTag: Integer); override;
     procedure SetOnOptionsChange(aEvent: TKMEvent);
     procedure RefreshCampaigns;
+    {$IFDEF KMR_BROWSER}
+    // Something came in from a file (KM_WebFiles): the lists select it, and the open page shows it.
+    // aFolder: a KMR_FOLDER_ constant; not aShow while a game runs
+    procedure FilesImported(aFolder: Integer; const aName: UnicodeString; aShow: Boolean);
+    {$ENDIF}
     procedure Resize(X,Y: Word); override;
     procedure UpdateHotkeys; override;
     procedure UpdateState(aGlobalTickCount: Cardinal); override;
@@ -93,6 +98,7 @@ uses
   KromUtils,
   KM_Defaults, KM_Log,
   KM_Main, KM_Networking, KM_GameApp,
+  {$IFDEF KMR_BROWSER}KM_GameSettings, KM_HostAPI,{$ENDIF}
   KM_ResTexts, KM_ResTypes,
   KM_RenderUI, KM_NetTypes;
 
@@ -229,6 +235,42 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+procedure TKMMainMenuInterface.FilesImported(aFolder: Integer; const aName: UnicodeString; aShow: Boolean);
+var
+  pages: set of TKMMenuPageType;
+begin
+  case aFolder of
+    KMR_FOLDER_SAVES:
+      begin
+        gGameSettings.MenuSPSaveFileName := aName;
+        gGameSettings.MenuReplaySPSaveName := aName;
+        gGameSettings.MenuReplaysType := 0;
+        pages := [gpLoad, gpReplays];
+      end;
+    KMR_FOLDER_SAVES_MP:
+      begin
+        gGameSettings.MenuReplayMPSaveName := aName;
+        gGameSettings.MenuReplaysType := 1;
+        pages := [gpReplays];
+      end;
+    KMR_FOLDER_MAPS, KMR_FOLDER_MAPS_MP, KMR_FOLDER_MAPS_DL:
+      begin
+        fMenuSingleMap.ImportedMap := aName;
+        fMenuMapEditor.ImportedMap := aName;
+        pages := [gpSingleMap, gpMapEditor];
+      end;
+  else
+    Exit;
+  end;
+
+  // Shown anew, a page reads its folder again
+  if aShow and (fMenuPage <> nil) and (fMenuPage.MenuType in pages) then
+    PageChange(fMenuPage.MenuType);
+end;
+
+
+{$ENDIF}
 //Keep Panel_Main centered
 procedure TKMMainMenuInterface.Resize(X, Y: Word);
 begin

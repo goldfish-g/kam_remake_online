@@ -25,6 +25,8 @@
 #                                                       instead: clicks, keys, touch, screenshots
 #   SITE=<site dir> tools/web.sh t7 <check> <out dir> [arguments ...]
 #                                                       a check of trial T7: tests/web/t7/<check>.mjs
+#                                                       WITH=<dir> puts files of yours beside it, for
+#                                                       "transfer" (export and import, P6.6)
 #   tools/web.sh test                                   unit tests of the page's code
 #                                                       (tests/web/*.test.ts) in Node
 #
@@ -46,8 +48,8 @@ if [ "${1:-}" = --site ]; then
   T="node --no-warnings tests/smoke/web/transpile.ts"
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
-  for f in worker gl idb assets tz stats compress compress-worker; do $T web/worker/$f.ts site/worker/$f.js; done
-  for f in main keys touch audio music mp2 mp2-worker stats bench; do $T web/shell/$f.ts site/$f.js; done
+  for f in worker gl idb assets tz stats compress compress-worker transfer zip; do $T web/worker/$f.ts site/worker/$f.js; done
+  for f in main keys touch audio music mp2 mp2-worker stats bench files; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js
@@ -176,11 +178,12 @@ case "${1:-}" in
       "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1920x1080x24" node /e2e/t7/$CHECK.mjs "$@" >/dev/null
     tar -c --transform 's,^tests/web/,e2e/,' tests/web/t7 | docker cp - "$C:/"
     tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$C:/"
+    [ -z "${WITH:-}" ] || tar -c -C "$WITH" --transform 's,^\.,with,' . | docker cp - "$C:/"
     site_tar - | docker cp - "$C:/"
     rc=0
     docker start -a "$C" || rc=$?
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     exit $rc ;;
   *)
-    sed -n '2,36p' "$0" >&2; exit 2 ;;
+    sed -n '2,38p' "$0" >&2; exit 2 ;;
 esac

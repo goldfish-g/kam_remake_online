@@ -143,6 +143,7 @@ type
     procedure SendFPSMeasurement(aFPS: Integer);
 
     procedure UnlockAllCampaigns;
+    {$IFDEF KMR_BROWSER}procedure FilesImported(aFolder: Integer; const aName: UnicodeString);{$ENDIF}
 
     procedure DebugControlsUpdated(Sender: TObject; aSenderTag: Integer);
 
@@ -176,6 +177,7 @@ uses
   KM_Cursor, KM_ResTexts, KM_ResKeys, KM_ResTypes,
   KM_IoGraphicUtils, KM_Settings,
   KM_Saves, KM_CommonUtils, KM_CommonShellUtils,
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   {$IFDEF DBG_RNG_SPY}KM_RandomChecks,{$ENDIF}
   KM_DevPerfLog, KM_DevPerfLogTypes;
 
@@ -555,6 +557,34 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// The player brought in a save, a map or the progress in a campaign (kmr_files_imported)
+procedure TKMGameApp.FilesImported(aFolder: Integer; const aName: UnicodeString);
+var
+  I: Integer;
+begin
+  if fMainMenuInterface = nil then Exit;
+
+  if aFolder = KMR_FOLDER_SAVES_CMP then
+  begin
+    if fCampaigns = nil then Exit;
+
+    fCampaigns.Lock;
+    try
+      for I := 0 to fCampaigns.Count - 1 do
+        fCampaigns[I].SavedData.LoadProgress;
+    finally
+      fCampaigns.Unlock;
+    end;
+
+    if gGame = nil then
+      fMainMenuInterface.RefreshCampaigns;
+  end else
+    fMainMenuInterface.FilesImported(aFolder, aName, gGame = nil);
+end;
+
+
+{$ENDIF}
 procedure TKMGameApp.InstantiateGame(aGameMode: TKMGameMode);
 begin
   // Stop everything silently

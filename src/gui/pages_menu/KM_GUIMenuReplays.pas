@@ -8,6 +8,7 @@ uses
   KM_CommonTypes,
   KM_Controls, KM_ControlsBase, KM_ControlsEdit, KM_ControlsList, KM_ControlsMinimapView, KM_ControlsForm, KM_ControlsSwitch,
   KM_Saves,
+  {$IFDEF KMR_BROWSER}KM_WebFiles,{$ENDIF}
   KM_InterfaceDefaults, KM_InterfaceTypes, KM_MinimapGame;
 
 
@@ -58,6 +59,7 @@ type
       Button_ReplaysPlay: TKMButton;
       Button_ReplaysBack: TKMButton;
       MinimapView_Replay: TKMMinimapView;
+      {$IFDEF KMR_BROWSER}Files_Replays: TKMFileButtons;{$ENDIF}
 
       // Popups
       Form_Delete: TKMForm;
@@ -84,6 +86,7 @@ uses
   KM_RenderUI,
   KM_ResTexts, KM_ResFonts, KM_ResTypes,
   KM_GameSettings,
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapTypes;
 
 const
@@ -146,9 +149,12 @@ begin
   Button_Delete.Anchors := [anLeft,anBottom];
   Button_Delete.OnClick := DeleteClick;
 
+  {$IFDEF KMR_BROWSER}Files_Replays := TKMFileButtons.Create(Panel_Replays, BTN_LEFT, 671, 350, KMR_FILES_REPLAYS, False);{$ENDIF}
+
   Button_ReplaysBack := TKMButton.Create(Panel_Replays, BTN_LEFT, 700, 350, 30, gResTexts[TX_MENU_BACK], bsMenu);
   Button_ReplaysBack.Anchors := [anLeft,anBottom];
   Button_ReplaysBack.OnClick := BackClick;
+  {$IFDEF KMR_BROWSER}Button_ReplaysBack.Top := 720;{$ENDIF} // Below the buttons for files
 
   Form_Delete := TKMForm.Create(Panel_Replays, 400, 200, gResTexts[TX_MENU_REPLAY_DELETE_TITLE], fbGray, False, False);
   // Keep the pop-up centered
@@ -235,6 +241,12 @@ begin
 
   Button_Delete.Enabled := InRange(ID, 0, fSaves.Count-1);
   Button_Rename.Enabled := InRange(ID, 0, fSaves.Count-1);
+  {$IFDEF KMR_BROWSER}
+  if Button_Delete.Enabled then
+    Files_Replays.Select(fSaves[ID].Path)
+  else
+    Files_Replays.Select('');
+  {$ENDIF}
 
   if (ColumnBox_Replays.ItemIndex = -1) then
     MinimapView_Replay.Hide;

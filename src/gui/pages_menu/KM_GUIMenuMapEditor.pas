@@ -8,6 +8,7 @@ uses
   KM_Controls, KM_ControlsBase, KM_ControlsEdit, KM_ControlsList, KM_ControlsMemo, KM_ControlsMinimapView,
   KM_ControlsForm, KM_ControlsSwitch, KM_ControlsTrackBar,
   KM_Maps, KM_MinimapMission,
+  {$IFDEF KMR_BROWSER}KM_WebFiles,{$ENDIF}
   KM_InterfaceDefaults, KM_InterfaceTypes, KM_Defaults, KM_GameTypes;
 
 
@@ -27,6 +28,11 @@ type
     fScanCompleted: Boolean;      // True, after scan was completed
 
     fSelectedMapInfo: TKMSelectedMapInfo; // Identification info about last selected map
+    {$IFDEF KMR_BROWSER}
+    fImportedMap: UnicodeString; // Came in from a file: to be selected when the scan has found it
+
+    procedure SelectImported;
+    {$ENDIF}
 
     procedure CreateNewClick(Sender: TObject);
     procedure LoadExistingClick(Sender: TObject);
@@ -91,6 +97,7 @@ type
       Panel_MapEdLoad: TKMPanel;
         ColumnBox_MapEd: TKMColumnBox;
         Button_MapMove, Button_MapRename, Button_MapDelete, Button_Load: TKMButton;
+        {$IFDEF KMR_BROWSER}Files_Maps: TKMFileButtons;{$ENDIF}
 
 
       Panel_MapInfo: TKMPanel;
@@ -125,6 +132,7 @@ type
 
     constructor Create(aParent: TKMPanel; aOnPageChange: TKMMenuChangeEventText);
     destructor Destroy; override;
+    {$IFDEF KMR_BROWSER}property ImportedMap: UnicodeString write fImportedMap;{$ENDIF}
     procedure Show;
     procedure UpdateState;
   end;
@@ -138,6 +146,7 @@ uses
   KM_Resource, KM_ResFonts, KM_ResTypes,
   KM_CommonUtils, KM_MapUtilsExt,
   KM_GameAppSettings,
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapTypes;
 
 const
@@ -274,6 +283,12 @@ begin
       ColumnBox_MapEd.OnCellClick := ColumnBoxMaps_CellClick;
       ColumnBox_MapEd.ShowHintWhenShort := True;
       ColumnBox_MapEd.HintBackColor := TKMColor4f.New(149, 128, 69); //Dark yellow color
+
+      {$IFDEF KMR_BROWSER}
+      // Between the list and the buttons below it
+      Files_Maps := TKMFileButtons.Create(Panel_MapEdLoad, 0, 570, 440, KMR_FILES_MAPS, False);
+      ColumnBox_MapEd.Height := Files_Maps.Top - 10 - ColumnBox_MapEd.Top;
+      {$ENDIF}
 
       Button_Load := TKMButton.Create(Panel_MapEdLoad, 0, 606, 440, 30, gResTexts[TX_MENU_MAP_LOAD_EXISTING], bsMenu);
       Button_Load.Anchors := [anLeft, anBottom];
@@ -628,6 +643,12 @@ begin
   Button_MapMove.Visible := ColumnBox_MapEd.IsSelected and fMaps[ColumnBox_MapEd.SelectedItemTag].IsDownloadedKind;
   Button_MapRename.Enabled := ColumnBox_MapEd.IsSelected;
   Button_MapRename.Visible := not Button_MapMove.Visible;
+  {$IFDEF KMR_BROWSER}
+  if ColumnBox_MapEd.IsSelected then
+    Files_Maps.Select(fMaps[ColumnBox_MapEd.SelectedItemTag].Dir)
+  else
+    Files_Maps.Select('');
+  {$ENDIF}
 
   UpdateMapInfo(ColumnBox_MapEd.SelectedItemTag);
 end;
@@ -671,9 +692,44 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// Turns to the kind of map that came in and selects it
+procedure TKMMenuMapEditor.SelectImported;
+var
+  I: Integer;
+  mapName: UnicodeString;
+begin
+  mapName := fImportedMap;
+  fImportedMap := '';
+  fMaps.Lock;
+  try
+    for I := 0 to fMaps.Count - 1 do
+      if fMaps[I].Name = mapName then
+      begin
+        if fMaps[I].IsSinglePlayerKind then
+          Radio_MapType.ItemIndex := 0
+        else
+        if fMaps[I].IsMultiPlayerKind then
+          Radio_MapType.ItemIndex := 1
+        else
+          Radio_MapType.ItemIndex := 2;
+        gGameSettings.MenuMapEdMapType := Radio_MapType.ItemIndex;
+        SetSelectedMapInfo(I);
+        UpdateFilterUI;
+        MapFilterReset(nil); // No filter may hide it
+        Break;
+      end;
+  finally
+    fMaps.Unlock;
+  end;
+end;
+
+
+{$ENDIF}
 procedure TKMMenuMapEditor.ScanTerminate(Sender: TObject);
 begin
   fScanCompleted := True;
+  {$IFDEF KMR_BROWSER}if fImportedMap <> '' then SelectImported;{$ENDIF}
   RefreshList(True); //After scan complete jump to selected item
 end;
 

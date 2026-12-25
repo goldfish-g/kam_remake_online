@@ -170,7 +170,7 @@ procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
 procedure kmr_ws_event(aConn, aKind: Integer; aData: Pointer; aLen: Integer);  // kind: open, data, closed, error
 procedure kmr_http_done(aRequest, aStatus: Integer; aBody: Pointer; aLen: Integer);
 procedure kmr_dialog_result(aDialog, aAnswer: Integer);
-procedure kmr_files_imported(aKind, aCount: Integer);
+procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);   // what came into a folder of the game last; its list selects it (6.5)
 procedure kmr_music_ended(aChannel: Integer);
 procedure kmr_fullscreen(aActive: LongBool);   // the page entered or left full screen by itself (P5.8)
 
@@ -209,12 +209,14 @@ procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
 procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
 procedure sys_fullscreen(aEnable: LongBool);
 procedure sys_persist_flush;
-procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // a file in the virtual file system
-procedure sys_request_import(aKind: Integer);                                            // host shows a picker, writes files, calls kmr_files_imported
+procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // the folder of one save or map (6.5)
+procedure sys_request_import(aKind: Integer);                                            // host asks for files, checks and stores them, calls kmr_files_imported
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 procedure sys_leave_warning(aEnable: LongBool);       // added in P5.8: a game in progress would be lost
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);   // added in P6.4: a save whose end is not compressed yet (6.3)
+procedure sys_step_begin;                             // added with the short speed test (T7f): a frame's game ticks, for the page's counters
+procedure sys_step_end(aTicks: Integer);
 ```
 
 As built in P5.8 (`src/web/KM_HostAPI.pas`; `KM_HostSDL` under the SDL host):
@@ -223,7 +225,7 @@ As built in P5.8 (`src/web/KM_HostAPI.pas`; `KM_HostSDL` under the SDL host):
 - **Full screen.** The options' full-screen box applies through `ReinitRender`, which calls `sys_fullscreen` with the setting. `KM_Resolutions` gives the web build one entry, the screen, so the box is offered. The page enters full screen as soon as the browser allows it, at the latest on the next click or key, which also covers a setting saved from an earlier visit. Every change of the browser's state comes back through `kmr_fullscreen`, so leaving with Esc unticks the box.
 - **Leaving.** `sys_leave_warning` follows the desktop's `CloseQuery` condition (a game that is not a replay), checked after each frame. While it holds, the page asks the browser to confirm before closing.
 - **Time zone.** There is no `sys_tz_offset_minutes`. The worker passes `TZ` (`web/worker/tz.ts`), which the runtime reads for its conversions (`tzenv.inc`). `KM_WebApp.kmr_init` sets `WasiUtil.UTCTimeOffset` from the same zone, since the runtime's `Now` adds that variable to UTC and nothing else sets it. The rule is built in the runtime's own reading: daylight time is a stretch within one calendar year, and both change times are in standard time. Checked against the browser's own local times a minute and an hour either side of each change, for 15 zones with both hemispheres and half- and quarter-hour offsets. Offsets east of +12:59 cannot be held (`ParseOffset` folds them into −12..+11) and move back by whole hours; a toolchain patch would lift this.
-- **Not wired:** `sys_offer_download`, `sys_request_import` and `kmr_files_imported`, which nothing in the game calls before the map editor work (P6.9); `sys_persist_flush`, which the write-back of 6.3 has not needed.
+- **Not wired:** `sys_persist_flush`, which the write-back of 6.3 has not needed.
 
 ---
 
@@ -351,6 +353,28 @@ As built in P5.5 (`web/wasi/persist.ts`, `web/worker/idb.ts`):
 ### 6.4 On-demand files
 
 Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened (T7e: a synchronous request from a worker works in Chromium, Firefox and WebKit, 2026-12-21: a 555 KB file in about 20 ms from a local server). As built (P5.6): `MemFS.addLazy` lists the file, `path_open` fetches it (`web/worker/assets.ts`, `lazyFetcher`, XMLHttpRequest) and checks its hash before the game reads it, and the bytes are kept in `kmr-assets`, so later visits have them from the start. A file that cannot be fetched fails to open (`EIO`). It is never taken for a deleted one. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos. Opening a sound has the other sounds of its folder fetched in the background (P6.2, 8.1).
+
+### 6.5 Export and import
+
+As built in P6.6. Saves, replays and maps leave the browser as files and come in as files. That is how they move between browsers, devices and web addresses, which each have a storage of their own, and between the browser and the desktop game.
+
+| Part | Does |
+|---|---|
+| `src/web/KM_WebFiles.pas` | `TKMFileButtons`: "Save to a file" and "Open from a file..." on the pages for loading, replays, single maps and the map editor, under `KMR_BROWSER`. The load page also says that saves are kept for this browser and address only |
+| `web/worker/transfer.ts`, `zip.ts` | In the game's worker, which has the files: reads what the player offers, checks it, stores it, and packs what goes out |
+| `web/shell/files.ts` | The page's window: chooses files, asks, tells the result, hands files to the browser's downloads |
+
+- **The file** is an ordinary zip whose paths are those of the game's folder (`Saves/My game/My game.sav`). Unpacked into the desktop game's folder, it is in its place there. One save or map gives one file; "Save everything to one file" takes all saves and maps the player made or changed and the campaigns' progress, but not the game's own maps, settings, logs or `basesave`.
+- **In** come such zips, the desktop game's files as they are, and folders (not on phones), chosen or dropped on the page. A save needs its `.sav`, `.bas` and `.rpl`; a map its `.dat` and `.map`. The folder follows from the path in the file where that names one, else `Saves` (`SavesMP` with a `.sloc`) or `Maps`. Campaigns are not taken, only the progress in them.
+- **Files may be a stranger's.** Each is read as the thing it claims to be before anything is stored:
+  - Names follow the game's own rule for file names, Windows' rules, and allow no control or invisible characters. A zip with a path that leads out of it, or an absolute one, is refused as a whole. Whatever a zip says, a thing goes only into the one folder for its kind.
+  - Only the file types a save or map has are taken. A file may have 64 MB, all together 256 MB and 1000 things; unpacking stops at the size the zip states.
+  - A save's header is read as the game reads it, with the number of players checked, which the game itself does not do. A map may be 256 × 256 at the most, the game's limit. Progress may contain only the elements and attributes the game writes.
+  - A map's script is taken as it is, as on the desktop. The game's interpreter runs it, and none of the calls it offers writes a file.
+- **Version.** The game opens only saves of its own version (`GAME_REVISION`), so another version's save is refused at once, with both versions named.
+- **Nothing is replaced unasked.** For something of the same name but other content, the window shows both and asks: keep both, leave it out, or replace. The very same content is not stored twice. The game's own maps are never replaced; a map of that name comes in as "(2)". An automatic save comes in under another name, since the game would soon overwrite it.
+- **Afterwards** the worker writes back at once (6.3) and calls `kmr_files_imported` for each folder that got something. The open list is read again and selects it. While a game runs, only the settings change.
+- **Full screen.** The browser's file window may end it. That is not taken for the player's wish: the page enters it again with the next input.
 
 ---
 

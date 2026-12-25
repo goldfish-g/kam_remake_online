@@ -13,6 +13,8 @@ import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet } from './assets.ts';
+import { count, examine, exportAll, exportOne, folderNumber, store } from './transfer.ts';
+import type { Choice, Item, Offered } from './transfer.ts';
 
 interface GameExports {
   memory: WebAssembly.Memory;
@@ -34,6 +36,7 @@ interface GameExports {
   kmr_dialog_result(dialog: number, answer: number): void;
   kmr_fullscreen(active: number): void;
   kmr_music_ended(stream: number): void;
+  kmr_files_imported(folder: number, ptr: number, len: number): void;
   kmr_scene(ptr: number, len: number): number;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
@@ -72,6 +75,7 @@ let echo: EchoCheck | undefined;
 let backend: GLBackend | undefined;
 let compressor: SaveCompressor | undefined;
 let files: MemFS | undefined;
+let revision = '';
 let presented = false;
 let stepFrom = 0;
 let step: { ms: number; ticks: number } | undefined;
@@ -102,11 +106,12 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
     records = [];
     post('notice', { kind: 1, text: `Saved games and settings will not be kept after this page closes: ${e instanceof Error ? e.message : e}` });
   }
-  const { restored, removed, drop } = restore(fs, records);
+  const { restored, removed, drop, kept } = restore(fs, records);
   if (drop.length > 0) await store.apply([], drop).catch(() => {});
   console.log(`[files] ${restored} kept file(s) restored, ${removed} game file(s) deleted earlier, ${drop.length} old log(s) dropped`);
   let warned = false;
   persister = new Persister(fs, store, {
+    kept,
     report: (t) => console.log(`[files] ${t}`),
     fail: (e) => {
       console.error(`[files] ${describe(e)}`);
@@ -114,6 +119,59 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
       warned = true;
     },
   });
+}
+
+// --- saves, replays and maps as files (transfer.ts; DESIGN.md 6.5, work package P6.6). The page
+// (web/shell/files.ts) asks the player for files and hands over what was chosen; this thread has the
+// game's files, so it checks and stores them. A save's compression is waited for: a file the player
+// takes along should be the final one ---
+
+// Files the player or the game has made or changed, written back already or about to be
+const own = (key: string) => persister!.kept.has(key) || files!.changes.has(key);
+
+async function sendDownload(made: () => Promise<{ name: string; blob: Blob }>, all: boolean): Promise<void> {
+  try {
+    await compressor?.done;
+    post('download', { ...await made(), all });
+  } catch (e) {
+    post('downloadFailed', { all, why: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+// What came in last, checked, until the player has said what to do with it
+let offered: { id: number; items: Item[] } | undefined;
+
+async function examineFiles(id: number, chosen: { path: string; file: Blob }[]): Promise<void> {
+  try {
+    const { items, refused, left } = await examine(chosen.map(({ path, file }): Offered => ({ path, blob: file })), files!, revision);
+    offered = { id, items };
+    post('importPlan', { id, refused, left, items: items.map(({ kind, folder, name, about, state, there }) => ({ kind, folder, name, about, state, there })) });
+  } catch (e) {
+    console.error(`[files] ${describe(e)}`);
+    post('importPlan', { id, items: [], left: 0, refused: [{ name: 'The files', why: `they could not be read (${e instanceof Error ? e.message : e})` }] });
+  }
+}
+
+function storeFiles(id: number, choices: Choice[]): void {
+  if (offered?.id !== id) return;
+  const { items } = offered;
+  offered = undefined;
+  const last = new Map<number, string>(); // folder -> the last that came into it
+  const results = items.map((item, i) => {
+    try {
+      const name = store(files!, item, choices[i] ?? 'skip');
+      if (name !== undefined) last.set(folderNumber(item.folder), name);
+      return { name };
+    } catch (e) {
+      console.error(`[files] ${describe(e)}`);
+      return { why: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  if (last.size > 0) persister?.flush();
+  // The lists show what came in. The single player's folders last: theirs is the choice that stays
+  if (running && game)
+    for (const [folder, name] of [...last].sort(([a], [b]) => b - a)) withText(name, (ptr, len) => game!.kmr_files_imported(folder, ptr, len));
+  post('importDone', { id, results });
 }
 
 // The module's "audio" imports (DESIGN.md 8.1; work package P6.1): what the OpenAL stand-in
@@ -218,6 +276,12 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     // A saved game to compress while the game plays on (compress.ts; work package P6.4)
     sys_compress_later: (ptr: number, len: number, tail: number) => compressor?.later(text(ptr, len), tail >>> 0),
     sys_leave_warning: (enable: number) => post('leaveWarning', { enable: enable !== 0 }),
+    // One save or map to a file, and files to bring in (KM_WebFiles)
+    sys_offer_download: (ptr: number, len: number) => {
+      const path = text(ptr, len);
+      void sendDownload(() => exportOne(files!, path), false);
+    },
+    sys_request_import: (kind: number) => post('openFiles', { kind, own: count(files!, own) }),
     // The game's step within a frame, for the counters
     sys_step_begin: () => { if (stats) stepFrom = performance.now(); },
     sys_step_end: (ticks: number) => { if (stats) step = { ms: performance.now() - stepFrom, ticks }; },
@@ -392,6 +456,7 @@ async function start(m: StartMessage): Promise<void> {
   post('status', { text: 'Loading your saved games and settings' });
   mark('game files');
   files = fs;
+  revision = assets.manifest.gameRevision;
   if (m.stats?.bench) await prepareBench(fs);
   await keepFiles(fs, m.stats?.bench ? BENCH_DB : undefined);
   mark('saved files');
@@ -487,6 +552,18 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'dialogResult':
         if (running && game) game.kmr_dialog_result(m.dialog, m.answer);
+        break;
+      case 'countFiles':
+        if (persister) post('openFiles', { own: count(files!, own) });
+        break;
+      case 'exportAll':
+        void sendDownload(() => exportAll(files!, own), true);
+        break;
+      case 'importFiles':
+        void examineFiles(m.id, m.files);
+        break;
+      case 'importStore':
+        storeFiles(m.id, m.choices);
         break;
       case 'musicEnded':
         if (running && game) game.kmr_music_ended(m.stream);

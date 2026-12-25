@@ -4,7 +4,7 @@ Companion to `PLAN.md` (decisions, trials, gates) and `DESIGN.md` (specification
 
 Each package says what it **does**, what it **touches**, when it is **done**, and what it **needs** first. "D" and "T" numbers refer to `PLAN.md`; "§" numbers refer to `DESIGN.md`. Nothing here is ordered by calendar: order comes from the "needs" lines and from the gates.
 
-**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2.
+**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25).
 
 Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2 WebAssembly simulation and scripting · P3 Platform layer on the native host · P4 GL compatibility layer · P5 Browser host · P6 Single-player completeness · P7 Multiplayer · P8 Hardening and release
 
@@ -370,7 +370,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 
 ## P6. Single-player completeness
 
-Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-through has sound and T7c measures the real path (owner's decision of 2026-12-22).
+Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-through has sound and T7c measures the real path (owner's decision of 2026-12-22). P6.6 comes before G2 as well (owner's decision of 2026-12-25), and P6.13 follows it before any other package (owner's decision of the same day).
 
 **P6.1 Sound effects** — the `OpenAL` stand-in and the page's audio engine (§8.1). Done when: effects play with correct direction and distance falloff, and 32 simultaneous sources do not drop out. — done 2026-12-22
 - State: §8.1 as built.
@@ -415,6 +415,15 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P6.6 Export and import** — saves, replays and maps out through `sys_offer_download`; in through `sys_request_import`. Done when: a save exported from one browser profile loads in another, and a save from the native game loads (subject to P1.12).
 
+- State (2026-12-25): **done**, before G2 by the owner's exception of the same day. How it is built: `DESIGN.md` 6.5.
+  - The lists of saved games, replays and single maps and the map editor's list have two buttons, "Save to a file" and "Open from a file...". The second opens a window of the page, which also says that saves are kept for this browser and this web address only, and saves everything of the player's to one file. Files can be dropped on the page too.
+  - Tests: `tests/web/transfer.test.ts` for the rules, and `tools/web.sh t7 transfer`, which plays it through in Chromium and Firefox with clicks, touches, real downloads and the browser's file window.
+  - *A save from one browser profile loads in another:* a game saved in one browser, opened in a second one of a folded phone's size by touch alone, loads and plays on. The same within one browser between a plain http address and a secure one, whose storages are separate.
+  - *A save from the native game loads:* one of the native build of the same code (two hours of a mission in `HeadlessSim`, 72,000 ticks) loads and plays on, and its replay runs. **Saves of the official release r16397 are refused, with the reason.** Not a matter of export: the game loads no save of another version, on the desktop either (P1.12). A build from the release's own commit would open them.
+  - Also checked: a replay watched; a map out and in again under another name, selected in the list and played; the progress in a campaign, which the check showed to be written otherwise than the rules had expected; another version's, damaged and hostile files refused; nothing replaced unasked; saves made with the build before this one are still there after an update of the site and play on.
+  - Not checked: a real phone and its file window; whether the browser's file window ends full screen on the owner's devices (the page takes it up again with the next touch); Safari.
+  - Noticed, not looked into: with the software renderer, a second window of the game in the same browser does not start while a first one is visible. One tab at a time is assumed anyway (`DESIGN.md` 6.3).
+
 **P6.7 Settings, locale, time** — settings persist; all locales and font levels load; displayed times use the time zone offset.
 
 **P6.8 Dialogs** — the two question dialogs reworked (`src/KM_Main.pas:396` becomes the browser's leave-page prompt; `src/game/KM_Game.pas:1149` becomes an in-game popup); the other 25 sites become notices.
@@ -426,6 +435,8 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 **P6.11 Menu pruning** — hides what version 1 does not have: videos, display resolution, LAN, local server, open-folder buttons.
 
 **P6.12 Acceptance** — a campaign mission, a skirmish, a replay and a map-editor session completed in Chrome and Firefox; a three-hour session shows no upward trend in memory.
+
+**P6.13 Heavy maps on the phone** — comes next, before G2. The owner decided on 2026-12-25 that maps with heavy scripts must be smooth on the phone too, at the bar of G2 (55 frames a second in the big battle of T7f). The remedy belongs in the game: how it runs scripts, what the functions cost that scripts call, and how a long tick is spread over time. No map's script is changed, no map is treated specially, and scripts give exactly the same results. It starts with measuring and a proposal to the owner.
 
 ---
 

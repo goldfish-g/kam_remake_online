@@ -118,7 +118,7 @@ test('restoring applies kept files and whiteouts over the base, and records no c
     { key: '/kmr/maps/tsk01/tsk01.dat', path: '/kmr/Maps/tsk01/tsk01.dat', whiteout: true },
     { key: '/kmr/saves/x/x.sav', path: '/kmr/Saves/x/x.sav', data: text('save'), mtimeMs: 2000 },
   ]);
-  assert.deepEqual(result, { restored: 2, removed: 1, drop: [] });
+  assert.deepEqual(result, { restored: 2, removed: 1, drop: [], kept: ['/kmr/data/defines/houses.dat', '/kmr/saves/x/x.sav'] });
   assert.equal(str(fs.readFile('/kmr/data/defines/houses.dat')), 'changed');
   assert.equal(fs.readFile('/kmr/Maps/tsk01/tsk01.dat'), undefined);
   const save = fs.resolve(fs.root, '/kmr/saves/X/X.SAV');

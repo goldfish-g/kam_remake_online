@@ -510,7 +510,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 | R10 | Safari gaps: OGG decoding, storage quotas, OffscreenCanvas defects. The owner has no Safari, so its engine is tested as WebKit on Linux through Playwright, which is not Apple's build. | T7, P8.1 | Safari is a second tier with documented workarounds; a run in Apple's Safari, on a Mac or a remote-browser service, before release. |
 | R11 | Relay: every web player appears from one address; the relay could be abused as a proxy. | T8 | Allow-list from the master server, rate limits, more than one relay. |
 | R12 | PascalScript's RTTI path misbehaves (the game calls it unstable on Delphi). | T1d, T4 | Generated trampolines (D13). |
-| R13 | Saves lost when a browser evicts storage. | T7d | Request persistent storage and flush on page hide (done); easy export (P6.6); warn when storage is not persistent (open). Safari deletes after seven days of use without a visit. |
+| R13 | Saves lost when a browser evicts storage. | T7d | Request persistent storage and flush on page hide (done); easy export, with a word of warning beside it (P6.6, done); a warning in the game's menu when storage is not persistent (open). Safari deletes after seven days of use without a visit. |
 | R14 | Deep recursion exhausts the engine's call stack, which a page cannot enlarge: each WebAssembly frame also uses the engine's own stack (about 1 MB in V8), so the module's 16 MiB stack does not help. Seen in T2: the walk-connect flood fill recursed once per tile and trapped on a 4-player map. | T2 fixtures, T3 | Rewrite recursion whose depth grows with the map as loops with an explicit stack (done for the flood fill); fixtures on large maps; a recursion stress fixture. |
 
 ---

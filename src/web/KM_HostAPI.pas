@@ -45,6 +45,18 @@ procedure sys_step_begin;
 procedure sys_step_end(aTicks: Integer);
 
 const
+  // What a list shows whose player asks for files (sys_request_import)
+  KMR_FILES_SAVES = 0;
+  KMR_FILES_REPLAYS = 1;
+  KMR_FILES_MAPS = 2;
+  // The folder something came into (kmr_files_imported)
+  KMR_FOLDER_SAVES = 0;
+  KMR_FOLDER_SAVES_MP = 1;
+  KMR_FOLDER_SAVES_CMP = 2;
+  KMR_FOLDER_MAPS = 3;
+  KMR_FOLDER_MAPS_MP = 4;
+  KMR_FOLDER_MAPS_DL = 5;
+
   KMR_NOTICE_INFO = 0;
   KMR_NOTICE_WARNING = 1;
   KMR_NOTICE_ERROR = 2;
@@ -54,6 +66,13 @@ const
 // host does nothing: the file is valid as it is
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);
 
+// Export and import (work package P6.6; KM_WebFiles). The host packs a folder of the game, one save or
+// map, into a file for the player to keep
+procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);
+// The host asks the player for files, checks them, puts them into the game's folders and calls
+// kmr_files_imported. aKind: KMR_FILES_*, for what the page says; whatever fits may come in
+procedure sys_request_import(aKind: Integer);
+
 // Pascal-side helpers over the raw calls
 procedure HostLog(aLevel: Integer; const aText: string);
 procedure HostSetTitle(const aText: string);
@@ -62,6 +81,7 @@ procedure HostClipboardWrite(const aText: string);
 procedure HostNotice(aKind: Integer; const aText: string);
 procedure HostOpenURL(const aUrl: string);
 procedure HostCompressLater(const aFileName: string; aTail: Cardinal);
+procedure HostOfferDownload(const aPath: string);
 procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
 procedure HostLoading(aStep, aTotal: Integer; const aText: string);
 
@@ -151,6 +171,14 @@ end;
 procedure sys_step_end(aTicks: Integer);
 begin
 end;
+
+procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);
+begin
+end;
+
+procedure sys_request_import(aKind: Integer);
+begin
+end;
 {$ELSE}
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_log';
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_set_title';
@@ -169,6 +197,8 @@ procedure sys_leave_warning(aEnable: LongBool); external 'sys' name 'sys_leave_w
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal); external 'sys' name 'sys_compress_later';
 procedure sys_step_begin; external 'sys' name 'sys_step_begin';
 procedure sys_step_end(aTicks: Integer); external 'sys' name 'sys_step_end';
+procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_offer_download';
+procedure sys_request_import(aKind: Integer); external 'sys' name 'sys_request_import';
 {$ENDIF}
 
 
@@ -250,6 +280,15 @@ var
 begin
   s := UTF8String(aFileName);
   sys_compress_later(PAnsiChar(s), Length(s), aTail);
+end;
+
+
+procedure HostOfferDownload(const aPath: string);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aPath);
+  sys_offer_download(PAnsiChar(s), Length(s));
 end;
 
 end.

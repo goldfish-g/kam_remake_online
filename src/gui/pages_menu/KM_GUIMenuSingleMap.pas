@@ -6,6 +6,7 @@ uses
   KM_Defaults,
   KM_Maps, KM_MapTypes, KM_GameTypes,
   KM_Controls, KM_ControlsBase, KM_ControlsDrop, KM_ControlsList, KM_ControlsMemo, KM_ControlsMinimapView, KM_ControlsSwitch,
+  {$IFDEF KMR_BROWSER}KM_WebFiles,{$ENDIF}
   KM_Pics, KM_InterfaceDefaults, KM_InterfaceTypes, KM_MinimapMission, KM_CommonTypes;
 
 
@@ -33,6 +34,11 @@ type
     fAIType: TKMAIType;
 
     fLastColIndex: Integer; // Last index of color DropBox
+    {$IFDEF KMR_BROWSER}
+    fImportedMap: UnicodeString; // Came in from a file: to be selected when the scan has found it
+
+    procedure SelectImported;
+    {$ENDIF}
 
     function GetPlayerLoc(aMap: TKMMapInfo): TKMHandID;
     function GetPanelHalf: Integer;
@@ -88,12 +94,14 @@ type
       ColumnBox_Maps: TKMColumnBox;
       Button_Back, Button_Start: TKMButton;
       Button_SetupReadme: TKMButton;
+      {$IFDEF KMR_BROWSER}Files_Maps: TKMFileButtons;{$ENDIF}
   public
     OnNewSingleMap: TKMNewSingleMapEvent;
 
     constructor Create(aParent: TKMPanel; aOnPageChange: TKMMenuChangeEventText);
     destructor Destroy; override;
 
+    {$IFDEF KMR_BROWSER}property ImportedMap: UnicodeString write fImportedMap;{$ENDIF}
     procedure Show;
     procedure UpdateState;
   end;
@@ -103,6 +111,7 @@ implementation
 uses
   KM_ResTexts, KM_ResFonts, KM_ResTypes,
   KM_CommonUtils, KM_RenderUI, KM_GameSettings,
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapUtils, KM_MapUtilsExt;
 
 const
@@ -204,6 +213,12 @@ begin
     ColumnBox_Maps.OnColumnClick := ListSort;
     ColumnBox_Maps.OnChange := ListClick;
     ColumnBox_Maps.OnDoubleClick := StartClick;
+
+    {$IFDEF KMR_BROWSER}
+    // Below the list, in line with the buttons on the left
+    Files_Maps := TKMFileButtons.Create(Panel_Single, ColumnBox_Maps.Left, aParent.Height - PAD_VERT - 30, half, KMR_FILES_MAPS, False);
+    ColumnBox_Maps.Height := Files_Maps.Top - 10 - ColumnBox_Maps.Top;
+    {$ENDIF}
 
     Panel_Desc := TKMPanel.Create(Panel_Single, PAD_SIDE, PAD_VERT, half, aParent.Height - PAD_VERT*2);
     Panel_Desc.Anchors := [anTop, anBottom];
@@ -333,9 +348,54 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// Turns to the kind of map that came in and selects it
+procedure TKMMenuSingleMap.SelectImported;
+var
+  I: Integer;
+begin
+  fMaps.Lock;
+  try
+    for I := 0 to fMaps.Count - 1 do
+      if (fMaps[I].Name = fImportedMap) and fMaps[I].IsPlayableForSP then
+      begin
+        // As ListRefresh sorts them
+        if fMaps[I].TxtInfo.IsSpecial then
+        begin
+          Radio_MapType.ItemIndex := 3;
+          gGameSettings.MenuSPSpecialMapCRC := fMaps[I].MapAndDatCRC;
+        end else
+        if fMaps[I].IsFightingMission then
+        begin
+          Radio_MapType.ItemIndex := 2;
+          gGameSettings.MenuSPTacticMapCRC := fMaps[I].MapAndDatCRC;
+        end else
+        if fMaps[I].IsSinglePlayerKind then
+        begin
+          Radio_MapType.ItemIndex := 0;
+          gGameSettings.MenuSPScenarioMapCRC := fMaps[I].MapAndDatCRC;
+        end else
+        begin
+          Radio_MapType.ItemIndex := 1;
+          gGameSettings.MenuSPMissionMapCRC := fMaps[I].MapAndDatCRC;
+        end;
+        gGameSettings.MenuMapSPType := Radio_MapType.ItemIndex;
+        ResetUI;
+        ListUpdate;
+        Break;
+      end;
+  finally
+    fMaps.Unlock;
+  end;
+  fImportedMap := '';
+end;
+
+
+{$ENDIF}
 procedure TKMMenuSingleMap.ScanTerminate(Sender: TObject);
 begin
   fScanCompleted := True;
+  {$IFDEF KMR_BROWSER}if fImportedMap <> '' then SelectImported;{$ENDIF}
   ListRefresh(True); //After scan complete jump to selected item
 end;
 
@@ -435,12 +495,14 @@ begin
       DropBox_AIPlayerType.Hide;
 
       Button_Start.Enabled := False;
+      {$IFDEF KMR_BROWSER}Files_Maps.Select('');{$ENDIF}
     end
     else
     begin
       map := fMaps[mapId];
       //Prepare extra data we are about to display
       map.LoadExtra(True);
+      {$IFDEF KMR_BROWSER}Files_Maps.Select(map.Dir);{$ENDIF}
 
       fLastMapCRC := map.MapAndDatCRC;
       case Radio_MapType.ItemIndex of
@@ -594,6 +656,7 @@ begin
   Label_AIPlayerType.Hide;
   DropBox_AIPlayerType.Hide;
   Button_SetupReadme.Hide;
+  {$IFDEF KMR_BROWSER}Files_Maps.Select('');{$ENDIF}
 
   ResetExtraInfo;
 end;

@@ -8,6 +8,7 @@ uses
   KM_CommonTypes,
   KM_Controls, KM_ControlsBase, KM_ControlsList, KM_ControlsMinimapView, KM_ControlsForm,
   KM_Saves,
+  {$IFDEF KMR_BROWSER}KM_WebFiles,{$ENDIF}
   KM_InterfaceDefaults, KM_InterfaceTypes, KM_MinimapMission;
 
 
@@ -46,6 +47,7 @@ type
     Button_Delete: TKMButton;
     Button_LoadBack:TKMButton;
     MinimapView_Load: TKMMinimapView;
+    {$IFDEF KMR_BROWSER}Files_Load: TKMFileButtons;{$ENDIF}
 
     Form_Delete: TKMForm;
     Label_DeleteConfirm: TKMLabel;
@@ -68,6 +70,7 @@ uses
   KM_Resource, KM_ResTexts, KM_ResFonts, KM_ResTypes,
   KM_GameSettings,
   KM_RenderUI, KM_Pics,
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapTypes;
 
 
@@ -118,9 +121,12 @@ begin
     Button_Delete.Anchors := [anLeft,anBottom];
     Button_Delete.OnClick := Load_Delete_Click;
 
+    {$IFDEF KMR_BROWSER}Files_Load := TKMFileButtons.Create(Panel_Load, 200, 635, 350, KMR_FILES_SAVES, True);{$ENDIF}
+
     Button_LoadBack := TKMButton.Create(Panel_Load, 200, 700, 350, 30, gResTexts[TX_MENU_BACK], bsMenu);
     Button_LoadBack.Anchors := [anLeft,anBottom];
     Button_LoadBack.OnClick := BackClick;
+    {$IFDEF KMR_BROWSER}Button_LoadBack.Top := 714;{$ENDIF} // Below the line about where saves are kept
 
     MinimapView_Load := TKMMinimapView.Create(fMinimap, Panel_Load, 630, 555, 191, 191, True);
     MinimapView_Load.Anchors := [anLeft, anBottom];
@@ -167,6 +173,12 @@ end;
 procedure TKMMenuLoad.UpdateUI;
 begin
   Button_Delete.Enabled := InRange(ColumnBox_Load.ItemIndex, 0, fSaves.Count - 1);
+  {$IFDEF KMR_BROWSER}
+  if Button_Delete.Enabled then
+    Files_Load.Select(fSaves[ColumnBox_Load.ItemIndex].Path)
+  else
+    Files_Load.Select('');
+  {$ENDIF}
 
   if CanLoadSave then
   begin

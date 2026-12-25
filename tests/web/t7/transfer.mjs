@@ -1,0 +1,405 @@
+// Export and import of saves, replays and maps (Docs/WebPort/DESIGN.md 6.5, work package P6.6), as a
+// player does it: clicks and touches on the game's lists and in the page's window, files through
+// the browser's own downloads and file window. Two web addresses of the site stand for two places:
+// http://kmr-server:8080, a plain one, and http://127.0.0.1:8080, which counts as a secure one.
+//
+// Usage: transfer.mjs <chromium|firefox> <part ...>
+//   move    a game is saved in one browser, taken along, opened in another by touch and played on
+//   address the same within one browser, between the two addresses
+//   lists   the four lists and their buttons: a replay is watched, a map comes in and is played
+//   refuse  the desktop game's save (WITH=<dir>/native) loads; another version's (WITH/official) and
+//           damaged or hostile files are refused; nothing is replaced unasked; it survives a reload
+//   progress  how far a campaign is, out of one browser and into another (a site with the campaigns)
+//   update  saves kept with an older build of the site (WITH/site-before) are there with this one
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
+import { readZip, writeZip } from '/w/site/worker/zip.js';
+
+const [name = 'chromium', ...parts] = process.argv.slice(2);
+const PLAIN = 'http://kmr-server:8080', SECURE = 'http://127.0.0.1:8080';
+let failures = 0;
+const from = Date.now();
+const check = (what, ok, more = '') => {
+  if (!ok) failures++;
+  console.log(`${ok ? 'ok   ' : 'FAILS'} ${name} ${((Date.now() - from) / 1000).toFixed(0)}s: ${what}${more ? ` (${more})` : ''}`);
+  return ok;
+};
+await mkdir(OUT, { recursive: true });
+
+/** A browser with a storage of its own, at one address. */
+async function visit({ browser, context, url = PLAIN, viewport = [1024, 768], touch = false, tag }) {
+  context ??= await browser.newContext({
+    viewport: { width: viewport[0], height: viewport[1] }, acceptDownloads: true, hasTouch: touch,
+    ...(touch && name === 'chromium' ? { isMobile: true } : {}),
+  });
+  const page = await context.newPage();
+  const log = [];
+  page.on('console', (m) => log.push(m.text()));
+  page.on('pageerror', (e) => log.push(`PAGE ERROR ${e.message}`));
+  page.on('dialog', (d) => d.accept());
+  // For good, not only while one is awaited: Playwright turns this on and off with its listeners,
+  // too late at times, and Firefox then opens a real file window
+  page.on('filechooser', () => {});
+  const [w, h] = viewport;
+  const scale = Math.max(1, 1024 / w, 768 / h);
+  const left = (Math.round(w * scale) - 1024) / 2, top = (Math.round(h * scale) - 768) / 2;
+  const v = {
+    page, context, log, tag,
+    async open() {
+      await page.goto(`${url}/?trace`);
+      if (!await until(() => page.evaluate(() => !document.getElementById('status')), 90000)) throw new Error(`the game did not start: ${log.slice(-5).join(' | ')}`);
+      await sleep(700);
+    },
+    /** A place of the game's menu, by its position on a screen of 1024 x 768. */
+    async menu(x, y, ms = 900) {
+      const at = [(left + x) / scale, (top + y) / scale];
+      await (touch ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+      await sleep(ms);
+    },
+    async press(label) {
+      const b = page.locator('.files button, .notice button', { hasText: label }).first();
+      await (touch ? b.tap() : b.click());
+    },
+    title: () => page.locator('.files h2').textContent({ timeout: 20000 }),
+    text: () => page.locator('.files > div').innerText({ timeout: 20000 }),
+    /** Chooses files in the browser's file window, and waits for what the page says of them. */
+    async choose(files) {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 15000 }), v.press('Choose files...')]);
+      await chooser.setFiles(files);
+      return v.said();
+    },
+    async said() {
+      await until(async () => !/^(Looking through|Bringing it in)/.test((await v.text()).split('\n').filter(Boolean)[1] ?? ''), 60000, 100);
+      return v.text();
+    },
+    async file(act) {
+      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), act()]);
+      const path = join(OUT, `${name}-${tag}-${d.suggestedFilename()}`);
+      await d.saveAs(path);
+      return { path, name: d.suggestedFilename(), entries: await Promise.all((await readZip(new Blob([await readFile(path)]))).map(async (e) => ({ path: e.path, data: await e.read() }))) };
+    },
+    /** What the browser keeps of the game, once it is written. */
+    async kept(pattern) {
+      await sleep(400);
+      const keys = await page.evaluate(() => new Promise((ok, no) => {
+        const r = indexedDB.open('kmr-fs');
+        r.onerror = () => no(r.error);
+        r.onsuccess = () => {
+          const store = r.result.objectStoreNames[0];
+          const q = r.result.transaction(store).objectStore(store).getAllKeys();
+          q.onsuccess = () => { r.result.close(); ok(q.result); };
+        };
+      }));
+      return keys.filter((k) => pattern.test(k));
+    },
+    playing: () => log.filter((l) => l.startsWith('leave warning')).pop() === 'leave warning true',
+    /** Waits until a game runs, and sees it draw. */
+    async plays(what, shot) {
+      const ok = await until(() => v.playing(), 60000);
+      await sleep(3000);
+      await v.shot(shot);
+      check(what, !!ok && !log.some((l) => /game crashed|could not run|PAGE ERROR/.test(l)), ok ? '' : log.slice(-3).join(' | '));
+    },
+    shot: (n) => page.screenshot({ path: join(OUT, `${name}-${tag}-${n}.png`) }),
+  };
+  return v;
+}
+
+const toLoadList = async (v) => { await v.menu(512, 354); await v.menu(512, 563, 1500); };
+const names = (entries) => entries.map((e) => e.path).sort().join(', ');
+const upload = (path, data) => ({ name: path.split('/').pop(), mimeType: 'application/octet-stream', buffer: Buffer.from(data) });
+const folderFiles = async (dir) => Promise.all((await readdir(dir)).map(async (f) => upload(f, await readFile(join(dir, f)))));
+
+const PARTS = {
+  async move(browser) {
+    const a = await visit({ browser, tag: 'first' });
+    await a.open();
+    await a.menu(512, 354);
+    await a.menu(512, 354); // the tutorial
+    check('a mission runs in the first browser', await until(() => a.playing(), 60000));
+    await sleep(2500);
+    await a.page.keyboard.press('F4');
+    await sleep(700);
+    await a.menu(98, 487);
+    await a.page.keyboard.press('Control+A');
+    await a.page.keyboard.type('Taken along', { delay: 40 });
+    await a.menu(100, 727, 2500);
+    check('its save is kept', (await until(async () => { const k = await a.kept(/^\/kmr\/saves\/taken along\//); return k.length >= 3 && k; }, 15000))?.length >= 3);
+    await a.open();
+    await toLoadList(a);
+    await a.menu(200, 118);
+    await a.shot('load-list');
+    const one = await a.file(() => a.menu(285, 650));
+    check('"Save to a file" gives a zip of the save', /^Saves\/Taken along\/Taken along\.bas, .*\.rpl, .*\.sav/.test(names(one.entries)), `${one.name}: ${names(one.entries)}`);
+    await a.shot('saved-to-file');
+    await a.press('OK');
+    await a.menu(465, 650);
+    const says = await a.text();
+    await a.shot('window');
+    check('the window names the address saves are kept for', says.includes('kmr-server:8080') && /1 saved game/.test(says));
+    const all = await a.file(() => a.press('Save everything to one file'));
+    check('everything in one file', names(all.entries).includes('Saves/Taken along/Taken along.sav'), `${all.name}: ${names(all.entries)}`);
+
+    await a.context.close();
+
+    // Another browser, the size of a folded phone, by touch alone
+    const other = await engines[name].launch(LAUNCH[name]);
+    const b = await visit({ browser: other, tag: 'phone', viewport: [412, 754], touch: true });
+    await b.open();
+    await toLoadList(b);
+    await b.shot('empty-list');
+    await b.menu(465, 650);
+    await b.shot('window');
+    const said = await b.choose([one.path]);
+    check('it comes in on the phone', /It is in the game now[\s\S]*Taken along: /.test(said), said.replace(/\s+/g, ' ').slice(0, 160));
+    await b.shot('brought-in');
+    await b.press('Close');
+    await sleep(1500);
+    await b.shot('list');
+    check('it is kept there', (await b.kept(/^\/kmr\/saves\/taken along\//)).length === one.entries.length);
+    await b.menu(374, 568, 500); // Load
+    await b.plays('it is selected, loads and plays on by touch', 'plays-on');
+    await other.close();
+  },
+
+  async address(browser) {
+    const a = await visit({ browser, tag: 'address' });
+    await a.open();
+    await toLoadList(a);
+    await a.menu(465, 650);
+    await a.choose(await folderFiles('/with/native'));
+    await a.press('More files...');
+    await sleep(700);
+    const all = await a.file(() => a.press('Save everything to one file'));
+    await a.shot('everything');
+    await a.page.close();
+    // The same browser at its other address: a storage of its own
+    const c = await visit({ context: a.context, url: SECURE, tag: 'other-address' });
+    await c.open();
+    check('the other address does not show the save', (await c.kept(/^\/kmr\/saves\//)).length === 0);
+    await toLoadList(c);
+    await c.menu(465, 650);
+    check('everything comes in there', /It is in the game now[\s\S]*Long mission: /.test(await c.choose([all.path])));
+    await c.press('Close');
+    await sleep(1200);
+    await c.menu(374, 568, 500);
+    await c.plays('and plays on there', 'plays-on');
+    await a.context.close();
+  },
+
+  async lists(browser) {
+    const native = await folderFiles('/with/native');
+    const v = await visit({ browser, tag: 'lists' });
+    await v.open();
+    // Replays
+    await v.menu(512, 474, 1500);
+    await v.shot('replays-empty');
+    await v.menu(445, 686);
+    check('a save comes in from the replay list', /Long mission: /.test(await v.choose(native)));
+    await v.press('Close');
+    await sleep(1500);
+    await v.shot('replays');
+    await v.menu(355, 575, 4000); // View Replay
+    await v.shot('replay-watched');
+    // A list stands still, a replay does not
+    const frame = await v.page.screenshot();
+    await sleep(1000);
+    check('it is watched', !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)) && Buffer.compare(frame, await v.page.screenshot()) !== 0);
+    await v.open();
+    await v.menu(512, 474, 1500);
+    await v.menu(300, 174);
+    const replay = await v.file(() => v.menu(265, 686));
+    check('the replay goes to a file', /Saves\/Long mission\/Long mission\.rpl/.test(names(replay.entries)), names(replay.entries));
+    check('byte for byte', native.every((n) => replay.entries.some((e) => e.path.endsWith(`/${n.name}`) && Buffer.compare(Buffer.from(e.data), n.buffer) === 0)));
+    await v.press('OK');
+    // Single maps: one of the game's own to a file, and in again under another name
+    await v.menu(512, 740); // Back
+    await v.menu(512, 354);
+    await v.menu(512, 523, 2500);
+    await v.menu(750, 200, 1200);
+    await v.shot('single-maps');
+    const map = await v.file(() => v.menu(642, 709));
+    check('a map goes to a file', /^Maps\/.*\.dat/.test(names(map.entries)), names(map.entries).slice(0, 200));
+    await v.press('OK');
+    const old = map.entries.find((e) => e.path.endsWith('.map')).path.split('/')[1];
+    await v.menu(873, 709);
+    const own = await v.choose([map.path]);
+    check('the game\'s own map is here already', /Here already, exactly the same/.test(own) && own.includes(old));
+    await v.press('More files...');
+    await sleep(700);
+    const mine = map.entries.filter((e) => e.path.split('/').length === 3).map((e) => upload(e.path.replaceAll(old, 'My own map'), e.data));
+    check('a map comes in as its files', /My own map: a map of/.test(await v.choose(mine)), mine.map((m) => m.name).join(', ').slice(0, 160));
+    await v.shot('map-brought-in');
+    await v.press('Close');
+    await sleep(2500);
+    await v.shot('single-maps-mine');
+    const back = await v.file(() => v.menu(642, 709));
+    check('it is selected in the list', back.name.includes('My own map'), back.name);
+    await v.press('OK');
+    await v.menu(372, 709, 500); // Start
+    await v.plays('the map is played', 'map-played');
+    await v.open();
+    await v.menu(512, 434, 3000);
+    await v.menu(520, 104, 800);
+    await v.shot('map-editor');
+    const edited = await v.file(() => v.menu(412, 615));
+    check('the map editor\'s list saves a map to a file', /\.map/.test(names(edited.entries)), edited.name);
+    // Files dropped on the page
+    await v.press('OK');
+    const dropped = await v.page.evaluateHandle(({ bytes }) => {
+      const d = new DataTransfer();
+      d.items.add(new File([new Uint8Array(bytes)], 'dropped.zip'));
+      return d;
+    }, { bytes: [...await readFile(back.path)] });
+    await v.page.dispatchEvent('#game', 'drop', { dataTransfer: dropped });
+    check('a file dropped on the game is looked at', /Here already/.test(await v.said()));
+    await v.context.close();
+  },
+
+  async refuse(browser) {
+    const native = await folderFiles('/with/native'), official = await folderFiles('/with/official');
+    const v = await visit({ browser, tag: 'refuse', viewport: [832, 604], touch: true });
+    await v.open();
+    await toLoadList(v);
+    await v.menu(465, 650);
+    const first = await v.choose(native);
+    check('the desktop build\'s save comes in', /Long mission: /.test(first), first.replace(/\s+/g, ' ').slice(0, 120));
+    await v.press('More files...');
+    const told = await v.choose(official);
+    await v.shot('other-version');
+    check('another version\'s save is refused, with the reason', /Nothing was brought in[\s\S]*r16397.*r16441.*cannot open/.test(told), told.replace(/\s+/g, ' ').slice(0, 220));
+    const before = (await v.kept(/^\/kmr\//)).length;
+    // Damaged and hostile files
+    const zip = async (files) => Buffer.from(await (await writeZip(files.map(([path, data]) => ({ path, data: new Uint8Array(data) })))).arrayBuffer());
+    const cut = native.map((n) => (n.name.endsWith('.sav') ? { ...n, buffer: n.buffer.subarray(0, 60) } : n));
+    const bad = [
+      ['a damaged save', cut, /Long mission: .*damaged/],
+      ['a zip that points out of the folders', [upload('evil.zip', await zip([['../../data/defines/unit.dat', native[0].buffer], ['Saves/x/x.sav', native[0].buffer]]))], /write outside/],
+      ['a web page', [upload('page.html', Buffer.from('<script>document.title="hacked"</script>'))], /no saved game and no map/],
+      ['a zip that is none', [upload('broken.zip', Buffer.from('PK\x03\x04 not a zip at all'))], /broken\.zip: /],
+      ['markup in a name', native.map((n) => ({ ...n, name: n.name.replace('Long mission', '<img src=x onerror=alert(1)>') })), /characters a file cannot have/],
+    ];
+    for (const [what, files, expected] of bad) {
+      await v.press('More files...');
+      const said = await v.choose(files);
+      check(`${what} is refused`, /Nothing was brought in/.test(said) && expected.test(said), said.replace(/\s+/g, ' ').slice(0, 200));
+    }
+    check('and nothing of them is kept', (await v.kept(/^\/kmr\//)).length === before && await v.page.locator('.files img').count() === 0);
+    // Another save of the same name: the player is asked
+    const other = native.map((n) => (n.name.endsWith('.rpl') ? { ...n, buffer: Buffer.concat([n.buffer, Buffer.from([0])]) } : n));
+    const bytesKept = () => v.kept(/^\/kmr\/saves\/long mission/);
+    await v.press('More files...');
+    let asked = await v.choose(other);
+    await v.shot('asks');
+    check('another save of that name: it asks', /There is a saved game of this name already[\s\S]*Here now[\s\S]*In the file/.test(asked));
+    check('and has stored nothing yet', (await bytesKept()).length === 3);
+    await v.press('Leave it out');
+    check('left out', /Nothing was brought in/.test(await v.said()) && (await bytesKept()).length === 3);
+    await v.press('More files...');
+    await v.choose(other);
+    await v.press('Keep both');
+    check('both kept', /Long mission \(2\): /.test(await v.said()) && (await bytesKept()).length === 6);
+    await v.press('More files...');
+    await v.choose(other);
+    await v.press('Replace the one here');
+    check('replaced when asked for', /Long mission: /.test(await v.said()) && (await bytesKept()).length === 6);
+    await v.press('Close');
+    await sleep(2500);
+    await v.open();
+    await toLoadList(v);
+    await v.menu(200, 118);
+    await v.shot('after-reload');
+    await v.menu(374, 568, 500);
+    await v.plays('after a reload the desktop build\'s save loads and plays', 'native-plays');
+    await v.context.close();
+  },
+
+  async progress(browser) {
+    const a = await visit({ browser, tag: 'campaign' });
+    await a.open();
+    await a.menu(512, 354);
+    await a.menu(512, 454, 1500);
+    await a.menu(300, 150, 1000);
+    await a.shot('campaigns');
+    await a.menu(760, 695, 3000); // Start: the campaign's map, which notes that it has been opened
+    await a.shot('campaign');
+    await a.open();
+    await toLoadList(a);
+    await a.menu(465, 650);
+    const all = await a.file(() => a.press('Save everything to one file'));
+    const xml = all.entries.find((e) => /^SavesCMP\/\w+\.xml$/.test(e.path));
+    check('the game\'s own record of a campaign goes along', !!xml, `${names(all.entries)}: ${xml && Buffer.from(xml.data).toString().replace(/\s+/g, ' ').slice(0, 160)}`);
+    await a.context.close();
+    const b = await visit({ browser, tag: 'campaign-there' });
+    await b.open();
+    await toLoadList(b);
+    await b.menu(465, 650);
+    const said = await b.choose([all.path]);
+    check('and comes in elsewhere', /It is in the game now/.test(said), said.replace(/\s+/g, ' ').slice(0, 160));
+    // Further on in the file than here
+    const further = Buffer.from(Buffer.from(xml.data).toString().replace(/unlockedMission="\d+"/, 'unlockedMission="4"'));
+    await b.press('More files...');
+    const zip = Buffer.from(await (await writeZip([{ path: xml.path, data: new Uint8Array(further) }])).arrayBuffer());
+    const asked = await b.choose([upload('further.zip', zip)]);
+    await b.shot('campaign-asks');
+    check('other progress is asked about', /There is progress in this campaign already/.test(asked), asked.replace(/\s+/g, ' ').slice(0, 200));
+    await b.press('Replace the one here');
+    await b.said();
+    await b.press('Close');
+    await b.menu(374, 729); // Back
+    await b.menu(512, 454, 1500);
+    await b.menu(300, 150, 1000);
+    await b.shot('campaigns-after');
+    check('without a crash', !b.log.some((l) => /game crashed|PAGE ERROR/.test(l)));
+    await b.context.close();
+  },
+
+  async update(browser) {
+    const v = await visit({ browser, tag: 'update' });
+    // The site as it was before, in the place of this one
+    await rename('/w/site', '/w/site-new');
+    await rename('/with/site-before', '/w/site');
+    await v.open();
+    check('the older build runs', !(await v.page.evaluate(() => fetch('files.js').then((r) => r.ok))));
+    await v.menu(512, 354);
+    await v.menu(512, 354);
+    await until(() => v.playing(), 60000);
+    await sleep(2500);
+    await v.page.keyboard.press('F4');
+    await sleep(700);
+    await v.menu(98, 487);
+    await v.page.keyboard.press('Control+A');
+    await v.page.keyboard.type('Before the update', { delay: 40 });
+    await v.menu(100, 727, 2500);
+    const kept = await until(async () => { const k = await v.kept(/^\/kmr\/saves\/before the update\//); return k.length >= 3 && k; }, 15000);
+    check('a game is saved with it', !!kept);
+    await rename('/w/site', '/w/site-old');
+    await rename('/w/site-new', '/w/site');
+    await v.open();
+    check('the new build runs', await v.page.evaluate(() => fetch('files.js').then((r) => r.ok)));
+    check('the save is still kept', (await v.kept(/^\/kmr\/saves\/before the update\//)).length === kept?.length);
+    await toLoadList(v);
+    await v.shot('list');
+    await v.menu(200, 118);
+    await v.menu(374, 568, 500);
+    await v.plays('and plays on', 'plays-on');
+    await v.context.close();
+  },
+};
+
+const server = await serve();
+const browser = await engines[name].launch(LAUNCH[name]);
+for (const part of parts.length ? parts : Object.keys(PARTS)) {
+  try {
+    await PARTS[part](browser);
+  } catch (e) {
+    check(`${part} runs to its end`, false, e.message.split('\n')[0]);
+    for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: join(OUT, `${name}-${part}-failed.png`) }).catch(() => {});
+  }
+}
+await browser.close();
+server.stop();
+await writeFile(join(OUT, `${name}-${parts.join('-')}.txt`), `${failures} failures\n`);
+console.log(`${name} ${parts.join(' ')}: ${failures === 0 ? 'all as it should be' : `${failures} FAILED`}, ${((Date.now() - from) / 1000).toFixed(0)} s, load ${await load()}`);
+process.exit(failures ? 1 : 0);
