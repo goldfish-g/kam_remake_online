@@ -45,6 +45,7 @@ interface GameExports {
   kmr_music_ended(stream: number): void;
   kmr_files_imported(folder: number, ptr: number, len: number): number;
   kmr_files_ready(): void;
+  kmr_save_settings(hidden: number): number;
   kmr_scene(ptr: number, len: number): number;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
@@ -326,8 +327,21 @@ function sysImports(): Record<string, (...a: any[]) => any> {
   };
 }
 
+// What the player sets is written when they stop clicking for a moment: a tab that is closed says so
+// too late, or not at all
+const SETTLED_MS = 700;
+let settling: ReturnType<typeof setTimeout> | undefined;
+function settle(): void {
+  clearTimeout(settling);
+  settling = setTimeout(() => saveSettings(false), SETTLED_MS);
+}
+function saveSettings(hidden: boolean): void {
+  if (running && game!.kmr_save_settings(hidden ? 1 : 0) !== 0) persister?.flush();
+}
+
 function applyInput(e: InputEvent): void {
   const g = game!;
+  if (e.kind === 'mouseUp' || e.kind === 'keyUp') settle();
   switch (e.kind) {
     case 'keyDown': g.kmr_key_down(e.vk, e.shift, e.isFirst ? 1 : 0); break;
     case 'keyUp': g.kmr_key_up(e.vk, e.shift); break;
@@ -690,7 +704,10 @@ self.onmessage = (ev: MessageEvent) => {
         visible = m.visible;
         stats?.setVisible(visible, performance.now());
         // A hidden page may be closed or discarded without another word
-        if (!visible) persister?.flush();
+        if (!visible) {
+          saveSettings(true);
+          persister?.flush();
+        }
         if (running) schedule(true);
         break;
       case 'resize':

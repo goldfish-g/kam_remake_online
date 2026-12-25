@@ -14,6 +14,7 @@ type
     fRoot: TKMXmlNode;
     procedure LoadFromFile(const aPath: string); override;
     procedure SaveToFile(const aPath: UnicodeString); override;
+    function Text: string;
   public
     constructor Create;
     destructor Destroy; override;
@@ -60,6 +61,12 @@ begin
   inherited;
 
   fXML.SaveToFile(aPath);
+end;
+
+
+function TKMSettingsXML.Text: string;
+begin
+  Result := fXML.Text;
 end;
 
 

@@ -61,6 +61,10 @@ function kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer): 
 // Every file of the game is here: at the start the page has only what the menu needs, and lists the
 // others, which arrive while the game runs (web/worker/later.ts). Called once
 procedure kmr_files_ready;
+// Writes the settings if they have changed since they were last written; returns whether they had. A
+// page may be closed without another word, so the host calls this when it is hidden, and shortly after
+// the player's last click or key. While a game runs only the former counts: it is not worth a frame
+function kmr_save_settings(aHidden: LongBool): LongBool;
 
 // What sys_compress_later asks for, called in a second instance of the module, whose game never
 // starts: the end of a saved game's file, compressed as the game would have (TKMemoryStream).
@@ -78,7 +82,7 @@ implementation
 uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
-  KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_SceneHarness;
+  KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_GameAppSettings, KM_SceneHarness;
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -358,6 +362,19 @@ begin
   try
     if gMainSettings <> nil then
       gMainSettings.FullScreen := aActive;
+  except
+    on E: Exception do Crash(E);
+  end;
+end;
+
+
+function kmr_save_settings(aHidden: LongBool): LongBool;
+begin
+  Result := False;
+  if not Ready or (gGameAppSettings = nil) then Exit;
+  if not aHidden and (gGameApp.Game <> nil) then Exit;
+  try
+    Result := gGameAppSettings.SaveIfChanged;
   except
     on E: Exception do Crash(E);
   end;

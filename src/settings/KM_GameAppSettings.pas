@@ -12,11 +12,13 @@ type
   // Loaded and saved only once
   TKMGameAppSettings = class(TKMSettingsXML)
   private
+    fWritten: string; // the settings as they were last written, for SaveIfChanged
     function GetGameSettings: TKMGameSettings;
     function GetKeySettings: TKMKeysSettings;
     function GetMainSettings: TKMainSettings;
 
     procedure BindRoot;
+    procedure CollectSettings;
   protected
     procedure LoadFromFile(const aPath: string); override;
     procedure SaveToFile(const aPath: UnicodeString); override;
@@ -32,6 +34,9 @@ type
 
     procedure ReloadFavouriteMaps;
     procedure SaveFavouriteMaps;
+
+    // For a host whose player may leave without closing the game (a browser's tab)
+    function SaveIfChanged: Boolean;
 
     property Root: TKMXmlNode read fRoot;
   end;
@@ -112,17 +117,36 @@ begin
 end;
 
 
-procedure TKMGameAppSettings.SaveToFile(const aPath: UnicodeString);
+procedure TKMGameAppSettings.CollectSettings;
 begin
-  if SKIP_SETTINGS_SAVE then Exit;
-
   BindRoot;
 
   gMainSettings.SaveToXML;
   gGameSettings.SaveToXML;
   gKeySettings.SaveToXML;
+end;
+
+
+procedure TKMGameAppSettings.SaveToFile(const aPath: UnicodeString);
+begin
+  if SKIP_SETTINGS_SAVE then Exit;
+
+  CollectSettings;
 
   inherited;
+
+  fWritten := Text;
+end;
+
+
+function TKMGameAppSettings.SaveIfChanged: Boolean;
+begin
+  if SKIP_SETTINGS_SAVE then Exit(False);
+
+  CollectSettings;
+  Result := Text <> fWritten;
+  if Result then
+    SaveSettings;
 end;
 
 
