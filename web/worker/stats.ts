@@ -43,6 +43,7 @@ export interface FrameEntry {
   calls: number; // draw calls it made
   saved: boolean; // it wrote a saved game
   step?: { ms: number; ticks: number }; // the game's step in it, if one was due
+  ahead?: boolean; // drawn before its time: `shown` counts it, when it is
 }
 
 /** One stretch of visible play. */
@@ -58,6 +59,8 @@ export class Segment {
   step = new Histogram(); // of that, the game's step (its ticks), in the frames that have one
   rest = new Histogram(); // and what is left, in every drawn frame: drawing and the interface
   ticks = 0;
+  workedMs = 0; // in all frames
+  spunMs = 0; // kept busy without work, to keep the processor from slowing down
   saves: { at: number; workMs: number; intervalMs: number }[] = [];
   /** The longest frames, for tracing: when, how long the game worked, and how long until the next one. */
   longest: { at: number; workMs: number; intervalMs: number; saved: boolean }[] = [];
@@ -77,7 +80,10 @@ export class Segment {
       work: this.work.summary(),
       step: { ...this.step.summary(), frames: this.step.count, ticks: this.ticks },
       rest: this.rest.summary(),
-      drawCalls: this.frames ? Math.round(this.calls / this.frames) : 0,
+      // The share of the time this thread kept the processor busy, and what of it was no work
+      busy: +(this.visibleMs > 0 ? (this.workedMs + this.spunMs) / this.visibleMs : 0).toFixed(3),
+      spun: +(this.visibleMs > 0 ? this.spunMs / this.visibleMs : 0).toFixed(3),
+      drawCalls: this.work.count ? Math.round(this.calls / this.work.count) : 0,
       saves: this.saves,
       longest: this.longest,
     };
@@ -166,6 +172,7 @@ export class FrameStats {
     }
     this.count(e.end);
     const workMs = e.end - e.start;
+    this.segment.workedMs += workMs;
     if (e.step) {
       this.segment.step.add(e.step.ms);
       this.segment.ticks += e.step.ticks;
@@ -180,14 +187,25 @@ export class FrameStats {
       return;
     }
     const s = this.segment;
-    s.frames++;
     s.calls += e.calls;
     s.work.add(workMs);
     s.rest.add(workMs - (e.step?.ms ?? 0));
+    if (!e.ahead) this.shown(e.start, workMs, e.saved);
+  }
+
+  spun(ms: number): void {
+    if (this.visible) this.segment.spunMs += ms;
+  }
+
+  /** The player sees a new picture. */
+  shown(start: number, workMs = 0, saved = false): void {
+    const s = this.segment;
+    if (!this.visible || start < s.from) return;
+    s.frames++;
     // An interval belongs to the frame that made the next one late
     const last = this.lastDrawn;
     if (last) {
-      const intervalMs = e.start - last.start;
+      const intervalMs = start - last.start;
       s.interval.add(intervalMs);
       this.second.worst = Math.max(this.second.worst, intervalMs);
       const r = { at: +(last.start - s.from).toFixed(0), workMs: +last.workMs.toFixed(1), intervalMs: +intervalMs.toFixed(1) };
@@ -199,7 +217,7 @@ export class FrameStats {
         s.longest.length = Math.min(s.longest.length, LONGEST);
       }
     }
-    this.lastDrawn = { start: e.start, workMs, saved: e.saved };
+    this.lastDrawn = { start, workMs, saved };
     this.second.frames++;
   }
 

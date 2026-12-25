@@ -15,6 +15,7 @@ uses
 
 procedure kmr_init(aWidth, aHeight: Integer); begin KM_WebApp.kmr_init(aWidth, aHeight); end;
 procedure kmr_frame(aNowMs: Double; aVisible: LongBool); begin KM_WebApp.kmr_frame(aNowMs, aVisible); end;
+procedure kmr_frame_ahead(aSlotMs, aNowMs: Double); begin KM_WebApp.kmr_frame_ahead(aSlotMs, aNowMs); end;
 procedure kmr_resize(aWidth, aHeight: Integer); begin KM_WebApp.kmr_resize(aWidth, aHeight); end;
 procedure kmr_focus(aActive: LongBool); begin KM_WebApp.kmr_focus(aActive); end;
 procedure kmr_shutdown; begin KM_WebApp.kmr_shutdown; end;
@@ -41,7 +42,7 @@ function kmr_alloc(aSize: Integer): Pointer; begin Result := GetMem(aSize); end;
 procedure kmr_free(aPtr: Pointer); begin FreeMem(aPtr); end;
 
 exports
-  kmr_init, kmr_frame, kmr_resize, kmr_focus, kmr_shutdown, kmr_running,
+  kmr_init, kmr_frame, kmr_frame_ahead, kmr_resize, kmr_focus, kmr_shutdown, kmr_running,
   kmr_key_down, kmr_key_up, kmr_char, kmr_mouse_down, kmr_mouse_up, kmr_mouse_move, kmr_mouse_wheel,
   kmr_paste, kmr_dialog_result, kmr_fullscreen, kmr_music_ended, kmr_files_imported, kmr_files_ready, kmr_scene, kmr_compress,
   kmr_alloc, kmr_free;

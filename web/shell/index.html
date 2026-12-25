@@ -17,6 +17,8 @@
   .notice-1 { border-color: #c09030; }
   .notice-2 { border-color: #c04030; }
   .notice button { flex: none; min-width: 64px; min-height: 36px; font: inherit; color: #e8dcc0; background: #4a3c22; border: 1px solid #806a40; }
+  /* The pictures the game draws before their time, over its own canvas */
+  .pictures { position: fixed; top: 0; left: 0; pointer-events: none; }
   /* A question from the game: over everything, the game gets no input until it is answered */
   .question { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0, 0, 0, 0.55); }
   .question > div { background: #2a2418; border: 1px solid #c09030; padding: 16px 20px; max-width: min(560px, calc(100vw - 32px)); }

@@ -27,6 +27,10 @@ const
 
 procedure kmr_init(aWidth, aHeight: Integer);
 procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
+// A frame drawn before its time: the display shows it at aSlotMs, on the same clock as aNowMs, which is
+// now. For the whole frame the game's clock (TimeGet) stands at that moment, so what moves is where it
+// will be, and a step that is due by then is played
+procedure kmr_frame_ahead(aSlotMs, aNowMs: Double);
 procedure kmr_resize(aWidth, aHeight: Integer);
 procedure kmr_focus(aActive: LongBool);
 procedure kmr_shutdown;
@@ -74,7 +78,7 @@ implementation
 uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
-  KM_HostAPI, KM_CommonClasses, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_SceneHarness;
+  KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_SceneHarness;
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -297,6 +301,32 @@ begin
     UpdateLeaveWarning;
   except
     on E: Exception do Crash(E);
+  end;
+end;
+
+
+var
+  gClockAhead: Double; // the game's clock less the host's, in milliseconds
+
+
+procedure kmr_frame_ahead(aSlotMs, aNowMs: Double);
+var
+  ahead: Double;
+begin
+  if not Ready then Exit;
+  // Taken once: read again for every frame, whole milliseconds of the one clock against fractions of
+  // the other would make movement uneven. Unless one of them was set anew
+  TimeGetReached := 0;
+  ahead := TimeGet - aNowMs;
+  if Abs(ahead - gClockAhead) > 50 then
+    gClockAhead := ahead;
+  TimeGetFrozenValue := Cardinal(Round(gClockAhead + aSlotMs) mod Int64(High(Cardinal)));
+  TimeGetFrozen := True;
+  try
+    kmr_frame(aSlotMs, True);
+  finally
+    TimeGetFrozen := False;
+    TimeGetReached := TimeGetFrozenValue;
   end;
 end;
 

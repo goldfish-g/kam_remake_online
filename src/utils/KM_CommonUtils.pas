@@ -103,6 +103,9 @@ var
   // so a captured frame does not depend on when it was drawn (pulsing alerts, blinking text)
   TimeGetFrozen: Boolean = False;
   TimeGetFrozenValue: Cardinal = 0;
+  // The time of the last picture drawn before its time (KM_WebApp, kmr_frame_ahead): until the clock
+  // has reached it, TimeGet answers it, so that the game's time never goes back
+  TimeGetReached: Cardinal = 0;
 {$ENDIF}
 
   function MapSizeIndex(X, Y: Word): TKMMapSize;
@@ -492,6 +495,10 @@ begin
   {$ENDIF}
   {$IFDEF Unix}
   Result := Cardinal(Trunc(Now * 24 * 60 * 60 * 1000) mod high(Cardinal));
+  {$ENDIF}
+  {$IFDEF KMR_WEB}
+  if (TimeGetReached > Result) and (TimeGetReached - Result < 1000) then
+    Result := TimeGetReached;
   {$ENDIF}
 end;
 

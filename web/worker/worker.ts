@@ -12,6 +12,7 @@ import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
+import { NextStep, Slots } from './ahead.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
 import type { LaterPacks } from './later.ts';
 import type { ManifestPack } from '../tools/pack.ts';
@@ -26,6 +27,7 @@ interface GameExports {
   _initialize(): void;
   kmr_init(width: number, height: number): void;
   kmr_frame(nowMs: number, visible: number): void;
+  kmr_frame_ahead(slotMs: number, nowMs: number): void;
   kmr_resize(width: number, height: number): void;
   kmr_focus(active: number): void;
   kmr_shutdown(): void;
@@ -309,8 +311,18 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     },
     sys_request_import: () => post('openFiles'),
     // The game's step within a frame, for the counters
-    sys_step_begin: () => { if (stats) stepFrom = performance.now(); },
-    sys_step_end: (ticks: number) => { if (stats) step = { ms: performance.now() - stepFrom, ticks }; },
+    sys_step_begin: () => {
+      stepFrom = performance.now();
+      spinTo = 0;
+      nextStep.begin(stepFrom);
+    },
+    sys_step_end: (ticks: number) => {
+      let now = performance.now();
+      while (now < stepFrom + slowest) now = performance.now();
+      step = { ms: now - stepFrom, ticks };
+      nextStep.end(now);
+      if (wakeMs > 0) wake(now);
+    },
   };
 }
 
@@ -340,19 +352,34 @@ function withText<T>(value: string, call: (ptr: number, len: number) => T): T {
   return result;
 }
 
-// The game's frame with its counters: when it began and ended, whether it drew, what it drew with,
-// and whether it wrote a saved game
-function countedFrame(s: FrameStats, now: number): void {
+// The game's frame. One drawn ahead goes to the page, which shows it when its time has come
+function playFrame(now: number): void {
   presented = false;
   step = undefined;
+  if (!ahead || !visible) {
+    game!.kmr_frame(now, visible ? 1 : 0);
+    return;
+  }
+  const start = performance.now();
+  game!.kmr_frame_ahead(now, start);
+  if (presented) {
+    const image = canvas!.transferToImageBitmap();
+    post('picture', { image, at: performance.timeOrigin + now }, [image]);
+  }
+  ahead.drew(performance.now() - start - ((step as { ms: number } | undefined)?.ms ?? 0));
+}
+
+// The same with its counters: when it began and ended, whether it drew, what it drew with, and
+// whether it wrote a saved game
+function countedFrame(s: FrameStats, now: number): void {
   const calls = backend!.calls;
   const changes = files!.changes.size;
   const start = performance.now();
-  game!.kmr_frame(now, visible ? 1 : 0);
+  playFrame(now);
   const end = performance.now();
   // Paths changed are listed until they are written back, seconds later (persist.ts)
   const saved = files!.changes.size > changes && [...files!.changes.keys()].some((k) => k.endsWith('.sav'));
-  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved, step });
+  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved, step, ahead: !!ahead && visible });
   if (end - statsSent >= 1000) sendStats(end);
 }
 
@@ -373,7 +400,7 @@ function frame(now: number): void {
   scheduled = false;
   if (!running || !game) return;
   if (stats) countedFrame(stats, now);
-  else game.kmr_frame(now, visible ? 1 : 0);
+  else playFrame(now);
   if (running && game.kmr_running() === 0) {
     stop('the game has quit');
     return;
@@ -386,24 +413,64 @@ function frame(now: number): void {
 let token = 0;
 function schedule(again = false): void {
   if (!running || (scheduled && !again)) return;
-  scheduled = true;
   const mine = ++token;
+  scheduled = !ahead || !visible;
+  if (!scheduled) return; // the page says when a picture is wanted
   const run = (t: number) => { if (mine === token) frame(t); };
   const raf = (self as any).requestAnimationFrame as ((cb: (t: number) => void) => number) | undefined;
   if (visible && raf) raf(run);
   else setTimeout(() => run(performance.now()), 20);
 }
 
-// The speed test's "processor kept busy" (web/shell/bench.ts): this thread never rests between two
-// frames. It works in slices of 2 ms, so a frame that is due, or input, waits no longer than that
+// Pictures drawn before their time (ahead.ts): as many as are wanted, one a task, so that input comes
+// in between. The page asks again whenever it has shown one
+let ahead: Slots | undefined;
+let filling = false;
+const more = new MessageChannel();
+more.port1.onmessage = () => {
+  filling = false;
+  if (!ahead || !visible || !running) return;
+  const slot = ahead.next(performance.now());
+  if (slot === undefined) return;
+  frame(slot);
+  fill();
+};
+function fill(): void {
+  if (!filling) more.port2.postMessage(0);
+  filling = true;
+}
+
+// Keeping the processor busy, for the speed test all the time (web/shell/bench.ts), otherwise for a
+// moment before a long step (`wakeMs`): a phone lowers its processor's clock while the game mostly
+// waits, and the step is then slow. This thread works in slices of 2 ms, so a frame that is due, or
+// input, waits no longer than that
 let busy = false;
+let wakeMs = 0;
+let spinTo = 0;
+let spinning = false;
+let slowest = 0; // ?bench=slow: how long a step takes at least
+const nextStep = new NextStep();
 const slices = new MessageChannel();
 slices.port1.onmessage = () => {
-  if (!busy) return;
-  const until = performance.now() + 2;
-  while (performance.now() < until);
-  slices.port2.postMessage(0);
+  spinning = false;
+  const from = performance.now();
+  if (!busy && from >= spinTo) return;
+  while (performance.now() < from + 2);
+  stats?.spun(performance.now() - from);
+  spin();
 };
+function spin(): void {
+  if (!spinning) slices.port2.postMessage(0);
+  spinning = true;
+}
+function wake(now: number): void {
+  const due = nextStep.due;
+  if (due === undefined) return;
+  setTimeout(() => {
+    spinTo = due + 20; // until the step begins, or it does not come: the game is paused
+    spin();
+  }, Math.max(0, due - wakeMs - now));
+}
 
 // Start-up timings, in milliseconds since the worker began (trial T7 item g: load times)
 const marks: { step: string; ms: number }[] = [];
@@ -466,8 +533,9 @@ interface StartMessage {
   width: number;
   height: number;
   own?: string; // the game's files are the player's own; 'again': ask for them even if they are here
-  // Counters, and for tests: an echo server's address, the speed test, and draw calls left out
-  stats?: { echo?: string; bench?: boolean; dry?: boolean };
+  // Counters, and for tests: an echo server's address, the speed test, draw calls left out, and steps
+  // as long as a phone's
+  stats?: { echo?: string; bench?: boolean; dry?: boolean; slow?: boolean };
 }
 
 async function start(m: StartMessage): Promise<void> {
@@ -585,6 +653,7 @@ async function start(m: StartMessage): Promise<void> {
   }
   if (m.stats) {
     stats = new FrameStats(performance.now());
+    if (m.stats.slow) slowest = 28;
     if (!visible) stats.setVisible(false, performance.now());
     if (m.stats.echo) echo = new EchoCheck(m.stats.echo);
   }
@@ -640,8 +709,22 @@ self.onmessage = (ev: MessageEvent) => {
         }
         break;
       case 'busy':
-        if (m.on && !busy) slices.port2.postMessage(0);
         busy = m.on;
+        if (busy) spin();
+        break;
+      case 'wake':
+        wakeMs = m.ms;
+        break;
+      // Pictures ahead: how many, and what the page has just shown
+      case 'ahead':
+        ahead = m.spare > 0 ? new Slots(m.spare) : undefined;
+        schedule(true);
+        break;
+      case 'slot':
+        if (!ahead) break;
+        ahead.shown(m.at - performance.timeOrigin, m.period);
+        if (m.shown) stats?.shown(m.at - performance.timeOrigin);
+        fill();
         break;
       case 'segment':
         if (stats) post('segmentDone', { summary: stats.begin(m.name, performance.now()) });

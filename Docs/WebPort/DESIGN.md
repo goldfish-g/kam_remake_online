@@ -152,6 +152,7 @@ One interface, two hosts: the browser (imports implemented in TypeScript) and SD
 // lifecycle
 procedure kmr_init(aWidth, aHeight: Integer);
 procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
+procedure kmr_frame_ahead(aSlotMs, aNowMs: Double); // section 4, pictures drawn before their time
 procedure kmr_resize(aWidth, aHeight: Integer);
 procedure kmr_focus(aActive: LongBool);
 procedure kmr_shutdown;                       // flush settings and saves
@@ -245,6 +246,15 @@ Per `kmr_frame(nowMs, visible)`:
 **Render slots in the browser** (T7f). The schedule of step 5 goes by the clock in the native builds. In the browser it goes by the display's frames, whose times `requestAnimationFrame` hands over and `kmr_frame` passes on: a frame is drawn when at least two thirds of the cap's interval lie between it and the last one drawn. With the 60 FPS cap that is every frame up to 90 Hz and every second one at 120 Hz. By the clock, the frame after each long tick came too soon after the end of that tick's work and was left out, ten to fifteen times a second.
 
 The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden. Confirmed in T7a: hidden for ten minutes with the heaviest save running, Chromium made 41 to 42 calls a second and Firefox 39 to 40. Whether the next animation frame is asked for before or after a frame's work makes no difference in either browser (`tests/web/t7/raf.mjs`).
+
+**Pictures drawn before their time** (P6.13; built 2026-12-25, so far only for the speed test). A step that takes longer than the display shows a picture holds up the next one. On a phone that is the rule on maps with heavy scripts, because it lowers its processor's clock while the game mostly waits (T7f). The game can therefore draw a few pictures ahead, and the page shows them one by one while a step runs:
+
+- The worker calls `kmr_frame_ahead(slotMs, nowMs)` with the moment the display will show the picture. The game's clock (`TimeGet`) stands at that moment for the whole frame, so units, scrolling and pulsing things are drawn where they will be then, and a step that is due by then is played. Between frames the clock does not go back behind the last picture. Nothing in a step reads the clock, so the game's results are the same: two maps played this way in Chromium, five times as fast as normal and saved four times on the way, replay in the desktop build to the same seed at every save and the same last state, line by line (`tests/web/t7/same.mjs --ahead 2`, 2026-12-25).
+- `web/worker/ahead.ts` says which picture is next: always the slot after the last one, and never more than were asked for. After a long stop it goes on with the present instead of catching up.
+- The picture leaves the worker's canvas as an `ImageBitmap` (`transferToImageBitmap`, no copy in Chromium), and the page shows it in its animation frame, on a canvas over the game's (`web/shell/pictures.ts`). The page's own thread has nothing else to do, so it is on time.
+- The price is delay: with two pictures ahead, what the player does is seen 33 ms later, with three 50 ms. Memory: about 8 MB for each picture at 1920 × 1080.
+
+**Why not otherwise.** Playing the step on a second thread beside the drawing cannot work: the drawing reads the very state that the step changes, so the game would need two copies of it. Playing it early on the same thread only moves the wait. Spreading a step over several pictures would work for scripts, which take nine tenths of a heavy step: the interpreter can stop between two instructions. But the player's commands and saves would have to wait while a step is half done, and it helps against no other cause of a long step. It is the fallback.
 
 `Set8087CW` and the related assertion do nothing in the web build.
 

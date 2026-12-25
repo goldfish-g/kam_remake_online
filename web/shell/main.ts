@@ -12,6 +12,7 @@ import type { StatsReport } from './stats.ts';
 import { asking, question } from './box.ts';
 import { Files, dropped } from './files.ts';
 import { MOST_FILES, OwnWindow } from './own.ts';
+import { Pictures } from './pictures.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
@@ -375,7 +376,7 @@ const BENCH = ADDRESS.has('bench') ? new Set((ADDRESS.get('bench') || 'button').
 let report: StatsReport | undefined;
 async function count(): Promise<void> {
   if (!BENCH && !ADDRESS.has('stats')) return;
-  (globalThis as any).kmrWorker = worker; // for the checks in tests/web/t7
+  Object.assign(globalThis, { kmrWorker: worker, kmrPictures: pictures }); // for the checks in tests/web/t7
   const { StatsReport } = await import('./stats.ts');
   report = new StatsReport(BENCH ? 'bench' : 'stats', () => {
     const ctx = audio.ctx as AudioContext | undefined;
@@ -386,7 +387,7 @@ async function bench(): Promise<void> {
   if (!BENCH || !report) return;
   const { runBench } = await import('./bench.ts');
   await runBench({
-    worker, send, report, options: BENCH, begin: playerInput,
+    worker, send, report, options: BENCH, begin: playerInput, ahead: (spare) => pictures.ahead(spare),
     size(fixed) {
       fixedSize = fixed;
       return resized();
@@ -431,6 +432,8 @@ async function writeClipboard(text: string): Promise<void> {
   }
 }
 
+const pictures = new Pictures(canvas, worker);
+
 worker.onmessage = (ev: MessageEvent) => {
   clearTimeout(silent);
   const m = ev.data;
@@ -438,6 +441,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'status': status.textContent = m.text; break;
     case 'later': coming.textContent = m.percent < 100 ? `Downloading: ${m.percent}%` : ''; break;
     case 'waiting': showWaiting(m.name, m.size); break;
+    case 'picture': pictures.take(m); break;
     case 'started':
       started = true;
       sessionStorage.removeItem('kmr-again');
@@ -503,7 +507,7 @@ const offscreen = canvas.transferControlToOffscreen();
 worker.postMessage({
   type: 'start', canvas: offscreen, ...fitCanvas(), own: ADDRESS.get('own') ?? undefined,
   stats: report && {
-    bench: !!BENCH, dry: BENCH?.has('dry'),
+    bench: !!BENCH, dry: BENCH?.has('dry'), slow: BENCH?.has('slow'),
     // ?echo: a connection to the server that lives as long as the page (trial T7 item a)
     echo: ADDRESS.has('echo') ? new URL('echo', location.href.replace(/^http/, 'ws')).href : undefined,
   },
