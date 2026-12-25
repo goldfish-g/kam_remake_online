@@ -22,6 +22,27 @@ Crystalline Falls after an hour of play (the save of T7f's big battle), headless
 - **Carrying a call.** Every call copies the function's description as a string, makes a list, allocates a record per argument and goes through Free Pascal's general function call manager.
 - **The interpreter.** About 60 ns an instruction. Each one goes through code for every type there is, with error handling and temporaries that plain numbers never need.
 
+## As built
+
+Three steps, each a commit of its own, so that one can be taken back without the others:
+
+1. **An index** (`src/common/KM_Entity.pas`): units, houses and groups are found by their number through a hash table that is made again when a list has changed. In every build.
+2. **Direct calls** (`src/web/patches/pascalscript/0008-wasm-direct-calls.patch`), in the browser version only. The arguments go from the script's stack straight to the function, through a typed pointer. More than the trial covered: texts, lists, points and other records, sets, open arrays and var parameters are included, and so are results of all these kinds. Left to the general way are calls with a decimal argument, which are few and short, and those with more than eight arguments.
+3. **The short path** (`0009-wasm-short-path.patch`), in the browser version only. `FastRun` does assignments, comparisons, sums, jumps, own calls, and pushing and popping, as long as they work on whole numbers, among them fields of records and elements of lists. In front of the first instruction that is anything else, or that would fail, it stops, and the interpreter does that one as ever. So there is one place for errors, and it is the old one.
+
+The big battle again (the same save, 200 ticks, five rounds in turns), the machine still shared:
+
+| Build | Tick, best round | Middle round |
+|---|---|---|
+| Before | 16.5 ms | 18.7 ms |
+| 1. Index | 13.3 ms | 13.6 ms |
+| 2. Direct calls | 8.1 ms | 9.4 ms |
+| 3. Short path | 6.3 ms | 6.4 ms |
+
+In Chromium, by the page's own short speed test without drawing, before and after side by side: the step of the big battle 22.3 and 9.0 ms (95th percentile 27.5 and 11.5 ms), 59.1 and 60.0 frames a second. The ordinary mission's step went from 3.6 to 3.1 ms. The made-up scripts, middle of three: `calls` 5.6 and 2.4 ms, `calc` 21.7 and 9.9 ms, `text` 3.7 and 2.5 ms; the last one did not gain in the trial. An hour of Crystalline Falls takes the browser build 222 s in Node on this machine, and the native build 442 to 485 s, with other work going on at the same time.
+
+What the phone makes of it is for the phone to say.
+
 ## What a trial build gained
 
 Three changes, one after the other, in a copy of the source that is not in this repository. Same save, 200 ticks, five rounds in turns, middle value:
@@ -79,9 +100,25 @@ Those ticks now take 14 ms. The new function gave the same text as the old one f
 4. Made-up scripts (`tools/scripts.sh`): the three above, one that makes every kind of error inside and outside of `try`, one that must not compile, and 60 random ones. Each logs what it computes, and its variables are part of the compared saves.
 5. The short speed test on the phone.
 
-Points 1 to 4 are ready (2026-12-25). Tried first on today's build, they found four faults that had nothing to do with speed, two of which ended the game in the browser ([T4.md](T4.md), findings 9 to 12). Three are fixed; the fourth is how the script engine works, on the PC too, and stays.
+Points 1 to 4 were ready before the change (2026-12-25). Tried first on today's build, they found four faults that had nothing to do with speed, two of which ended the game in the browser ([T4.md](T4.md), findings 9 to 12). Three are fixed; the fourth is how the script engine works, on the PC too, and stays.
 
 **The index has been through them** against the native build without it, before it went into the game (2026-12-25): 410 of the 411 missions are identical (the 411th is T4's finding 7), and so are the six fixtures over a full hour, all script functions and all 65 made-up scripts. It is in every build, the PC one too: it finds what the walk found, and only its speed differs.
+
+**The finished route has been through them as well (2026-12-25), before it went live.** Everything against the native build without any of the three steps:
+
+| Check | Result |
+|---|---|
+| All 411 scripted missions, 6,000 ticks | 410 identical; the 411th is T4's finding 7, as before |
+| The six fixtures, a full hour | All identical, the text dumps of the last tick included |
+| Official PC games (T5), replayed on the release's source with today's port | An Age-Old Rivalry, Crystalline Falls, and the multiplayer games Cross and Canyon: the same seed at all 197 official autosaves, natively and as WebAssembly |
+| Every script function, once with sense and 3,451 calls without | Same results, same warnings, same game |
+| 66 made-up scripts, 60 of them random | All the same |
+| A list resized while a value is written into it (`resized`), against the browser build before | The same. The value goes where it went; when something else has taken that memory by then, what it hits is chance on every build (T4, finding 12) |
+| A game saved in the browser with the build before | Loads and plays on |
+
+The checks found one difference that was there before and had nothing to do with the route: what a function leaves unset in a record (T4, finding 13), now as on the PC.
+
+Two runs of the missions cannot be compared by their save CRC across runs: a save holds the paths of included script files, and each mission runs in a folder with a random name. Within a run both builds have the same folder. The seeds agree across runs.
 
 ## How heavy a script may be
 
