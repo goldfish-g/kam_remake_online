@@ -18,6 +18,32 @@ const K = new Uint32Array([
 
 /** The SHA-256 of `data`, as 64 lower-case hex digits. */
 export function sha256(data: Uint8Array): string {
+  const run = hashing(data);
+  for (;;) {
+    const { done, value } = run.next();
+    if (done) return value;
+  }
+}
+
+/** The same without holding this thread up: by the browser itself where it offers that, or in pieces. */
+export async function sha256Gently(data: Uint8Array): Promise<string> {
+  const subtle = (globalThis.crypto as Crypto | undefined)?.subtle;
+  if (subtle) {
+    const digest = new Uint8Array(await subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>));
+    return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  const run = hashing(data);
+  for (;;) {
+    const { done, value } = run.next();
+    if (done) return value;
+    await new Promise((ok) => { setTimeout(ok, 0); });
+  }
+}
+
+/** Bytes between two pauses: about 2 ms of work. */
+const PIECE = 256 * 1024;
+
+function* hashing(data: Uint8Array): Generator<undefined, string> {
   const h = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]);
@@ -48,7 +74,10 @@ export function sha256(data: Uint8Array): string {
   };
 
   const whole = data.length - (data.length % 64);
-  for (let at = 0; at < whole; at += 64) block(data, at);
+  for (let at = 0; at < whole; at += 64) {
+    if (at > 0 && at % PIECE === 0) yield;
+    block(data, at);
+  }
   // The rest, the 0x80 marker and the length in bits, in one or two blocks
   const tail = new Uint8Array(data.length % 64 < 56 ? 64 : 128);
   tail.set(data.subarray(whole));

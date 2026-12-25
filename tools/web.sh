@@ -3,7 +3,9 @@
 # the web flavour and a game folder, then serves it or runs it headless.
 #
 #   WEB=<dir> tools/web.sh site <game folder> <site dir>
-#                                                       builds the site into <site dir>
+#                                                       builds the site into <site dir>, an empty one;
+#                                                       BEFORE=<site dir> names the site it replaces,
+#                                                       so that players keep what has not changed
 #   WEB=<dir> tools/web.sh code <site dir>              puts new scripts and module into a site
 #                                                       built before, keeping its game files
 #   tools/web.sh bench <saved game folder> <site dir>   puts a saved game of the speed test into a
@@ -51,7 +53,7 @@ if [ "${1:-}" = --site ]; then
   T="node --no-warnings tests/smoke/web/transpile.ts"
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
-  for f in worker gl idb assets own tz stats compress compress-worker transfer zip; do $T web/worker/$f.ts site/worker/$f.js; done
+  for f in worker gl idb assets later own tz stats compress compress-worker transfer zip; do $T web/worker/$f.ts site/worker/$f.js; done
   for f in main keys touch audio music mp2 mp2-worker stats bench files own; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
@@ -82,9 +84,11 @@ open_files() {
   git ls-files -z 'data/*.json' 'data/*.libx' 'data/*.txt' | tar -c --null -T - --transform 's,^,open/,'
 }
 
-# The site as a tar archive on standard output, as w/site
+# The site as a tar archive on standard output, as w/site. With a site in $2 from before, its players
+# keep what has not changed (web/tools/pack.ts, earlier.json)
 build_site() {
   game=$1
+  before=${2:-}
   : "${WEB:?set WEB to the folder holding KaM_RemakeWeb (KEEP=<dir> tools/build.sh web)}"
   {
     tar -c tools/web.sh web tests/smoke/web/transpile.ts KM_Revision.inc
@@ -93,6 +97,7 @@ build_site() {
     # Not sent, as the pack tool leaves them out anyway: prebuilt atlases, map caches
     (cd "$game" && tar -c --transform 's,^,g/,' --exclude='*.rxa' --exclude='*.mi' \
       data Sounds Maps MapsMP Campaigns Tutorials Music)
+    [ ! -f "$before/manifest.json" ] || tar -c -C "$before" --transform 's,^,site/,' manifest.json $(cd "$before" && ls earlier.json 2>/dev/null)
   } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C / w/site'
 }
@@ -111,7 +116,7 @@ case "${1:-}" in
     GAME=${2:?usage: WEB=<dir> tools/web.sh site <game folder> <site dir>}
     OUT=${3:?site dir}
     mkdir -p "$OUT"
-    build_site "$GAME" | tar -x -C "$OUT" --strip-components=2
+    build_site "$GAME" "${BEFORE:-}" | tar -x -C "$OUT" --strip-components=2
     ;;
   code)
     OUT=${2:?usage: WEB=<dir> tools/web.sh code <site dir>}
@@ -207,5 +212,5 @@ case "${1:-}" in
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     exit $rc ;;
   *)
-    sed -n '2,38p' "$0" >&2; exit 2 ;;
+    sed -n '2,40p' "$0" >&2; exit 2 ;;
 esac

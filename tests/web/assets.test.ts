@@ -11,8 +11,13 @@ import { sha256 } from '../../web/wasi/sha256.ts';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { Wasi } from '../../web/wasi/wasi.ts';
 import { collect } from '../../web/wasi/persist.ts';
-import { classify, buildAssets } from '../../web/tools/pack.ts';
-import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
+import { constants, deflateSync, inflateSync } from 'node:zlib';
+import { classify, buildAssets, fontHead } from '../../web/tools/pack.ts';
+import { LAYOUTS, MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
+import type { AssetCache, LoadOptions, LoadResult } from '../../web/worker/assets.ts';
+import type { LaterHost } from '../../web/worker/later.ts';
+import type { ManifestPack } from '../../web/tools/pack.ts';
+import { readNow } from './blobs.ts';
 
 const text = (s: string) => new TextEncoder().encode(s);
 const str = (b: Uint8Array | undefined) => (b ? new TextDecoder().decode(b) : undefined);
@@ -26,22 +31,32 @@ test('sha256 agrees with Node at every padding boundary and on a large buffer', 
 
 test('the pack tool sorts files as DESIGN.md 7.2 says', () => {
   const g = (p: string) => classify(p).group;
-  assert.equal(g('data/defines/unit.dat'), 'core');
-  assert.equal(g('data/Sprites/GUIMain.rxx'), 'core');
-  assert.equal(g('data/Sprites/Units_a.rxx'), 'game');
+  assert.equal(g('data/defines/unit.dat'), 'text');
+  assert.equal(g('data/text/text.eng.libx'), 'text');
+  assert.equal(g('data/locales.txt'), 'text');
+  assert.equal(g('data/gfx/fonts/metal.fntx'), 'fonts');
+  assert.equal(g('data/gfx/fonts/metal.1250.fnt'), 'fonts-rest');
+  assert.equal(g('data/gfx/pal0.bbm'), 'menu');
+  assert.equal(g('data/Sprites/GUIMain.rxx'), 'menu');
+  assert.equal(g('data/Sprites/Tileset.rxx'), 'menu');
+  assert.equal(g('data/Sprites/Units_a.rxx'), 'units');
   assert.equal(g('data/Sprites/Units.rxx'), 'lazy');
   assert.equal(g('data/Sprites/Units.rxa'), 'skip');
-  assert.equal(g('data/sfx/sounds.dat'), 'game');
+  assert.equal(g('data/sfx/sounds.dat'), 'menu');
   assert.equal(g('data/sfx/speech.eng/axeman/1.wav'), 'lazy');
   assert.equal(g('data/gfx/video/KaM.avi'), 'lazy');
-  assert.equal(g('Sounds/UI/click.wav'), 'core');
+  assert.equal(g('Sounds/UI/click.wav'), 'menu');
+  assert.equal(g('Sounds/Misc/Victory.wav'), 'sounds');
   assert.equal(g('Maps/tsk01/tsk01.dat'), 'maps');
   assert.equal(g('Maps/tsk01/tsk01.mi'), 'skip');
   assert.equal(g('Tutorials/Town Tutorial/Town Tutorial.script'), 'maps');
-  assert.equal(g('MapsMP/Canyon/Canyon.libx'.replace('.libx', '.eng.libx')), 'maps-mp');
+  assert.match(g('MapsMP/Canyon/Canyon.eng.libx'), /^maps-mp\/\d\d$/);
+  assert.equal(g('MapsMP/Canyon/Canyon.eng.libx'), g('MapsMP/CANYON/canyon.map'));
   assert.equal(g('MapsMP/Canyon/Canyon.tiles'), 'lazy');
   assert.equal(g('Campaigns/The Shattered Kingdom/info.cmp'), 'campaigns');
-  assert.equal(g('Campaigns/The Shattered Kingdom/images.rxx'), 'campaigns');
+  assert.equal(g('Campaigns/The Shattered Kingdom/TSK01/TSK01.txt'), 'campaigns');
+  assert.equal(g('Campaigns/The Shattered Kingdom/images.rxx'), 'campaign/The Shattered Kingdom');
+  assert.equal(g('Campaigns/The Shattered Kingdom/TSK01/TSK01.map'), 'campaign/The Shattered Kingdom');
   assert.equal(g('Campaigns/The Shattered Kingdom/TSK01/TSK01.eng.mp3'), 'lazy');
   assert.equal(g('Music/01 - Spirit.mp2'), 'lazy');
   assert.equal(g('KaM_Remake.exe'), 'skip');
@@ -65,6 +80,7 @@ function fixture() {
     'MapsMP/x/x.dat': 'mp dat',
     'MapsMP/x/x.tiles': 'tiles a script loads',
     'Campaigns/C/info.cmp': 'campaign',
+    'Campaigns/C/images.rxx': 'the map of the campaign',
     'Music/a.ogg': 'music',
   };
   const write = (path: string, content: string) => {
@@ -84,54 +100,308 @@ function fixture() {
     requests.push(`sync ${file.slice(site.length + 1)}`);
     return existsSync(file) ? new Uint8Array(readFileSync(file)) : undefined;
   };
-  return { root, game, site, write, requests, fetchStub, syncStub, siteUrl: new URL('http://test/site/') };
+  const siteUrl = new URL('http://test/site/');
+  /** A visit to the site as it is now: the file system once the game could start, reading from it as a worker does. */
+  const visit = async (cache: AssetCache, options: LoadOptions = {}, host: Partial<LaterHost> = {}) => {
+    requests.length = 0;
+    const fs = new MemFS();
+    let later: LoadResult['later'] | undefined;
+    fs.fetchLazy = lazyFetcher(siteUrl, cache, syncStub, () => {}, readNow, () => later);
+    const result = await loadAssets(fs, '/kmr', siteUrl, cache, { fetch: fetchStub, host: { now: syncStub, fetch: fetchStub, sleep: async () => {}, ...host }, ...options });
+    later = result.later;
+    return { fs, result, later, read: (path: string) => str(fs.readFile(`/kmr/${path}`)) };
+  };
+  return { root, game, site, write, requests, fetchStub, syncStub, siteUrl, visit };
 }
+const asset = (p: { sha256: string }) => `assets/${p.sha256}`;
+const packOf = (packs: ManifestPack[], id: string) => packs.find((p) => p.id.startsWith(id))!;
 
-test('first visit fetches every pack; a repeat visit fetches the manifest alone', async () => {
+test('the game starts with what the menu needs, the rest comes afterwards, and a repeat visit fetches the manifest alone', async () => {
   const f = fixture();
   try {
     const { manifest, report } = buildAssets(f.game, f.site, 'r1');
-    assert.deepEqual(manifest.packs.map((p) => p.id), ['core', 'game', 'maps', 'maps-mp', 'campaigns']);
+    const { packs } = manifest;
+    assert.deepEqual(packs.map((p) => p.id.replace(/\d\d$/, 'n')), ['text', 'menu', 'campaigns', 'units', 'maps', 'campaign/C', 'maps-mp/n']);
+    assert.deepEqual(packs.map((p) => !!p.later), [false, false, false, true, true, true, true]);
     assert.deepEqual(manifest.lazy.map((l) => l.path).sort(), ['Maps/m1/m1.ogg', 'MapsMP/x/x.tiles', 'Music/a.ogg']);
     assert.equal(report.skipped['prebuilt atlases: the game builds them (DESIGN.md 7.4)'].files, 1);
 
     const cache = new MemoryAssetCache();
-    const fs = new MemFS();
-    const first = await loadAssets(fs, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
-    assert.equal(first.files, 8);
-    assert.equal(first.lazy, 3);
-    assert.ok(first.fetchedBytes > 0);
-    assert.equal(first.cachedBytes, 0);
-    assert.equal(str(fs.readFile('/kmr/MAPS/M1/m1.map')), 'map one terrain');
-    assert.equal(fs.readFile('/kmr/data/Sprites/Units.rxa'), undefined);
-    assert.equal(fs.readFile('/kmr/Maps/m1/m1.mi'), undefined);
+    const progress: number[] = [];
+    const first = await f.visit(cache, {}, { progress: (here, of) => progress.push(here / of) });
+    assert.deepEqual(f.requests, ['manifest.json', ...packs.slice(0, 3).map(asset)]);
+    assert.equal(first.result.files, 9);
+    assert.equal(first.result.lazy, 3);
+    assert.equal(first.later.left, 4);
+    assert.equal(first.read('data/defines/unit.dat'), 'units');
+    // What has not come is listed all the same, with its size
+    const listed = first.fs.resolve(first.fs.root, '/kmr/MAPS/M1/m1.map');
+    assert.ok(listed?.kind === 'file' && listed.size === 'map one terrain'.length && listed.data.length === 0);
 
     f.requests.length = 0;
-    const again = await loadAssets(new MemFS(), '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
+    await first.later.run();
+    assert.deepEqual(f.requests, packs.slice(3).map(asset));
+    assert.equal(progress[progress.length - 1], 1);
+    assert.equal(first.read('MAPS/M1/m1.map'), 'map one terrain');
+    assert.equal(first.fs.readFile('/kmr/data/Sprites/Units.rxa'), undefined);
+    assert.equal(first.fs.readFile('/kmr/Maps/m1/m1.mi'), undefined);
+
+    const again = await f.visit(cache);
     assert.deepEqual(f.requests, ['manifest.json']);
-    assert.equal(again.fetchedBytes, 0);
-    assert.equal(again.cachedBytes, first.fetchedBytes);
+    assert.equal(again.later.left, 0);
+    assert.equal(again.result.fetchedBytes, 0);
+    assert.equal(again.result.cachedBytes, packs.reduce((n, p) => n + p.size, 0));
+    assert.equal(again.read('MapsMP/x/x.dat'), 'mp dat');
+    assert.equal(f.requests.length, 1);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
 });
 
-test('a changed map fetches its own pack again, and the old one leaves the cache', async () => {
+test('with "all", nothing is left for later', async () => {
   const f = fixture();
   try {
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const v = await f.visit(new MemoryAssetCache(), { all: true });
+    assert.deepEqual(f.requests, ['manifest.json', ...packs.map(asset)]);
+    assert.equal(v.later.left, 0);
+    assert.equal(v.read('MapsMP/x/x.dat'), 'mp dat');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a file the game opens before its pack has come brings the pack at once, and it is not fetched twice', async () => {
+  const f = fixture();
+  try {
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const cache = new MemoryAssetCache();
+    const waits: (string | undefined)[] = [];
+    // The connection stalls: the background fetch of the first pack never ends, unless it is called off
+    let stalled = 0;
+    const fetchStub = (async (url: URL, init?: RequestInit) => {
+      if (stalled++ > 0) return f.fetchStub(url);
+      return new Promise<Response>((_, fail) => init!.signal!.addEventListener('abort', () => fail(new Error('called off'))));
+    }) as unknown as typeof fetch;
+    const v = await f.visit(cache, {}, { fetch: fetchStub, waiting: (p) => waits.push(p?.id) });
+    f.requests.length = 0;
+    const run = v.later.run();
+    assert.equal(v.read('data/Sprites/Units_a.rxx'), 'units alpha');
+    assert.deepEqual(f.requests, [`sync ${asset(packOf(packs, 'units'))}`]);
+    assert.deepEqual(waits, ['units', undefined]);
+    assert.equal(v.read('MapsMP/x/x.dat'), 'mp dat', 'nor does it wait for those before it');
+    await run;
+    assert.deepEqual(f.requests.slice(2), [asset(packOf(packs, 'maps')), asset(packOf(packs, 'campaign/'))]);
+    assert.ok(packs.every((p) => cache.items.has(p.sha256)));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('without a connection the later packs are tried again, and the game is told that a file cannot be opened', async () => {
+  const f = fixture();
+  try {
+    buildAssets(f.game, f.site, 'r1');
+    let off = 5;
+    const slept: number[] = [];
+    const v = await f.visit(new MemoryAssetCache(), {}, {
+      now: () => undefined, sleep: async (ms) => { slept.push(ms); },
+      fetch: (async (url: URL) => { if (off-- > 0) throw new TypeError('no connection'); return f.fetchStub(url); }) as unknown as typeof fetch,
+    });
+    assert.equal(v.fs.readFile('/kmr/Maps/m1/m1.map'), undefined);
+    await v.later.run();
+    assert.deepEqual(slept, [4000, 8000, 16000, 32000, 60000]);
+    assert.equal(v.read('Maps/m1/m1.map'), 'map one terrain');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('an update brings only the packs that have something new in them', async () => {
+  const f = fixture();
+  try {
+    f.write('MapsMP/y/y.dat', 'another map');
     const old = buildAssets(f.game, f.site, 'r1').manifest;
     const cache = new MemoryAssetCache();
-    await loadAssets(new MemFS(), '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
+    await (await f.visit(cache)).later.run();
     f.write('MapsMP/x/x.dat', 'mp dat, changed');
+    // A map moves to another campaign: a new pack, but no new file
+    f.write('Campaigns/D/images.rxx', 'the map of the campaign');
     const now = buildAssets(f.game, f.site, 'r2').manifest;
+    const v = await f.visit(cache);
+    await v.later.run();
+    const mp = now.packs.find((p) => p.files.some((x) => x.path === 'MapsMP/x/x.dat'))!;
+    assert.deepEqual(f.requests, ['manifest.json', asset(mp)]);
+    assert.equal(v.read('MapsMP/x/x.dat'), 'mp dat, changed');
+    assert.equal(v.read('Campaigns/D/images.rxx'), 'the map of the campaign');
+    assert.equal(v.result.removed, 1);
+    assert.ok(!cache.items.has(old.packs.find((p) => p.files.some((x) => x.path === 'MapsMP/x/x.dat'))!.sha256));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('the packs of a site from before P8.2 are taken apart, not fetched again', async () => {
+  const f = fixture();
+  try {
+    // As it was: everything in one pack, which the browser has, and no word of what is in it
+    const files = ['data/defines/unit.dat', 'data/Sprites/GUIMain.rxx', 'data/sfx/sounds.dat', 'data/Sprites/Units_a.rxx', 'Maps/m1/m1.dat', 'Maps/m1/m1.map', 'MapsMP/x/x.dat', 'Campaigns/C/info.cmp', 'Campaigns/C/images.rxx'];
+    const bytes = files.map((p) => new Uint8Array(readFileSync(join(f.game, p))));
+    const all = Buffer.concat(bytes);
+    const sha = (d: Uint8Array) => createHash('sha256').update(d).digest('hex');
+    let offset = 0;
+    const pack = { id: 'core', sha256: sha(all), size: all.length, files: files.map((path, i) => ({ path, offset: (offset += bytes[i].length) - bytes[i].length, size: bytes[i].length, sha256: sha(bytes[i]) })) };
+    mkdirSync(f.site, { recursive: true });
+    writeFileSync(join(f.site, 'manifest.json'), JSON.stringify({ format: 1, gameRevision: 'r0', packs: [pack], lazy: [] }));
+    const cache = new MemoryAssetCache();
+    await cache.put(pack.sha256, all);
+
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const v = await f.visit(cache);
+    assert.deepEqual(f.requests, ['manifest.json', 'earlier.json']);
+    assert.equal(v.later.left, 0);
+    assert.equal(v.result.madeBytes, all.length);
+    assert.equal(v.read('Maps/m1/m1.map'), 'map one terrain');
+    assert.deepEqual([...cache.items.keys()].sort(), [LAYOUTS, ...packs.map((p) => p.sha256)].sort());
+    await f.visit(cache);
+    assert.deepEqual(f.requests, ['manifest.json']);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+// As TKMFontSpec.LoadFontX reads it: marks, which letters there are, the letters, then the textures
+function fontFile(textures: number): Uint8Array {
+  const head = Buffer.alloc(11 + 65536 + 2 * 24 + 5);
+  head.write('FNTX');
+  head[11 + 65] = head[11 + 66] = 1;
+  head[head.length - 5] = textures;
+  head.writeUInt16LE(256, head.length - 4);
+  head.writeUInt16LE(128, head.length - 2);
+  return deflateSync(Buffer.concat([head, randomBytes(textures * 256 * 128 * 4)]));
+}
+
+test('of a font, the beginning comes first and the rest only when it is read', async () => {
+  const f = fixture();
+  try {
+    const font = fontFile(4);
+    const small = fontFile(1);
+    mkdirSync(join(f.game, 'data/gfx/fonts'), { recursive: true });
+    writeFileSync(join(f.game, 'data/gfx/fonts/a.fntx'), font);
+    writeFileSync(join(f.game, 'data/gfx/fonts/b.fntx'), small);
+    const need = 11 + 65536 + 48 + 5 + 256 * 128 * 4;
+    const head = fontHead(font)!;
+    assert.ok(head < font.length / 2);
+    assert.ok(inflateSync(font.subarray(0, head - 16384), { finishFlush: constants.Z_SYNC_FLUSH }).length >= need);
+    assert.equal(fontHead(small), undefined);
+    assert.equal(fontHead(new Uint8Array(randomBytes(100000))), undefined);
+
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    assert.deepEqual(packs.map((p) => p.later).slice(0, 8), [undefined, undefined, undefined, undefined, true, true, 'asked', true]);
+    const cache = new MemoryAssetCache();
+    const v = await f.visit(cache);
+    await v.later.run();
+    const rest = packOf(packs, 'fonts-rest');
+    assert.ok(!cache.items.has(rest.sha256));
+
+    const { fs } = v;
+    fs.sealBase();
+    fs.keepClosed = 0;
+    const wasi = new Wasi({ fs });
+    const memory = new WebAssembly.Memory({ initial: 10 });
+    wasi.bind(memory);
+    const view = new DataView(memory.buffer);
+    const path = text('kmr/data/gfx/fonts/a.fntx');
+    new Uint8Array(memory.buffer).set(path, 1024);
+    view.setUint32(512, 4096, true);
+    view.setUint32(516, 16384, true);
+    const read = () => {
+      assert.equal(wasi.imports.path_open(3, 0, 1024, path.length, 0, 0n, 0n, 0, 0), 0);
+      const fd = view.getUint32(0, true);
+      const got: Buffer[] = [];
+      return { fd, got, next: () => { assert.equal(wasi.imports.fd_read(fd, 512, 1, 520), 0); const n = view.getUint32(520, true); got.push(Buffer.from(memory.buffer.slice(4096, 4096 + n))); return n; } };
+    };
     f.requests.length = 0;
-    const fs = new MemFS();
-    const result = await loadAssets(fs, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
-    const mp = now.packs.find((p) => p.id === 'maps-mp')!;
-    assert.deepEqual(f.requests, ['manifest.json', `assets/${mp.sha256}`]);
-    assert.equal(str(fs.readFile('/kmr/MapsMP/x/x.dat')), 'mp dat, changed');
-    assert.equal(result.removed, 1);
-    assert.ok(!cache.items.has(old.packs.find((p) => p.id === 'maps-mp')!.sha256));
+    const once = read();
+    for (let n = 0; n < head; n += 16384) once.next();
+    wasi.imports.fd_close(once.fd);
+    assert.deepEqual(f.requests, []);
+    const node = fs.resolve(fs.root, '/kmr/data/gfx/fonts/a.fntx');
+    assert.ok(node?.kind === 'file' && node.size === font.length && node.data.length === 0);
+
+    const twice = read();
+    while (twice.next() > 0);
+    assert.deepEqual(f.requests, [`sync ${asset(rest)}`]);
+    assert.ok(Buffer.concat(twice.got).equals(font));
+    wasi.imports.fd_close(twice.fd);
+    assert.ok(Buffer.from(fs.readFile('/kmr/data/gfx/fonts/a.fntx')!).equals(font));
+    assert.equal(collect(fs).put.length, 0);
+
+    const next = await f.visit(cache);
+    assert.ok(Buffer.from(next.fs.readFile('/kmr/data/gfx/fonts/a.fntx')!).equals(font));
+    assert.deepEqual(f.requests, ['manifest.json']);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a browser that stores nothing plays from memory', async () => {
+  const f = fixture();
+  try {
+    buildAssets(f.game, f.site, 'r1');
+    class Full extends MemoryAssetCache { async put(): Promise<void> { throw new Error('no room'); } }
+    const v = await f.visit(new Full());
+    await v.later.run();
+    assert.equal(v.read('data/defines/unit.dat'), 'units');
+    assert.equal(v.read('Campaigns/C/images.rxx'), 'the map of the campaign');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('files the game has closed give their memory back, but not those it has changed', async () => {
+  const f = fixture();
+  try {
+    buildAssets(f.game, f.site, 'r1');
+    const { fs } = await f.visit(new MemoryAssetCache(), { all: true });
+    fs.sealBase();
+    fs.keepClosed = 20;
+    const wasi = new Wasi({ fs });
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    wasi.bind(memory);
+    const view = new DataView(memory.buffer);
+    const open = (p: string) => {
+      const path = text(p);
+      new Uint8Array(memory.buffer).set(path, 1024);
+      assert.equal(wasi.imports.path_open(3, 0, 1024, path.length, 0, 0n, 0n, 0, 0), 0);
+      return view.getUint32(0, true);
+    };
+    const node = (p: string) => { const n = fs.resolve(fs.root, p); assert.ok(n?.kind === 'file'); return n; };
+    const [map, dat, mp] = ['kmr/Maps/m1/m1.map', 'kmr/Maps/m1/m1.dat', 'kmr/MapsMP/x/x.dat'].map((p) => ({ p, n: node(p) }));
+
+    const twice = [open(map.p), open(map.p)];
+    wasi.imports.fd_close(twice[0]);
+    const other = open(dat.p);
+    wasi.imports.fd_close(other);
+    assert.equal(map.n.data.length, 15, 'still open once');
+    wasi.imports.fd_close(twice[1]);
+    assert.equal(map.n.data.length, 15);
+    assert.equal(dat.n.data.length, 0, 'the longest closed goes first');
+    assert.equal(dat.n.size, 11);
+    assert.equal(str(fs.readFile(dat.p)), 'map one dat', 'and is read again');
+
+    // The game writes into one: it stays, and is kept as a change
+    const written = open(mp.p);
+    new Uint8Array(memory.buffer).set(text('MP'), 2048);
+    view.setUint32(512, 2048, true);
+    view.setUint32(516, 2, true);
+    assert.equal(wasi.imports.fd_write(written, 512, 1, 520), 0);
+    wasi.imports.fd_close(written);
+    fs.keepClosed = 0;
+    wasi.imports.fd_close(open(map.p));
+    assert.equal(map.n.data.length, 0);
+    assert.equal(str(fs.readFile(mp.p)), 'MP dat');
+    assert.deepEqual(collect(fs).put.map((r) => r.path), ['/kmr/MapsMP/x/x.dat']);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -182,8 +452,7 @@ test('an on-demand file is listed with its size, fetched when opened, then kept'
     // The next visit has it from the cache, without asking
     await new Promise((r) => setTimeout(r, 0));
     const next = new MemFS();
-    const kept = new Uint8Array(await cache.items.get(createHash('sha256').update('tiles a script loads').digest('hex'))!.arrayBuffer());
-    next.fetchLazy = lazyFetcher(f.siteUrl, cache, () => assert.fail('no fetch expected'), () => {}, () => kept);
+    next.fetchLazy = lazyFetcher(f.siteUrl, cache, () => assert.fail('no fetch expected'), () => {}, readNow);
     const result = await loadAssets(next, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
     assert.equal(result.lazyCached, 1);
     assert.equal(str(next.readFile('/kmr/MapsMP/x/x.tiles')), 'tiles a script loads');

@@ -12,7 +12,9 @@ import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
-import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet } from './assets.ts';
+import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
+import type { LaterPacks } from './later.ts';
+import type { ManifestPack } from '../tools/pack.ts';
 import { keptForOwn, ownFiles } from './own.ts';
 import type { AssetCache } from './assets.ts';
 import type { Chosen, OwnFiles, OwnHost } from './own.ts';
@@ -40,6 +42,7 @@ interface GameExports {
   kmr_fullscreen(active: number): void;
   kmr_music_ended(stream: number): void;
   kmr_files_imported(folder: number, ptr: number, len: number): void;
+  kmr_files_ready(): void;
   kmr_scene(ptr: number, len: number): number;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
@@ -494,20 +497,35 @@ async function start(m: StartMessage): Promise<void> {
   const report = (t: string) => console.log(`[assets] ${t}`);
   const mine = m.own === undefined ? undefined : await fromPlayer(cache, m.own === 'again');
   if (mine) mark('own files');
-  const fetchNow = lazyFetcher(mine ? undefined : SITE, cache, syncGet, report);
+  let later: LaterPacks | undefined;
+  let shown = -1;
+  const fetchNow = lazyFetcher(mine ? undefined : SITE, cache, syncGet, report, syncRead, () => later);
   const fetchBeside = besideFetcher(SITE, cache, fetch, report);
-  fs.fetchLazy = (file, path) => {
-    const data = fetchNow(file, path);
-    if (data && !mine && isSound(path)) void fetchBeside(file);
+  fs.fetchLazy = (want, path, file) => {
+    const data = fetchNow(want, path);
+    if (data && !want.pack && !mine && isSound(path)) void fetchBeside(file);
     return data;
   };
   const t0 = performance.now();
   const assets = await loadAssets(fs, '/kmr', SITE, cache, {
     status: (text) => post('status', { text }), own: mine?.own, keep: mine?.keep ?? await keptForOwn(cache),
+    // The speed test has everything here before it measures
+    all: m.stats?.bench,
+    host: {
+      now: syncGet, report,
+      progress: (here, of) => {
+        const percent = Math.floor((100 * here) / of);
+        if (percent !== shown) post('later', { percent });
+        shown = percent;
+      },
+      // The page shows it although this thread stands still: messages leave as they are posted
+      waiting: (pack) => post('waiting', pack ? { name: contentsOf(pack), size: pack.size } : {}),
+    },
   });
+  later = assets.later;
   const MB = (n: number) => (n / 1048576).toFixed(1);
   console.log(`[assets] ${assets.manifest.gameRevision}: ${assets.files} files in packs, ${MB(assets.fetchedBytes)} MB fetched, `
-    + `${MB(assets.cachedBytes)} MB from the cache; ${assets.lazy} on-demand files, ${assets.lazyCached} of them kept; `
+    + `${MB(assets.cachedBytes)} MB from the cache, ${MB(assets.madeBytes)} MB made from older packs, ${later.left} packs to come; ${assets.lazy} on-demand files, ${assets.lazyCached} of them kept; `
     + `${assets.removed} old cache entries removed; ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   post('status', { text: 'Loading your saved games and settings' });
   mark('game files');
@@ -564,6 +582,19 @@ async function start(m: StartMessage): Promise<void> {
   running = true;
   post('started');
   schedule();
+  const from = performance.now();
+  const coming = later.left;
+  void later.run().then(() => {
+    if (coming > 0) console.log(`[assets] ${coming} more packs came in ${((performance.now() - from) / 1000).toFixed(1)} s`);
+    // Now the game may look through all maps
+    if (running) game?.kmr_files_ready();
+  });
+}
+
+// What a pack holds, in words for the player who waits for it
+function contentsOf({ id }: ManifestPack): string {
+  if (id.startsWith('campaign/')) return id.slice('campaign/'.length);
+  return id.startsWith('maps') ? 'maps' : 'game files';
 }
 
 self.onmessage = (ev: MessageEvent) => {

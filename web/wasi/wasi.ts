@@ -270,6 +270,7 @@ export class Wasi {
       fd_filestat_set_size: (fd: number, size: bigint) => {
         const open = this.fds.get(fd);
         if (!open || open.kind !== 'file') return ERRNO.BADF;
+        if (!this.fs.complete(open.node)) return ERRNO.IO;
         const n = Number(size);
         ensureCapacity(open.node, n);
         if (n > open.node.size) open.node.data.fill(0, open.node.size, n);
@@ -286,8 +287,11 @@ export class Wasi {
         return ERRNO.SUCCESS;
       },
       fd_close: (fd: number) => {
-        if (!this.fds.has(fd)) return ERRNO.BADF;
+        const open = this.fds.get(fd);
+        if (!open) return ERRNO.BADF;
         if (fd > 3) this.fds.delete(fd);
+        if (open.kind === 'file' && open.node.source && ![...this.fds.values()].some((o) => o.kind === 'file' && o.node === open.node))
+          this.fs.closed(open.node);
         return ERRNO.SUCCESS;
       },
       fd_sync: () => ERRNO.SUCCESS,
@@ -307,6 +311,7 @@ export class Wasi {
             const ptr = dv.getUint32(iovs + i * 8, true);
             const len = dv.getUint32(iovs + i * 8 + 4, true);
             const n = Math.max(0, Math.min(len, open.node.size - open.pos));
+            if (open.node.rest && open.pos + n > open.node.data.length && !this.fs.complete(open.node)) return ERRNO.IO;
             mem.set(open.node.data.subarray(open.pos, open.pos + n), ptr);
             open.pos += n;
             total += n;
@@ -320,6 +325,7 @@ export class Wasi {
         const open = this.fds.get(fd);
         if (!open) return ERRNO.BADF;
         if (open.kind === 'dir') return ERRNO.ISDIR;
+        if (open.kind === 'file' && !this.fs.complete(open.node)) return ERRNO.IO;
         const dv = this.view();
         const mem = this.bytes();
         let total = 0;
@@ -419,16 +425,15 @@ export class Wasi {
           this.fds.set(fd, { kind: 'dir', node });
         } else {
           // An on-demand file gets its bytes now, unless they are about to be thrown away
-          if (node.lazy) {
-            if (oflags & O_TRUNC) {
-              node.lazy = undefined;
-              node.data = new Uint8Array(0);
-            } else if (!this.fs.materialize(node)) {
-              this.nextFd--;
-              return ERRNO.IO;
-            }
+          if (node.lazy && oflags & O_TRUNC) {
+            node.lazy = undefined;
+            node.data = new Uint8Array(0);
+          } else if (!this.fs.begin(node)) {
+            this.nextFd--;
+            return ERRNO.IO;
           }
           if (oflags & O_TRUNC) {
+            node.rest = undefined;
             node.size = 0;
             node.mtime = nowNs();
             this.fs.mark(node);

@@ -10,7 +10,7 @@ import { join, dirname } from 'node:path';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { buildAssets } from '../../web/tools/pack.ts';
 import type { Manifest } from '../../web/tools/pack.ts';
-import { MemoryAssetCache, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
+import { LAYOUTS, MemoryAssetCache, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
 import { RECORD, keptForOwn, ownFiles } from '../../web/worker/own.ts';
 import type { Chosen, Said } from '../../web/worker/own.ts';
 import { writeZip } from '../../web/worker/zip.ts';
@@ -238,5 +238,5 @@ test('files the ordinary way has brought do not pass for the player\'s own, and 
   await loadAssets(new MemFS(), '/kmr', new URL('http://test/'), v.cache, {
     fetch: (async () => new Response(JSON.stringify(site))) as unknown as typeof fetch, keep: await keptForOwn(v.cache),
   });
-  assert.deepEqual([...v.cache.items.keys()], kept);
+  assert.deepEqual([...v.cache.items.keys()], [...kept, LAYOUTS]);
 });

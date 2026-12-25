@@ -6,8 +6,8 @@
 //
 // What the folder lacks: a few files belong to this project and are newer than any release, such as
 // the game's texts; the site gives those itself (own.json and open/, web/tools/open.ts). Without any
-// other file of `core` and `game` the game does not start. A map or campaign that is not whole is
-// left out, and so are on-demand files. The player is told of each.
+// other file of a pack that is not one of maps or campaigns the game does not start. A map or campaign
+// that is not whole is left out, and so are on-demand files. The player is told of each.
 //
 // On-demand files are kept in bundles: there are thousands, most of them small, and one write into the
 // browser's storage for each took nearly all the time of the import.
@@ -19,7 +19,7 @@
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { hashOf, namedBy, readManifest } from './assets.ts';
 import type { AssetCache } from './assets.ts';
-import type { LazyFile, Manifest, ManifestFile } from '../tools/pack.ts';
+import type { LazyFile, Manifest, ManifestFile, ManifestPack } from '../tools/pack.ts';
 import { ZipError, readZip } from './zip.ts';
 
 /** The record's place in the cache; everything else in it is named by a hash. */
@@ -98,15 +98,16 @@ function findGame(pieces: Piece[], want: Manifest): Map<string, Piece> {
 
 // A file's bytes, checked: as they were read, as a handle that reads them, or both
 interface Got { data?: Uint8Array; blob?: Blob }
-type Source = (f: LazyFile) => Promise<Got | Why>;
+type Source = (f: LazyFile & Pick<ManifestFile, 'part'>) => Promise<Got | Why>;
 
 const fromFolder = (files: Map<string, Piece>): Source => async (f) => {
   const piece = files.get(low(f.path));
   if (!piece) return 'missing';
-  if (piece.size !== f.size) return 'different';
+  const { at, of } = f.part ?? { at: 0, of: f.size };
+  if (piece.size !== of) return 'different';
   try {
-    const data = await piece.read();
-    return (await hashOf(data)) === f.sha256 ? { data, blob: piece.blob } : 'different';
+    const data = (await piece.read()).subarray(at, at + f.size);
+    return (await hashOf(data)) === f.sha256 ? { data, blob: f.part ? undefined : piece.blob } : 'different';
   } catch {
     return 'unreadable';
   }
@@ -139,9 +140,10 @@ async function each<T>(items: T[], act: (item: T) => Promise<void>): Promise<voi
   await Promise.all(Array.from({ length: 8 }, async () => { while (next < items.length) await act(items[next++]); }));
 }
 
-const NEEDED = new Set(['core', 'game']);
 /** The map or campaign a file belongs to: its folder within Maps, MapsMP, Campaigns or Tutorials. */
 const mapOf = (path: string): string | undefined => /^(?:Maps|MapsMP|Campaigns|Tutorials)\/[^/]+(?=\/)/i.exec(path)?.[0];
+/** The game does not start without a pack that holds other files than those of maps and campaigns. */
+const isNeeded = (p: ManifestPack) => p.files.some((f) => mapOf(f.path) === undefined);
 
 interface Gathered { said: Said; own: { manifest: Manifest; blobs: Map<string, Blob> }; bundles: Bundle[] }
 
@@ -164,7 +166,7 @@ async function gather(want: Manifest, sources: Source[], before: Bundle[], cache
   const total = [...want.packs, ...onDemand].reduce((n, f) => n + f.size, 0);
   let done = 0;
 
-  const obtain = async (f: LazyFile): Promise<Got | Why> => {
+  const obtain: Source = async (f) => {
     let why: Why = 'missing';
     for (const source of sources) {
       const got = await source(f);
@@ -188,14 +190,18 @@ async function gather(want: Manifest, sources: Source[], before: Bundle[], cache
   };
 
   const without = new Map<string, Why>(); // lower-cased path of a map -> why it is left out
-  for (const pack of want.packs) {
+  // What the game needs first: it tells what is wrong without looking at the rest. The list of
+  // campaigns last: it leaves out those whose own pack is not whole
+  const needed = want.packs.filter(isNeeded);
+  const list = want.packs.filter((p) => p.id === 'campaigns');
+  for (const pack of [...needed, ...want.packs.filter((p) => !needed.includes(p) && !list.includes(p)), ...list]) {
     const data = new Uint8Array(pack.size);
     await each(pack.files, async (f) => {
       const got = await obtain(f);
       done += f.size;
       progress(done / total);
       if (typeof got !== 'string') return data.set(got.data ?? new Uint8Array(await got.blob!.arrayBuffer()), f.offset);
-      if (NEEDED.has(pack.id)) return void said.needed.push({ path: f.path, why: got });
+      if (mapOf(f.path) === undefined) return void said.needed.push({ path: f.path, why: got });
       const map = mapOf(f.path) ?? f.path;
       if (!without.has(low(map))) {
         without.set(low(map), got);
@@ -203,7 +209,7 @@ async function gather(want: Manifest, sources: Source[], before: Bundle[], cache
       }
     });
     if (said.needed.length > 0) {
-      if (pack.id === want.packs.filter((p) => NEEDED.has(p.id)).pop()!.id) return { said, own, bundles };
+      if (pack === needed[needed.length - 1]) return { said, own, bundles };
       continue;
     }
     let mine = pack;
@@ -219,7 +225,7 @@ async function gather(want: Manifest, sources: Source[], before: Bundle[], cache
         offset += f.size;
         return { ...f, offset: offset - f.size };
       });
-      mine = { id: pack.id, sha256: await hashOf(bytes), size: bytes.length, files: moved };
+      mine = { ...pack, sha256: await hashOf(bytes), size: bytes.length, files: moved };
     }
     if (!(await keep(mine.sha256, bytes))) own.blobs.set(mine.sha256, new Blob([bytes]));
     own.manifest.packs.push(mine);

@@ -27,7 +27,22 @@ export interface VFile {
   parent?: VDir;
   // An on-demand file (DESIGN.md 6.4): listed with its size, its bytes fetched when it is first
   // opened (MemFS.materialize), or read from `blob` if the browser has them. Until then data is empty
-  lazy?: { sha256: string; size: number; blob?: Blob };
+  lazy?: OnDemand;
+  // Where data was read from, as long as nothing has changed it: once the file is closed, its memory
+  // can be had back (MemFS.closed)
+  source?: OnDemand;
+  // data is only the file's beginning; this is what follows (MemFS.complete)
+  rest?: OnDemand;
+}
+
+export interface OnDemand {
+  sha256: string;
+  size: number;
+  blob?: Blob;
+  /** The pack it is part of, by hash (web/worker/later.ts); others are fetched on their own. */
+  pack?: string;
+  /** This is a file's beginning, which often is all the game reads; the rest of it. */
+  rest?: OnDemand;
 }
 
 export type VNode = VDir | VFile;
@@ -72,7 +87,12 @@ export class MemFS {
   /** Called when a change is recorded. */
   onChange: (() => void) | undefined;
   /** Fetches an on-demand file's bytes, synchronously; undefined when they cannot be had. */
-  fetchLazy: ((file: VFile, path: string) => Uint8Array | undefined) | undefined;
+  fetchLazy: ((want: OnDemand, path: string, file: VFile) => Uint8Array | undefined) | undefined;
+  /** How much of files read from the browser's storage stays in memory after they are closed: the
+   *  game opens some several times in a row. */
+  keepClosed = 8 << 20;
+  private closedFiles: Set<VFile> = new Set(); // the longest closed first
+  private closedBytes = 0;
 
   /** Finds the node at `path`, starting from `dir`. */
   resolve(dir: VDir, path: string): VNode | undefined {
@@ -160,22 +180,71 @@ export class MemFS {
   }
 
   /** Lists an on-demand file: its size now, its bytes when first opened. */
-  addLazy(path: string, size: number, sha256: string): VFile {
+  addLazy(path: string, want: OnDemand, size = want.size): VFile {
     const file = this.writeFile(path, new Uint8Array(0));
     file.size = size;
-    file.lazy = { sha256, size };
+    file.lazy = want;
     return file;
   }
 
   /** Gives an on-demand file its bytes; false if they cannot be had. Other files are left as they are. */
   materialize(file: VFile): boolean {
-    if (!file.lazy) return true;
-    const data = this.fetchLazy?.(file, this.pathOf(file));
+    return this.begin(file) && this.complete(file);
+  }
+
+  /** The same for reading from the beginning: of a file in two parts this is the first, and the
+   *  rest follows when it is read that far (complete). */
+  begin(file: VFile): boolean {
+    this.unlist(file);
+    const want = file.lazy;
+    if (!want) return true;
+    const data = this.fetchLazy?.(want, this.pathOf(file), file);
     if (!data) return false;
     file.data = data;
-    file.size = data.length;
+    file.rest = want.rest;
+    if (!want.rest) file.size = data.length;
     file.lazy = undefined;
+    if (want.blob) file.source = want;
     return true;
+  }
+
+  complete(file: VFile): boolean {
+    if (!file.rest) return true;
+    const rest = this.fetchLazy?.(file.rest, this.pathOf(file), file);
+    if (!rest) return false;
+    const data = new Uint8Array(file.data.length + rest.length);
+    data.set(file.data);
+    data.set(rest, file.data.length);
+    file.data = data;
+    file.size = data.length;
+    file.rest = undefined;
+    return true;
+  }
+
+  private unlist(file: VFile): void {
+    if (this.closedFiles.delete(file)) this.closedBytes -= file.data.length;
+  }
+
+  /** Nobody has the file open any more: what can be read again gives its memory back, the longest closed first. */
+  closed(file: VFile): void {
+    if (!file.source) return;
+    this.unlist(file);
+    this.closedFiles.add(file);
+    this.closedBytes += file.data.length;
+    for (const old of this.closedFiles) {
+      if (this.closedBytes <= this.keepClosed) break;
+      this.unlist(old);
+      old.lazy = old.source;
+      old.source = undefined;
+      old.rest = undefined;
+      old.data = new Uint8Array(0);
+    }
+  }
+
+  // The file is no longer the one it was read from
+  private changed(file: VFile): void {
+    this.unlist(file);
+    file.source = undefined;
   }
 
   /** Every file under `dir`, with its absolute path. */
@@ -197,6 +266,7 @@ export class MemFS {
     if (node.kind === 'dir') {
       for (const { path } of this.files(node)) this.changes.set(pathKey(path), path);
     } else {
+      this.changed(node);
       const path = this.pathOf(node);
       this.changes.set(pathKey(path), path);
     }

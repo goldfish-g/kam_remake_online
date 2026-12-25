@@ -30,6 +30,19 @@ const status = document.getElementById('status') as HTMLDivElement;
 const notices = document.getElementById('notices') as HTMLDivElement;
 const worker = new Worker('worker/worker.js', { type: 'module' });
 
+// Game files that come while the game runs (web/worker/later.ts): how far they are, and what the game
+// stands still for, unless it is only for a moment
+const coming = document.getElementById('coming') as HTMLDivElement;
+const waiting = document.getElementById('waiting') as HTMLDivElement;
+let waitingTimer = 0;
+function showWaiting(name?: string, size = 0): void {
+  clearTimeout(waitingTimer);
+  if (name === undefined) waiting.textContent = '';
+  else waitingTimer = window.setTimeout(() => {
+    waiting.textContent = `Downloading ${name} (${Math.max(1, Math.round(size / 1e6))} MB). The game goes on as soon as it is here.`;
+  }, 300);
+}
+
 // The canvas fills the window. Its backing size (the size the game draws at) equals its size in
 // CSS pixels, as the game's interface does not scale and the browser scales the canvas on dense
 // displays (DESIGN.md 10), except where the window is smaller than the interface needs, as on a
@@ -447,6 +460,8 @@ worker.onmessage = (ev: MessageEvent) => {
   const m = ev.data;
   switch (m.type) {
     case 'status': status.textContent = m.text; break;
+    case 'later': coming.textContent = m.percent < 100 ? `Downloading more maps and pictures: ${m.percent}%` : ''; break;
+    case 'waiting': showWaiting(m.name, m.size); break;
     case 'started':
       started = true;
       status.remove();

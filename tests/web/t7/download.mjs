@@ -97,7 +97,7 @@ function update(what) {
     return;
   }
   const m = readManifest();
-  const [id, wanted] = what === 'text' ? ['core', /^data\/text\/text\.eng\.libx$/i] : ['maps-mp', /\.dat$/i];
+  const [id, wanted] = what === 'text' ? ['text', /^data\/text\/text\.eng\.libx$/i] : ['maps-mp/00', /\.dat$/i];
   const pack = m.packs.find((p) => p.id === id);
   const file = pack.files.find((f) => wanted.test(f.path));
   const data = readFileSync(join(SITE, 'assets', pack.sha256));
