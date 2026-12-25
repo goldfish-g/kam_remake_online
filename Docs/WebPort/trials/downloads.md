@@ -74,19 +74,23 @@ MB above the empty browser, whole browser, line of 20 Mbit/s (`tools/web.sh t7 m
 | First mission, settled | 814 | 829 to 837 | 869 | 847 |
 | Second visit, settled | 583 | 443 | 528 | 376 |
 
-The start takes less than before, and so does every later visit. During the first visit the browser holds up to a fifth more for a while, because files arrive while the game runs; it is memory already given back that the browser has not cleared yet. No phone has tried it. That is the thing to watch when this goes live.
+The start takes less than before, and so does every later visit. During the first visit the browser holds up to a fifth more for a while, because files arrive while the game runs; it is memory already given back that the browser has not cleared yet. No phone has tried it. That is the thing to watch.
 
 ## Found on the way
 
 - **The credits showed no names** in the browser, on the live site too: a constant in our stand-in for Windows' units had the wrong sign. Fixed.
 - **The menu stood still for two seconds** some time after the first start, while the game looked through all maps. In the browser it now does this a few milliseconds at a time.
 - **Without a connection** the credits, a campaign's page or a mission could end the game when a file was still missing. The page now says that not everything could be downloaded, a mission that cannot start leads to the game's own error page, and once the connection is back it works.
-- **Firefox could lose saved files on a busy machine.** It ends a long write to its storage early now and then; what was left over was not tried again. Found by the games in the table above, of which only one save in three was whole. The fault is as old as the storing of files. Writes are now short, repeated when they are cut off, and nothing is given up (`../DESIGN.md` 6.3).
+- **Firefox could lose saved files on a busy machine.** It ends a long write to its storage early now and then; what was left over was not tried again. Found by the games in the table above: at first, in two of the three, most saves lacked files. The fault is as old as the storing of files. Writes are now short, repeated when they are cut off, and nothing is given up (`../DESIGN.md` 6.3).
 - Firefox stands still for 10 s for every picture a check takes while the game waits for a file. Checks that measure time should not take any.
 
-## When it goes live
+## Live
 
-After the owner's phone test, and when nobody is on the server: site, program and server go up together. Players of the present site download 3.5 MB once.
+Since 2026-12-25, 11:10 UTC, before the owner's phone test, which now measures this program, its first download and its memory together. The site before it is kept (`tools/web.sh back`).
+
+- **The big battle is not slower.** The same 200 ticks from the speed test's saved game, by the old and the new site's program in turns in one browser, the fastest of eight passes (`tools/web.sh t7 ticks`): Chromium 8.10 ms a tick before and 7.66 now, Firefox 6.99 and 6.45. The build host was too busy for the ordinary short bench to tell: from one run to the next the same program took 7 to 16 ms.
+- **At both addresses**, with players who had been on the site before (Chromium at the inner address, Chromium and Firefox at the outer one) and with new ones: the menu, the tutorial, a second visit, `?own` and `?bench=short`, without an error. A new player's menu came after 4 s in Chromium and 10 s in Firefox. Whoever had the site before waits once for the browser to sort what it has into the new packs: 16 s with three of them at a time on the busy host.
+- Not checked: a real phone, Safari.
 
 ```
 KEEP=<dir> tools/build.sh web
@@ -94,4 +98,5 @@ BEFORE=<site before> WEB=<dir> tools/web.sh site <game folder> <site>
 SITE=<site> tools/web.sh t7 download <out dir> [--mbit n] [--secure] [--hurry] chromium firefox
 WITH=<site before> SITE=<site> tools/web.sh t7 download <out dir> --old chromium firefox
 SITE=<site> tools/web.sh t7 memory|offline <out dir> chromium firefox
+WITH=<site before> SITE=<site> tools/web.sh t7 ticks <out dir> chromium|firefox
 ```
