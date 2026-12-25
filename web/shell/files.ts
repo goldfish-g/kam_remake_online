@@ -7,7 +7,7 @@ import type { Choice, Refused } from '../worker/transfer.ts';
 
 export interface PlanItem { kind: string; folder: string; name: string; about: string; state: 'new' | 'same' | 'exists' | 'game'; there?: string }
 export interface Own { saves: number; maps: number; progress: number; bytes: number }
-interface Chosen { path: string; file: File }
+export interface Chosen { path: string; file: File }
 
 export interface FilesHost {
   post(message: Record<string, unknown>): void;
@@ -21,10 +21,10 @@ export interface FilesHost {
 /** More than this is not a choice of saves and maps, but a folder chosen by mistake. */
 const MOST_FILES = 20000;
 
-const plural = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+export const plural = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const size = (bytes: number) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   e.textContent = text;
   if (className) e.className = className;
@@ -276,12 +276,12 @@ const readAll = async (dir: FileSystemDirectoryEntry): Promise<FileSystemEntry[]
   }
 };
 
-export async function dropped(data: DataTransfer): Promise<Chosen[]> {
+export async function dropped(data: DataTransfer, most = MOST_FILES): Promise<Chosen[]> {
   // Entries are to be had only now, before the first wait
   const entries = [...data.items].filter((i) => i.kind === 'file').map((i) => i.webkitGetAsEntry?.() ?? i.getAsFile());
   const found: Chosen[] = [];
   const walk = async (e: FileSystemEntry | File | null): Promise<void> => {
-    if (!e || found.length > MOST_FILES) return;
+    if (!e || found.length > most) return;
     if (e instanceof File) found.push({ path: e.name, file: e });
     else if (e.isFile) {
       const file = await new Promise<File>((ok, no) => (e as FileSystemFileEntry).file(ok, no));

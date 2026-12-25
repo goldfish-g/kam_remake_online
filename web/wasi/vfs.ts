@@ -26,8 +26,8 @@ export interface VFile {
   size: number;
   parent?: VDir;
   // An on-demand file (DESIGN.md 6.4): listed with its size, its bytes fetched when it is first
-  // opened (MemFS.materialize). Until then data is empty
-  lazy?: { sha256: string; size: number };
+  // opened (MemFS.materialize), or read from `blob` if the browser has them. Until then data is empty
+  lazy?: { sha256: string; size: number; blob?: Blob };
 }
 
 export type VNode = VDir | VFile;

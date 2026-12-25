@@ -13,6 +13,9 @@ import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet } from './assets.ts';
+import { keptForOwn, ownFiles } from './own.ts';
+import type { AssetCache } from './assets.ts';
+import type { Chosen, OwnFiles, OwnHost } from './own.ts';
 import { count, examine, exportAll, exportOne, folderNumber, store } from './transfer.ts';
 import type { Choice, Item, Offered } from './transfer.ts';
 
@@ -219,12 +222,14 @@ function audioImports(fs: MemFS): Record<string, (...a: any[]) => any> {
       queueAudio({ op: 'position', source, x, y, z }),
     audio_listener: (x: number, y: number, z: number) => queueAudio({ op: 'listener', x, y, z }),
     // Music (the BASS stand-in; DESIGN.md 8.2, work package P6.3). A track not yet fetched goes to
-    // the page as its asset's address, which the page fetches without holding up the game; one in
-    // memory goes as its bytes
+    // the page as its asset's address, which the page fetches without holding up the game; one the
+    // browser has goes as its handle, which the page reads; one in memory goes as its bytes
     music_play: (stream: number, ptr: number, len: number, gain: number) => {
       const path = text(ptr, len);
       const node = fs.resolve(fs.root, path);
-      if (node?.kind === 'file' && node.lazy)
+      if (node?.kind === 'file' && node.lazy?.blob)
+        queueAudio({ op: 'musicPlay', stream, path, gain, blob: node.lazy.blob });
+      else if (node?.kind === 'file' && node.lazy)
         queueAudio({ op: 'musicPlay', stream, path, gain, url: new URL(`assets/${node.lazy.sha256}`, SITE).href });
       else if (node?.kind === 'file') {
         const data = node.data.slice(0, node.size);
@@ -404,10 +409,42 @@ async function prepareBench(fs: MemFS): Promise<void> {
   });
 }
 
+// The game's files from the player's own installation (own.ts; DESIGN.md 7.3, work package P5.7): the
+// page asks for its folder (web/shell/own.ts), and answers with the files or, to a report, with none
+let ownAnswer: (files: Chosen[]) => void = () => {};
+async function fromPlayer(cache: AssetCache, again: boolean): Promise<OwnFiles> {
+  const answered = () => new Promise<Chosen[]>((ok) => { ownAnswer = ok; });
+  let shown = -1;
+  const host: OwnHost = {
+    choose(site, said) {
+      post('status', { text: '' });
+      post('ownAsk', { site, said });
+      return answered();
+    },
+    async show(site, said) {
+      post('ownReport', { said });
+      await answered();
+    },
+    progress(part) {
+      const now = Math.floor(part * 100);
+      if (now === shown) return;
+      shown = now;
+      post('ownProgress', { part });
+    },
+  };
+  post('status', { text: 'Loading game files' });
+  const files = await ownFiles(SITE, cache, host, again);
+  post('ownDone');
+  if (files.news.length > 0)
+    post('notice', { kind: 0, text: `This page has maps that are not in your files: ${files.news.slice(0, 10).join(', ')}${files.news.length > 10 ? ' and more' : ''}. To look for them in your folder again, open the page with ?own=again.` });
+  return files;
+}
+
 interface StartMessage {
   canvas: OffscreenCanvas;
   width: number;
   height: number;
+  own?: string; // the game's files are the player's own; 'again': ask for them even if they are here
   // Counters, and for tests: an echo server's address, the speed test, and draw calls left out
   stats?: { echo?: string; bench?: boolean; dry?: boolean };
 }
@@ -440,15 +477,19 @@ async function start(m: StartMessage): Promise<void> {
     return new MemoryAssetCache();
   });
   const report = (t: string) => console.log(`[assets] ${t}`);
-  const fetchNow = lazyFetcher(SITE, cache, syncGet, report);
+  const mine = m.own === undefined ? undefined : await fromPlayer(cache, m.own === 'again');
+  if (mine) mark('own files');
+  const fetchNow = lazyFetcher(mine ? undefined : SITE, cache, syncGet, report);
   const fetchBeside = besideFetcher(SITE, cache, fetch, report);
   fs.fetchLazy = (file, path) => {
     const data = fetchNow(file, path);
-    if (data && isSound(path)) void fetchBeside(file);
+    if (data && !mine && isSound(path)) void fetchBeside(file);
     return data;
   };
   const t0 = performance.now();
-  const assets = await loadAssets(fs, '/kmr', SITE, cache, { status: (text) => post('status', { text }) });
+  const assets = await loadAssets(fs, '/kmr', SITE, cache, {
+    status: (text) => post('status', { text }), own: mine?.own, keep: mine?.keep ?? await keptForOwn(cache),
+  });
   const MB = (n: number) => (n / 1048576).toFixed(1);
   console.log(`[assets] ${assets.manifest.gameRevision}: ${assets.files} files in packs, ${MB(assets.fetchedBytes)} MB fetched, `
     + `${MB(assets.cachedBytes)} MB from the cache; ${assets.lazy} on-demand files, ${assets.lazyCached} of them kept; `
@@ -552,6 +593,9 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'dialogResult':
         if (running && game) game.kmr_dialog_result(m.dialog, m.answer);
+        break;
+      case 'ownAnswer':
+        ownAnswer(m.files);
         break;
       case 'countFiles':
         if (persister) post('openFiles', { own: count(files!, own) });

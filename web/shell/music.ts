@@ -8,7 +8,7 @@
 // second or less, not its audio. A track that ends is reported, and the game plays the next.
 
 export type MusicOp =
-  | { op: 'musicPlay'; stream: number; path: string; gain: number; url?: string; data?: Uint8Array }
+  | { op: 'musicPlay'; stream: number; path: string; gain: number; url?: string; blob?: Blob; data?: Uint8Array }
   | { op: 'musicStop' | 'musicPause' | 'musicResume'; stream: number }
   | { op: 'musicGain'; stream: number; gain: number }
   | { op: 'musicFade'; stream: number; gain: number; ms: number };
@@ -57,8 +57,10 @@ export class MusicPlayer {
           whole: undefined, wholeDone: false, queue: [], next: 0, state: 'loading', started: false, done: false,
         };
         this.streams.set(op.stream, s);
-        if (!s.bytes && op.url)
-          fetch(op.url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`)))).then(
+        const coming = op.blob?.arrayBuffer()
+          ?? (op.url ? fetch(op.url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`)))) : undefined);
+        if (!s.bytes && coming)
+          coming.then(
             (b) => { if (this.streams.get(op.stream) === s) { s.bytes = new Uint8Array(b); this.pump(); } },
             () => { if (this.streams.get(op.stream) === s) this.finish(s); },
           );

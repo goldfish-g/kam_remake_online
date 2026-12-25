@@ -22,14 +22,16 @@ export async function openAssetCache(name = 'kmr-assets'): Promise<AssetCache> {
       tx.onabort = () => reject(tx.error ?? new Error('the browser refused to store the game files'));
     });
   return {
-    get: async (sha) => {
-      // Blobs keep large files out of memory until they are read
-      const blob = (await done(store('readonly').get(sha))) as Blob | undefined;
-      return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+    // Blobs keep large files out of memory until they are read
+    get: async (sha) => (await done(store('readonly').get(sha))) as Blob | undefined,
+    many: async (shas) => {
+      const s = store('readonly');
+      const found = await Promise.all(shas.map((sha) => done(s.get(sha)) as Promise<Blob | undefined>));
+      return new Map(found.flatMap((blob, i) => (blob ? [[shas[i], blob] as const] : [])));
     },
     put: (sha, data) => {
       const s = store('readwrite');
-      s.put(new Blob([data]), sha);
+      s.put(data instanceof Blob ? data : new Blob([data as Uint8Array<ArrayBuffer>]), sha);
       return finished(s.transaction);
     },
     keys: async () => (await done(store('readonly').getAllKeys())) as string[],

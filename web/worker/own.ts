@@ -1,0 +1,301 @@
+// The game's files from the player's own KaM Remake installation (Docs/WebPort/DESIGN.md 7.3, local
+// import; work package P5.7). The player chooses its folder, or a zip file of it. Each file the
+// site's manifest names is looked up in it, whatever the case of its name, and checked against its
+// hash; the packs are put together here and kept in the cache assets.ts reads, under the hashes they
+// have on the site. Nothing is fetched from the site's assets/, and nothing is sent anywhere.
+//
+// What the folder lacks: a few files belong to this project and are newer than any release, such as
+// the game's texts; the site gives those itself (own.json and open/, web/tools/open.ts). Without any
+// other file of `core` and `game` the game does not start. A map or campaign that is not whole is
+// left out, and so are on-demand files. The player is told of each.
+//
+// What was brought in is written down in the cache (RECORD): the manifest of what there is. When the
+// site changes, its new packs are made from the old ones and the project's own files, and the player
+// is asked again only if that is not enough.
+//
+// Only erasable TypeScript syntax is used, so Node can run these files directly.
+import { hashOf, namedBy, readManifest } from './assets.ts';
+import type { AssetCache } from './assets.ts';
+import type { LazyFile, Manifest, ManifestFile } from '../tools/pack.ts';
+import { ZipError, readZip } from './zip.ts';
+
+/** The record's place in the cache; everything else in it is named by its hash. */
+export const RECORD = 'own';
+
+interface OwnRecord {
+  format: 1;
+  wanted: string; // the hash of the site's manifest this was made for
+  manifest: Manifest; // what there is of it
+  without: string[]; // maps and campaigns that were left out
+}
+/** own.json: the release whose files the site's are, and the hashes of the files it gives itself. */
+export interface OwnSite { release: string; open: string[] }
+
+export interface Chosen { path: string; file: Blob }
+/** A file the player offers, by its path in what was chosen. */
+interface Piece { path: string; size: number; blob?: Blob; read(): Promise<Uint8Array> }
+
+type Why = 'missing' | 'different' | 'unreadable' | 'not kept';
+export interface Absent { path: string; why: Why }
+
+/** What came of the player's choice, for the page to say. */
+export interface Said {
+  why?: string; // nothing could be done with it, in words for the player
+  needed: Absent[]; // the game does not start without these
+  maps: { name: string; why: Why }[]; // left out whole
+  others: Absent[]; // on-demand files done without
+  notKept?: string; // why the browser did not keep the files
+}
+
+/** Why a choice is of no use, in words for the player. */
+class Unusable extends Error {}
+
+const low = (path: string) => path.replace(/\\/g, '/').toLowerCase();
+
+async function piecesOf(chosen: Chosen[]): Promise<Piece[]> {
+  if (chosen.length === 1) {
+    const { file } = chosen[0];
+    const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 2).arrayBuffer()));
+    if (head === 'PK') return (await readZip(file, 65000)).map((e) => ({ path: e.path, size: e.size, read: () => e.read() }));
+    if (head === 'MZ') throw new Unusable('That is a program. If it is the installer of KaM Remake, run it on a Windows PC first, then choose the folder it has made.');
+    throw new Unusable('That is a single file, and not a .zip file. Choose the folder KaM Remake is installed in, or a .zip file of it.');
+  }
+  return chosen.map(({ path, file }) => ({ path, size: file.size, blob: file, read: async () => new Uint8Array(await file.arrayBuffer()) }));
+}
+
+// Any of these tells where the game's folder begins
+const MARKS = ['data/defines/unit.dat', 'data/sprites/guimain.rxx', 'data/text/text.eng.libx'];
+
+/** The game's files in what was chosen, by lower-cased path in the game's folder. */
+function findGame(pieces: Piece[], want: Manifest): Map<string, Piece> {
+  const all = new Map(pieces.map((p) => [low(p.path), p]));
+  const roots = new Set([...all.keys()].flatMap((k) => MARKS.filter((m) => k === m || k.endsWith(`/${m}`)).map((m) => k.slice(0, k.length - m.length))));
+  const wanted = want.packs.flatMap((p) => p.files).map((f) => low(f.path));
+  // The folder may hold more than one installation; the one that has most of what is needed counts
+  let best: { root: string; has: number } | undefined;
+  for (const root of roots) {
+    const has = wanted.filter((w) => all.get(root + w)).length;
+    if (!best || has > best.has) best = { root, has };
+  }
+  if (!best) throw new Unusable('There is no KaM Remake in it. Choose the folder that has KaM_Remake.exe in it.');
+  const { root } = best;
+  const inside = [...all].filter(([k]) => k.startsWith(root)).map(([k, p]) => [k.slice(root.length), p] as const);
+  if (!inside.some(([k]) => k.startsWith('data/sprites/')) && inside.some(([k]) => k.startsWith('data/gfx/res/')))
+    throw new Unusable('That is the original Knights and Merchants. The files needed are those of KaM Remake: choose the folder that has KaM_Remake.exe in it.');
+  if (root === '' && inside.every(([k]) => k.startsWith('data/')))
+    throw new Unusable('That is only the folder "data" of the game. Choose the one it is in, which has KaM_Remake.exe in it.');
+  return new Map(inside);
+}
+
+// A file's bytes, checked: as they were read, as a handle that reads them, or both
+interface Got { data?: Uint8Array; blob?: Blob }
+type Source = (f: LazyFile) => Promise<Got | Why>;
+
+const fromFolder = (files: Map<string, Piece>): Source => async (f) => {
+  const piece = files.get(low(f.path));
+  if (!piece) return 'missing';
+  if (piece.size !== f.size) return 'different';
+  try {
+    const data = await piece.read();
+    return (await hashOf(data)) === f.sha256 ? { data, blob: piece.blob } : 'different';
+  } catch {
+    return 'unreadable';
+  }
+};
+
+/** What was brought in before, by hash. */
+function fromBefore({ manifest }: OwnRecord, cache: AssetCache): Source {
+  const lazy = new Set(manifest.lazy.map((f) => f.sha256));
+  const packed = new Map(manifest.packs.flatMap((p) => p.files.map((f) => [f.sha256, { pack: p.sha256, offset: f.offset }] as const)));
+  const packs = new Map<string, Promise<Blob | undefined>>();
+  const packOf = (sha: string) => packs.get(sha) ?? packs.set(sha, cache.get(sha)).get(sha)!;
+  return async (f) => {
+    const at = packed.get(f.sha256);
+    const blob = at ? (await packOf(at.pack))?.slice(at.offset, at.offset + f.size) : lazy.has(f.sha256) ? await cache.get(f.sha256) : undefined;
+    return blob?.size === f.size ? { blob } : 'missing';
+  };
+}
+
+/** The project's own files, from the site. */
+const fromSite = (site: URL, open: Set<string>, get: typeof fetch): Source => async (f) => {
+  if (!open.has(f.sha256)) return 'missing';
+  const r = await get(new URL(`open/${f.sha256}`, site));
+  const data = r.ok ? new Uint8Array(await r.arrayBuffer()) : undefined;
+  return data && (await hashOf(data)) === f.sha256 ? { data } : 'missing';
+};
+
+/** Several at once: reading a small file is mostly waiting. */
+async function each<T>(items: T[], act: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => { while (next < items.length) await act(items[next++]); }));
+}
+
+const NEEDED = new Set(['core', 'game']);
+/** The map or campaign a file belongs to: its folder within Maps, MapsMP, Campaigns or Tutorials. */
+const mapOf = (path: string): string | undefined => /^(?:Maps|MapsMP|Campaigns|Tutorials)\/[^/]+(?=\/)/i.exec(path)?.[0];
+
+interface Gathered { said: Said; own: { manifest: Manifest; blobs: Map<string, Blob> } }
+
+/** Gets every file of `want` from the first source that has it, and keeps what came of it. */
+async function gather(want: Manifest, sources: Source[], cache: AssetCache, progress: (part: number) => void): Promise<Gathered> {
+  const said: Said = { needed: [], maps: [], others: [] };
+  const own = { manifest: { ...want, packs: [], lazy: [] } as Manifest, blobs: new Map<string, Blob>() };
+  const cached = new Set(await cache.keys());
+  const onDemand = want.lazy.filter((f) => !/^bench\//i.test(f.path)); // the speed test's saves are the site's
+  const total = [...want.packs, ...onDemand].reduce((n, f) => n + f.size, 0);
+  let done = 0;
+
+  const obtain = async (f: LazyFile): Promise<Got | Why> => {
+    let why: Why = 'missing';
+    for (const source of sources) {
+      const got = await source(f);
+      if (typeof got !== 'string') return got;
+      if (why === 'missing') why = got;
+    }
+    return why;
+  };
+  // Once the browser refuses one, the rest is not tried: it has no more room
+  const keep = async (sha: string, data: Blob | Uint8Array, handle: Blob | undefined): Promise<boolean> => {
+    if (cached.has(sha)) return true;
+    if (said.notKept === undefined) {
+      cached.add(sha);
+      try {
+        await cache.put(sha, data);
+        return true;
+      } catch (e) {
+        cached.delete(sha);
+        said.notKept ??= e instanceof Error ? e.message || e.name : String(e);
+      }
+    }
+    if (handle) own.blobs.set(sha, handle);
+    return handle !== undefined;
+  };
+
+  const without = new Map<string, Why>(); // lower-cased path of a map -> why it is left out
+  for (const pack of want.packs) {
+    const data = new Uint8Array(pack.size);
+    await each(pack.files, async (f) => {
+      const got = await obtain(f);
+      done += f.size;
+      progress(done / total);
+      if (typeof got !== 'string') return data.set(got.data ?? new Uint8Array(await got.blob!.arrayBuffer()), f.offset);
+      if (NEEDED.has(pack.id)) return void said.needed.push({ path: f.path, why: got });
+      const map = mapOf(f.path) ?? f.path;
+      if (!without.has(low(map))) {
+        without.set(low(map), got);
+        said.maps.push({ name: map, why: got });
+      }
+    });
+    if (said.needed.length > 0) {
+      if (pack.id === want.packs.filter((p) => NEEDED.has(p.id)).pop()!.id) return { said, own };
+      continue;
+    }
+    let mine = pack;
+    let bytes = data;
+    const files = pack.files.filter((f) => !without.has(low(mapOf(f.path) ?? f.path)));
+    if (files.length === 0) continue;
+    if (files.length < pack.files.length) {
+      // A pack of its own, of the maps that are whole
+      bytes = new Uint8Array(files.reduce((n, f) => n + f.size, 0));
+      let offset = 0;
+      const moved = files.map((f): ManifestFile => {
+        bytes.set(data.subarray(f.offset, f.offset + f.size), offset);
+        offset += f.size;
+        return { ...f, offset: offset - f.size };
+      });
+      mine = { id: pack.id, sha256: await hashOf(bytes), size: bytes.length, files: moved };
+    }
+    await keep(mine.sha256, bytes, new Blob([bytes]));
+    own.manifest.packs.push(mine);
+  }
+
+  await each(onDemand, async (f) => {
+    if (!without.has(low(mapOf(f.path) ?? ''))) {
+      const got = await obtain(f);
+      if (typeof got === 'string') said.others.push({ path: f.path, why: got });
+      else if (await keep(f.sha256, got.data ?? got.blob!, got.blob)) own.manifest.lazy.push(f);
+      else said.others.push({ path: f.path, why: 'not kept' });
+    }
+    done += f.size;
+    progress(done / total);
+  });
+  for (const list of [said.needed, said.others]) list.sort((a, b) => (a.path < b.path ? -1 : 1));
+  said.maps.sort((a, b) => (a.name < b.name ? -1 : 1));
+  return { said, own };
+}
+
+async function readRecord(cache: AssetCache): Promise<OwnRecord | undefined> {
+  try {
+    const record = JSON.parse(await (await cache.get(RECORD))!.text()) as OwnRecord;
+    return record.format === 1 ? record : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What an ordinary visit leaves in the cache for those the player plays from own files. */
+export async function keptForOwn(cache: AssetCache): Promise<string[]> {
+  const record = await readRecord(cache);
+  return record ? [RECORD, ...namedBy(record.manifest)] : [RECORD];
+}
+
+export interface OwnHost {
+  /** Asks the player for the folder; `said` is what came of the choice before. */
+  choose(site: OwnSite, said?: Said): Promise<Chosen[]>;
+  /** Shows what the game will do without, until the player has read it. */
+  show(site: OwnSite, said: Said): Promise<void>;
+  progress(part: number): void;
+}
+
+export interface OwnFiles {
+  own: { manifest: Manifest; blobs: Map<string, Blob> };
+  keep: string[]; // the record, and what an ordinary visit uses
+  asked: boolean; // the player has just chosen
+  news: string[]; // maps new on the site which are not in the player's files
+}
+
+/** The player's own files, brought in earlier or now. `again`: ask even if they are here. */
+export async function ownFiles(site: URL, cache: AssetCache, host: OwnHost, again = false, get: typeof fetch = fetch): Promise<OwnFiles> {
+  const want = await readManifest(site, get);
+  const wanted = await hashOf(new TextEncoder().encode(JSON.stringify(want)));
+  const keep = [RECORD, ...namedBy(want)];
+  const record = await readRecord(cache);
+  const cached = new Set(await cache.keys());
+  const intact = record && namedBy(record.manifest).every((sha) => cached.has(sha));
+  if (intact && record.wanted === wanted && !again)
+    return { own: { manifest: record.manifest, blobs: new Map() }, keep, asked: false, news: [] };
+
+  const r = await get(new URL('own.json', site), { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`own.json: HTTP ${r.status}`);
+  const about = (await r.json()) as OwnSite;
+  const others = [...(record ? [fromBefore(record, cache)] : []), fromSite(site, new Set(about.open), get)];
+  const finish = async ({ said, own }: Gathered, asked: boolean): Promise<OwnFiles> => {
+    const without = said.maps.map((m) => m.name);
+    if (said.notKept === undefined) {
+      const text = JSON.stringify({ format: 1, wanted, manifest: own.manifest, without } satisfies OwnRecord);
+      await cache.put(RECORD, new Blob([text])).catch((e) => { said.notKept = String(e); });
+    }
+    return { own, keep, asked, news: record ? without.filter((m) => !record.without.includes(m)) : [] };
+  };
+
+  let said: Said | undefined;
+  if (record && !again) {
+    const made = await gather(want, others, cache, host.progress);
+    if (made.said.needed.length === 0) return finish(made, false);
+    said = { why: 'This page has been updated and needs files it did not need before. Please choose the folder again.', needed: [], maps: [], others: [] };
+  }
+  for (;;) {
+    const chosen = await host.choose(about, said);
+    try {
+      const made = await gather(want, [fromFolder(findGame(await piecesOf(chosen), want)), ...others], cache, host.progress);
+      said = made.said;
+      if (said.needed.length > 0) continue;
+      const files = await finish(made, true);
+      if (said.maps.length > 0 || said.others.length > 0 || said.notKept !== undefined) await host.show(about, said);
+      return files;
+    } catch (e) {
+      if (!(e instanceof Unusable || e instanceof ZipError)) throw e;
+      said = { why: e instanceof ZipError ? `That file cannot be used: ${e.message}.` : e.message, needed: [], maps: [], others: [] };
+    }
+  }
+}

@@ -12,7 +12,8 @@
 #                                                       in the address, or the same of "Long
 #                                                       mission", which ?bench=short needs as well.
 #                                                       ?stats shows and sends the counters of an
-#                                                       ordinary visit
+#                                                       ordinary visit; ?own takes the game's files
+#                                                       from the player's own installation
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
 #                                                       http://<this machine>:<port>/
 #   tools/web.sh log | stop
@@ -41,6 +42,8 @@ cd "$(dirname "$0")/.."
 IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 BROWSERS_IMAGE=${BROWSERS_IMAGE:-kmr-browsers:latest}
 NAME=kmr-web
+# The official release the site's game files are from; players who bring their own are told
+RELEASE=${RELEASE:-r16397}
 
 # Inside the build container, in /w: the site in /w/site
 if [ "${1:-}" = --site ]; then
@@ -48,10 +51,11 @@ if [ "${1:-}" = --site ]; then
   T="node --no-warnings tests/smoke/web/transpile.ts"
   mkdir -p site/wasi site/worker
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
-  for f in worker gl idb assets tz stats compress compress-worker transfer zip; do $T web/worker/$f.ts site/worker/$f.js; done
-  for f in main keys touch audio music mp2 mp2-worker stats bench files; do $T web/shell/$f.ts site/$f.js; done
+  for f in worker gl idb assets own tz stats compress compress-worker transfer zip; do $T web/worker/$f.ts site/worker/$f.js; done
+  for f in main keys touch audio music mp2 mp2-worker stats bench files own; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
+  node --no-warnings web/tools/open.ts open site "$RELEASE" >&2
   gzip -kf -9 site/kmr.wasm site/*.js site/worker/*.js site/wasi/*.js
   # The game's files, unpacked under /kmr in the browser (DESIGN.md 6.1, 7); not for "code"
   if [ -d g ]; then
@@ -62,17 +66,24 @@ if [ "${1:-}" = --site ]; then
   exit 0
 fi
 
+# The project's own files for players who start from their own installation (?own in the address;
+# DESIGN.md 7.3), as open/: texts this repository tracks, in formats the original game does not have
+open_files() {
+  git ls-files -z 'data/*.json' 'data/*.libx' 'data/*.txt' | tar -c --null -T - --transform 's,^,open/,'
+}
+
 # The site as a tar archive on standard output, as w/site
 build_site() {
   game=$1
   : "${WEB:?set WEB to the folder holding KaM_RemakeWeb (KEEP=<dir> tools/build.sh web)}"
   {
     tar -c tools/web.sh web tests/smoke/web/transpile.ts KM_Revision.inc
+    open_files
     tar -c -C "$WEB" --transform 's,^,wasm/,' KaM_RemakeWeb
     # Not sent, as the pack tool leaves them out anyway: prebuilt atlases, map caches
     (cd "$game" && tar -c --transform 's,^,g/,' --exclude='*.rxa' --exclude='*.mi' \
       data Sounds Maps MapsMP Campaigns Tutorials Music)
-  } | docker run --rm -i --network none --memory 3g --memory-swap 3g "$IMAGE" \
+  } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C / w/site'
 }
 
@@ -98,8 +109,9 @@ case "${1:-}" in
     [ -f "$OUT/manifest.json" ] || { echo "$OUT holds no site (tools/web.sh site)" >&2; exit 2; }
     {
       tar -c tools/web.sh web tests/smoke/web/transpile.ts
+      open_files
       tar -c -C "$WEB" --transform 's,^,wasm/,' KaM_RemakeWeb
-    } | docker run --rm -i --network none --memory 3g --memory-swap 3g "$IMAGE" \
+    } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C /w/site .' \
       | tar -x -C "$OUT"
     ;;

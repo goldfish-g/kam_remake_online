@@ -182,7 +182,8 @@ test('an on-demand file is listed with its size, fetched when opened, then kept'
     // The next visit has it from the cache, without asking
     await new Promise((r) => setTimeout(r, 0));
     const next = new MemFS();
-    next.fetchLazy = () => assert.fail('no fetch expected');
+    const kept = new Uint8Array(await cache.items.get(createHash('sha256').update('tiles a script loads').digest('hex'))!.arrayBuffer());
+    next.fetchLazy = lazyFetcher(f.siteUrl, cache, () => assert.fail('no fetch expected'), () => {}, () => kept);
     const result = await loadAssets(next, '/kmr', f.siteUrl, cache, { fetch: f.fetchStub });
     assert.equal(result.lazyCached, 1);
     assert.equal(str(next.readFile('/kmr/MapsMP/x/x.tiles')), 'tiles a script loads');

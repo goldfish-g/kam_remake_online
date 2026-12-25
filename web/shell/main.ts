@@ -10,6 +10,7 @@ import { Mp2Decoder } from './mp2.ts';
 import type { MusicOp } from './music.ts';
 import type { StatsReport } from './stats.ts';
 import { FilesWindow, dropped } from './files.ts';
+import { MOST_FILES, OwnWindow } from './own.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
@@ -179,16 +180,20 @@ const files = new FilesWindow({
     canvas.focus();
   },
 });
+// The player's own installation as the source of the game's files (own.ts; work package P5.7): ?own
+// in the address; ?own=again asks for the folder even if its files are here
+const own = new OwnWindow((chosen) => worker.postMessage({ type: 'ownAnswer', files: chosen }));
 window.addEventListener('dragover', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
-  e.dataTransfer.dropEffect = started && !question ? 'copy' : 'none';
+  e.dataTransfer.dropEffect = (started && !question) || own.waiting ? 'copy' : 'none';
 });
 window.addEventListener('drop', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
-  if (!started || question) return;
-  dropped(e.dataTransfer).then((chosen) => files.examine(chosen), (error) => showNotice(`The files could not be read: ${error?.message ?? error}`, 1));
+  if (!own.waiting && (!started || question)) return;
+  const take = own.waiting ? dropped(e.dataTransfer, MOST_FILES).then((chosen) => own.chosen(chosen)) : dropped(e.dataTransfer).then((chosen) => files.examine(chosen));
+  take.catch((error) => showNotice(`The files could not be read: ${error?.message ?? error}`, 1));
 });
 
 // --- leaving (sys_leave_warning): the browser asks before closing a page with a game in progress
@@ -466,6 +471,10 @@ worker.onmessage = (ev: MessageEvent) => {
       break;
     case 'question': ask(m.dialog, m.buttons, m.text); break;
     case 'openFiles': files.start(m.own, m.kind); break;
+    case 'ownAsk': own.ask(m.site, m.said); break;
+    case 'ownProgress': own.progress(m.part); break;
+    case 'ownReport': own.report(m.said); break;
+    case 'ownDone': own.close(); break;
     case 'importPlan': files.plan(m); break;
     case 'importDone': files.done(m); break;
     case 'download': files.download(m); break;
@@ -497,7 +506,7 @@ worker.onmessage = (ev: MessageEvent) => {
 await count();
 const offscreen = canvas.transferControlToOffscreen();
 worker.postMessage({
-  type: 'start', canvas: offscreen, ...fitCanvas(),
+  type: 'start', canvas: offscreen, ...fitCanvas(), own: ADDRESS.get('own') ?? undefined,
   stats: report && {
     bench: !!BENCH, dry: BENCH?.has('dry'),
     // ?echo: a connection to the server that lives as long as the page (trial T7 item a)

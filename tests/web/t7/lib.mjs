@@ -23,13 +23,13 @@ export const LAUNCH = {
 export async function serve(port = 8080, site = '/w/site') {
   await mkdir(REPORTS, { recursive: true });
   const server = spawn('node', ['--no-warnings', '/w/server.ts', site, String(port), REPORTS], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const log = [];
-  server.stdout.on('data', (d) => log.push(...String(d).split('\n').filter((l) => l && !l.startsWith('GET '))));
+  const log = [], requests = [];
+  server.stdout.on('data', (d) => { for (const l of String(d).split('\n')) if (l) (l.startsWith('GET ') ? requests : log).push(l); });
   for (let i = 0; i < 100; i++) {
     if (await fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false)) break;
     await sleep(100);
   }
-  return { log, stop: () => server.kill() };
+  return { log, requests, stop: () => server.kill() };
 }
 
 /** The reports visits have sent, by name. */
