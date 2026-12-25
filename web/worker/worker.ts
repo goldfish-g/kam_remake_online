@@ -63,6 +63,21 @@ const SITE = new URL('../', import.meta.url);
 const describe = (e: unknown): string =>
   e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e);
 
+// The module comes without its functions' names, which would add a tenth to it (tools/build.sh). They
+// are fetched when there is a stack trace to put them into
+async function withNames(trace: string): Promise<string> {
+  if (!trace.includes('wasm-function[')) return trace;
+  try {
+    const r = await fetch(new URL('kmr.symbols', SITE));
+    if (!r.ok) return trace;
+    const names = new Map((await r.text()).split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)] as const));
+    return trace.replace(/wasm-function\[(\d+)\]/g, (all, n) => (names.has(n) ? `${names.get(n)} ${all}` : all));
+  } catch {
+    return trace;
+  }
+}
+const failed = (e: unknown) => void withNames(describe(e)).then((message) => post('error', { message }));
+
 const post = (type: string, data: Record<string, unknown> = {}, transfer: Transferable[] = []) =>
   self.postMessage({ type, ...data }, transfer);
 
@@ -556,7 +571,7 @@ self.onmessage = (ev: MessageEvent) => {
   try {
     switch (m.type) {
       case 'start':
-        start(m).catch((e) => post('error', { message: describe(e) }));
+        start(m).catch(failed);
         break;
       case 'input':
         // Between frames: a message is never handled while a frame runs
@@ -617,6 +632,6 @@ self.onmessage = (ev: MessageEvent) => {
         break;
     }
   } catch (e) {
-    post('error', { message: describe(e) });
+    failed(e);
   }
 };

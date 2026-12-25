@@ -5,6 +5,10 @@
 #
 # Prints the compiler output on standard error. With KEEP=<dir>, the built program is copied
 # into <dir>.
+# A WebAssembly program then goes through wasm-opt (work package P8.2), which takes more than half of
+# its size away and none of its behaviour: the headless comparisons run on what comes out. It leaves
+# the functions' names out as well; they are in <program>.symbols, for stack traces. OPT=0 keeps the
+# compiler's own output, names included.
 # The sources are piped into the container, so no host path reaches the Docker daemon.
 #
 # The compiler is called directly, not through the image's fpc-native wrapper, so the unit
@@ -65,7 +69,7 @@ tar -c \
   --exclude=src/ext/pascalscript_submodule/Samples --exclude=src/ext/pascalscript_submodule/Help \
   --exclude=src/forms \
   KaM_Remake.inc KM_Revision.inc KM_NetProtocolRevision.inc KM_TextIDs.inc src Utils/HeadlessSim tests/fpc \
-| { rc=0; docker run --rm -i --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" -e REAL_GL="$REAL_GL" "$IMAGE" sh -c '
+| { rc=0; docker run --rm -i --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" -e OPT="${OPT:-1}" -e REAL_GL="$REAL_GL" "$IMAGE" sh -c '
   set -u
   mkdir -p /w && cd /w && tar -x
   # Sources are written for Windows, where file names ignore case. The compiler tries the name as
@@ -102,6 +106,16 @@ tar -c \
   # Compiler messages go to standard error; standard output carries the built program when KEEP is set
   $PP -n $TOPT -Mdelphi -FNsystem $DEFINES -O1 -Se1000 -ve -FUout/units -FEout/bin $PATHS $EXTRA "$PROGRAM" >&2
   rc=$?
+  # The features the compiler uses, one by one: with --all-features V8 rejects the module (T1h)
+  if [ "$TARGET" = wasm ] && [ $rc = 0 ] && [ "$OPT" != 0 ]; then
+    for f in $(find out/bin -maxdepth 1 -type f ! -name "*.o" ! -name "*.ppu"); do
+      [ "$(head -c 4 "$f" | tail -c 3)" = asm ] || continue
+      wasm-opt -O3 --enable-exception-handling --enable-reference-types --enable-bulk-memory --enable-bulk-memory-opt \
+        --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue \
+        --strip-debug --strip-producers --symbolmap="$f.symbols" "$f" -o out/small >&2 && cat out/small > "$f" || rc=$?
+      echo "$f: $(wc -c < "$f") bytes after wasm-opt" >&2
+    done
+  fi
   if [ -n "$KEEP" ] && [ $rc = 0 ]; then tar -c -C out/bin --exclude="*.o" --exclude="*.ppu" .; fi
   exit $rc
 ' > "$OUTTAR" || rc=$?; echo $rc > "$OUTTAR.rc"; }
