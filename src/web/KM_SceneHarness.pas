@@ -21,6 +21,7 @@ unit KM_SceneHarness;
                                           HeadlessSim --replay
     editor <path.dat>                     open a map in the map editor
     ticks <n>                             play until the game's tick counter has moved on by n
+    pictures <n>                          draw the view n times, for measuring what that takes
     reveal                                show the player the whole map
     view <x> <y>                          centre the view on this tile
     hand <n>                              centre the view on player n's start (counting from 0)
@@ -335,6 +336,13 @@ begin
   if cmd = 'ticks' then
     PlayTicks(IntArg(w, 1))
   else
+  if cmd = 'pictures' then
+  begin
+    NeedGame(cmd);
+    for I := 1 to IntArg(w, 1) do
+      gGameApp.Render(True);
+  end
+  else
   if cmd = 'save' then
   begin
     NeedGame(cmd);
@@ -496,6 +504,7 @@ var
 begin
   TimeGetFrozen := True;
   SDLHostHoldPresent(True);
+  GLLayerSetTiming(True);
   try
     backend := 0;
     t := GLLayerClockUsec;
@@ -515,6 +524,7 @@ begin
       GLLayerSetDry(False);
     end;
   finally
+    GLLayerSetTiming(False);
     SDLHostHoldPresent(False);
     TimeGetFrozen := False;
   end;

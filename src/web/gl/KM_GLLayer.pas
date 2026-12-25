@@ -43,7 +43,7 @@ type
     Vertices: Integer;
     BytesUploaded: Int64;   // vertex, index and texture data sent to the back end
     TextureUploads: Integer;
-    BackendUsec: Int64;     // time inside the back end's draw and upload calls
+    BackendUsec: Int64;     // time inside the back end's draw and upload calls, with GLLayerSetTiming
     BatchEnds: array [TGLLayerBatchEnd] of Integer;
   end;
 
@@ -56,8 +56,17 @@ function GLLayerStatsText(const aStats: TGLLayerStats): string;
 // Dry: vertices, primitives, vertex-array draws, clears and uploads return at once, so a frame
 // drawn dry costs what the game's own drawing code costs. Used to measure the layer's time
 procedure GLLayerSetDry(aDry: Boolean);
+// Measures BackendUsec. The clock costs as much as many a call, so not otherwise
+procedure GLLayerSetTiming(aTiming: Boolean);
 // Microseconds of a monotonic clock
 function GLLayerClockUsec: Int64;
+// A picture's upright quad: what glBegin(GL_QUADS), four times glTexCoord2f and glVertex2f, and glEnd
+// draw from (aX1, aY1) with (aU1, aV2) by (aX2, aY1), (aX2, aY2), (aX1, aY2). For the sprites, of which
+// a view of the whole map has thousands
+procedure GLLayerSprite(aU1, aV1, aU2, aV2, aX1, aY1, aX2, aY2: Single);
+// Quads whose corners are ready: four times x, y, z, u, v each. What glBegin(GL_TRIANGLE_FAN), four
+// times glTexCoord2f and glVertex3f, and glEnd draw for each of them
+procedure GLLayerQuads(aCorners: Pointer; aCount: Integer);
 
 implementation
 uses
@@ -120,6 +129,7 @@ const
   LGL_VERSION = $1F02;
   LGL_EXTENSIONS = $1F03;
   LGL_VIEWPORT = $0BA2;
+  LGL_LINE_WIDTH = $0B21;
   LGL_MAX_VIEWPORT_DIMS = $0D3A;
 
   SLOTS = 8;                // textures per batch; slot 0 is the white texture
@@ -140,6 +150,14 @@ type
     Slot, Flags: Byte;    // texture slot; 1 = alpha-only texture
     Pad: Word;
   end;
+  PLayerVertex = ^TLayerVertex;
+  TSpriteVertices = array [0..5] of TLayerVertex;
+  PSpriteVertices = ^TSpriteVertices;
+  // The same as whole numbers, which copies faster than a call of Move
+  TVertexWords = array [0..3] of Int64;
+  PVertexWords = ^TVertexWords;
+  TMatWords = array [0..7] of Int64;
+  PMatWords = ^TMatWords;
 
   // What a batch is drawn with; built with every field set, so whole records compare
   TDrawKey = packed record
@@ -205,10 +223,16 @@ var
   fMatrixMode: Cardinal;
   fMVP: TMat4;
   fMVPDirty: Boolean;
+  fMVPPlain: Boolean;     // fMVP is a scale and a shift, as in all of the game's 2D drawing
+  // Whether the matrix was changed since it was pushed. The game pushes and pops around every sprite
+  // without changing it, and fMVP stays what it is then
+  fModelViewChanged: array [0..MODELVIEW_DEPTH - 1] of Boolean;
 
-  // Current attributes
-  fColor: array [0..3] of Byte;
+  // Current attributes. The colour as a vertex keeps it, and as numbers from 0 to 1, which only the
+  // vertex arrays need: they are made of the bytes then, if it was given in bytes
+  fColor: Cardinal;
   fColorF: array [0..3] of Single;
+  fColorInBytes: Boolean;
   fU, fV: Single;
 
   // State
@@ -227,15 +251,17 @@ var
   fPrim: array of TLayerVertex;
   fPrimCount: Integer;
   fStippleCounter: Single;
-  fDry: Boolean;
+  fDry, fTiming: Boolean;
 
   // The batch
   fVerts: array of TLayerVertex;
   fCount: Integer;
   fBatchKey: TDrawKey;
+  fBatchKeyIsKey: Boolean;  // fBatchKey is known to equal fKey
   fSlotTex: array [0..SLOTS - 1] of Cardinal;
   fSlotCount: Integer;
   fEmitSlot, fEmitFlags: Byte;
+  fEmitWord: Cardinal;      // the two as a vertex keeps them, with Pad
 
   // Back-end objects and what is set on them
   fProgBatch, fProgVA: Cardinal;
@@ -286,6 +312,15 @@ end;
 {$ENDIF}
 
 
+function BackendClock: Int64; inline;
+begin
+  if fTiming then
+    Result := NowUsec
+  else
+    Result := 0;
+end;
+
+
 procedure LayerLog(const aText: string);
 begin
   if gLog <> nil then
@@ -323,21 +358,56 @@ begin
 end;
 
 
+procedure CopyMat(const A: TMat4; out B: TMat4); inline;
+var
+  s, d: PMatWords;
+begin
+  s := @A; d := @B;
+  d[0] := s[0]; d[1] := s[1]; d[2] := s[2]; d[3] := s[3];
+  d[4] := s[4]; d[5] := s[5]; d[6] := s[6]; d[7] := s[7];
+end;
+
+
+procedure CopyVertex(const A: TLayerVertex; out B: TLayerVertex); inline;
+var
+  s, d: PVertexWords;
+begin
+  s := @A; d := @B;
+  d[0] := s[0]; d[1] := s[1]; d[2] := s[2]; d[3] := s[3];
+end;
+
+
+procedure MatrixChanged; inline;
+begin
+  fMVPDirty := True;
+  if fMatrixMode <> LGL_PROJECTION then
+    fModelViewChanged[fModelViewTop] := True;
+end;
+
+
 procedure MultCurrent(const M: TMat4);
 var
   P: PMat4;
 begin
   P := CurrentMatrix;
   P^ := MatMul(P^, M);
-  fMVPDirty := True;
+  MatrixChanged;
 end;
 
 
-procedure UpdateMVP;
+procedure MakeMVP;
 begin
-  if not fMVPDirty then Exit;
   fMVP := MatMul(fProjection[fProjectionTop], fModelView[fModelViewTop]);
+  fMVPPlain := (fMVP[1] = 0) and (fMVP[2] = 0) and (fMVP[3] = 0) and (fMVP[4] = 0) and (fMVP[6] = 0)
+    and (fMVP[7] = 0) and (fMVP[8] = 0) and (fMVP[9] = 0) and (fMVP[11] = 0);
   fMVPDirty := False;
+end;
+
+
+procedure UpdateMVP; inline;
+begin
+  if fMVPDirty then
+    MakeMVP;
 end;
 
 
@@ -365,8 +435,24 @@ begin
 end;
 
 
+// What Row gives for a coordinate of a plain matrix: every other term is 0
+function PlainCoord(aAxis: Integer; aValue: Single): Single; inline;
+begin
+  Result := fMVP[aAxis * 5] * aValue;
+  Result := Result + fMVP[12 + aAxis];
+end;
+
+
 procedure TransformToClip(aX, aY, aZ: Single; var V: TLayerVertex);
 begin
+  if fMVPPlain then
+  begin
+    V.X := PlainCoord(0, aX);
+    V.Y := PlainCoord(1, aY);
+    V.Z := PlainCoord(2, aZ);
+    V.W := fMVP[15];
+    Exit;
+  end;
   V.X := Row(fMVP, 0, aX, aY, aZ);
   V.Y := Row(fMVP, 1, aX, aY, aZ);
   V.Z := Row(fMVP, 2, aX, aY, aZ);
@@ -560,6 +646,14 @@ begin
   if not fKeyDirty then Exit;
   BuildKey(fKey);
   fKeyDirty := False;
+  fBatchKeyIsKey := False;
+end;
+
+
+procedure StartBatchKey; inline;
+begin
+  fBatchKey := fKey;
+  fBatchKeyIsKey := True;
 end;
 
 
@@ -577,7 +671,7 @@ var
   I: Integer;
 begin
   if fCount = 0 then Exit;
-  t := NowUsec;
+  t := BackendClock;
   ApplyKey(fBatchKey);
   UseProgram(fProgBatch);
   BindVAO(fVAOBatch);
@@ -600,7 +694,7 @@ begin
   CountBatchEnd(aCause);
   fCount := 0;
   fSlotCount := 1;
-  Inc(fFrame.BackendUsec, NowUsec - t);
+  Inc(fFrame.BackendUsec, BackendClock - t);
 end;
 
 
@@ -618,33 +712,45 @@ end;
 
 // The slot of the texture the next primitive is drawn with; with texturing off or no texture
 // bound it is the white slot, which is how fixed-function OpenGL draws with no complete texture
-procedure AcquireSlot;
+procedure FindSlot;
 var
   I: Integer;
   h: Cardinal;
-  alphaOnly: Boolean;
 begin
-  fEmitSlot := 0;
   fEmitFlags := 0;
-  if not fS.Texture2D or (fBoundTexture = 0) or (Integer(fBoundTexture) > Length(fTextures)) then Exit;
-  h := fTextures[fBoundTexture - 1].Handle;
-  alphaOnly := fTextures[fBoundTexture - 1].AlphaOnly;
-  if h = 0 then Exit;
-  if alphaOnly then fEmitFlags := 1;
-  for I := 1 to fSlotCount - 1 do
-    if fSlotTex[I] = h then
+  if fS.Texture2D and (fBoundTexture <> 0) and (Integer(fBoundTexture) <= Length(fTextures)) then
+  begin
+    h := fTextures[fBoundTexture - 1].Handle;
+    if h <> 0 then
     begin
-      fEmitSlot := I;
+      if fTextures[fBoundTexture - 1].AlphaOnly then fEmitFlags := 1;
+      // Most often the one before had the same
+      if (fEmitSlot > 0) and (fEmitSlot < fSlotCount) and (fSlotTex[fEmitSlot] = h) then Exit;
+      for I := 1 to fSlotCount - 1 do
+        if fSlotTex[I] = h then
+        begin
+          fEmitSlot := I;
+          Exit;
+        end;
+      if fSlotCount = SLOTS then
+      begin
+        Flush(beTextures);
+        StartBatchKey;
+      end;
+      fSlotTex[fSlotCount] := h;
+      fEmitSlot := fSlotCount;
+      Inc(fSlotCount);
       Exit;
     end;
-  if fSlotCount = SLOTS then
-  begin
-    Flush(beTextures);
-    fBatchKey := fKey;
   end;
-  fSlotTex[fSlotCount] := h;
-  fEmitSlot := fSlotCount;
-  Inc(fSlotCount);
+  fEmitSlot := 0;
+end;
+
+
+procedure AcquireSlot; inline;
+begin
+  FindSlot;
+  fEmitWord := fEmitSlot or fEmitFlags shl 8;
 end;
 
 
@@ -652,28 +758,37 @@ end;
 procedure BeginEmit;
 begin
   EnsureKey;
-  if (fCount > 0) and not CompareMem(@fKey, @fBatchKey, SizeOf(TDrawKey)) then
-    Flush(beState);
-  if fCount = 0 then
-    fBatchKey := fKey;
+  if not fBatchKeyIsKey then
+  begin
+    if (fCount > 0) and not CompareMem(@fKey, @fBatchKey, SizeOf(TDrawKey)) then
+      Flush(beState);
+    StartBatchKey;
+  end;
   AcquireSlot;
 end;
 
 
-procedure EmitTri(const A, B, C: TLayerVertex);
+// Room for aCount vertices more
+procedure NeedRoom(aCount: Integer); inline;
 begin
-  if fCount + 3 > BATCH_VERTICES then
+  if fCount + aCount > BATCH_VERTICES then
   begin
     Flush(beFull);
-    fBatchKey := fKey;
+    StartBatchKey;
     AcquireSlot;
   end;
-  fVerts[fCount] := A;
-  fVerts[fCount + 1] := B;
-  fVerts[fCount + 2] := C;
-  fVerts[fCount].Slot := fEmitSlot;     fVerts[fCount].Flags := fEmitFlags;
-  fVerts[fCount + 1].Slot := fEmitSlot; fVerts[fCount + 1].Flags := fEmitFlags;
-  fVerts[fCount + 2].Slot := fEmitSlot; fVerts[fCount + 2].Flags := fEmitFlags;
+end;
+
+
+procedure EmitTri(const A, B, C: TLayerVertex);
+var
+  v: PLayerVertex;
+begin
+  NeedRoom(3);
+  v := @fVerts[fCount];
+  CopyVertex(A, v^); PCardinal(@v^.Slot)^ := fEmitWord; Inc(v);
+  CopyVertex(B, v^); PCardinal(@v^.Slot)^ := fEmitWord; Inc(v);
+  CopyVertex(C, v^); PCardinal(@v^.Slot)^ := fEmitWord;
   Inc(fCount, 3);
 end;
 
@@ -882,31 +997,112 @@ end;
 
 
 procedure AddVertex(aX, aY, aZ: Single);
+var
+  p: PLayerVertex;
 begin
   if not fInBegin then Exit;
   if fPrimCount = Length(fPrim) then
     SetLength(fPrim, Length(fPrim) * 2 + 64);
   UpdateMVP;
-  with fPrim[fPrimCount] do
-  begin
-    U := fU;
-    V := fV;
-    R := fColor[0];
-    G := fColor[1];
-    B := fColor[2];
-    A := fColor[3];
-    Slot := 0;
-    Flags := 0;
-    Pad := 0;
-  end;
-  TransformToClip(aX, aY, aZ, fPrim[fPrimCount]);
+  p := @fPrim[fPrimCount];
+  p^.U := fU;
+  p^.V := fV;
+  PCardinal(@p^.R)^ := fColor;
+  PCardinal(@p^.Slot)^ := 0;
+  TransformToClip(aX, aY, aZ, p^);
   Inc(fPrimCount);
+end;
+
+
+procedure PutVertex(aTo: PLayerVertex; aX, aY, aZ, aW, aU, aV: Single); inline;
+begin
+  aTo^.X := aX; aTo^.Y := aY; aTo^.Z := aZ; aTo^.W := aW;
+  aTo^.U := aU; aTo^.V := aV;
+  PCardinal(@aTo^.R)^ := fColor;
+  PCardinal(@aTo^.Slot)^ := fEmitWord;
+end;
+
+
+procedure GLLayerSprite(aU1, aV1, aU2, aV2, aX1, aY1, aX2, aY2: Single);
+var
+  v: PSpriteVertices;
+  x1, y1, x2, y2, z, w: Single;
+begin
+  if fDry then Exit;
+  UpdateMVP;
+  if not fMVPPlain then
+  begin
+    L_Begin(LGL_QUADS);
+    fU := aU1; fV := aV2; AddVertex(aX1, aY1, 0);
+    fU := aU2;            AddVertex(aX2, aY1, 0);
+    fV := aV1;            AddVertex(aX2, aY2, 0);
+    fU := aU1;            AddVertex(aX1, aY2, 0);
+    L_End;
+    Exit;
+  end;
+  // As glTexCoord2f leaves it
+  fU := aU1;
+  fV := aV1;
+  x1 := PlainCoord(0, aX1); x2 := PlainCoord(0, aX2);
+  y1 := PlainCoord(1, aY1); y2 := PlainCoord(1, aY2);
+  z := PlainCoord(2, 0);
+  w := fMVP[15];
+  BeginEmit;
+  NeedRoom(6);
+  v := @fVerts[fCount];
+  PutVertex(@v[0], x1, y1, z, w, aU1, aV2);
+  PutVertex(@v[1], x2, y1, z, w, aU2, aV2);
+  PutVertex(@v[2], x2, y2, z, w, aU2, aV1);
+  CopyVertex(v[0], v[3]);
+  CopyVertex(v[2], v[4]);
+  PutVertex(@v[5], x1, y2, z, w, aU1, aV1);
+  Inc(fCount, 6);
 end;
 
 
 procedure L_Vertex2f(x: GLfloat; y: GLfloat); begin AddVertex(x, y, 0); end;
 procedure L_Vertex2d(x: GLdouble; y: GLdouble); begin AddVertex(x, y, 0); end;
 procedure L_Vertex3f(x: GLfloat; y: GLfloat; z: GLfloat); begin AddVertex(x, y, z); end;
+
+
+procedure GLLayerQuads(aCorners: Pointer; aCount: Integer);
+type
+  TCorner = packed record
+    X, Y, Z, U, V: Single;
+  end;
+var
+  c: ^TCorner;
+  v: PSpriteVertices;
+  I, K: Integer;
+begin
+  if fDry or (aCount = 0) then Exit;
+  UpdateMVP;
+  BeginEmit;
+  c := aCorners;
+  for I := 0 to aCount - 1 do
+  begin
+    NeedRoom(6);
+    v := @fVerts[fCount];
+    for K := 0 to 2 do
+    begin
+      TransformToClip(c^.X, c^.Y, c^.Z, v[K]);
+      v[K].U := c^.U;
+      v[K].V := c^.V;
+      PCardinal(@v[K].R)^ := fColor;
+      PCardinal(@v[K].Slot)^ := fEmitWord;
+      Inc(c);
+    end;
+    CopyVertex(v[0], v[3]);
+    CopyVertex(v[2], v[4]);
+    TransformToClip(c^.X, c^.Y, c^.Z, v[5]);
+    v[5].U := c^.U;
+    v[5].V := c^.V;
+    PCardinal(@v[5].R)^ := fColor;
+    PCardinal(@v[5].Slot)^ := fEmitWord;
+    Inc(c);
+    Inc(fCount, 6);
+  end;
+end;
 
 
 function ToByte(aValue: Single): Byte;
@@ -917,28 +1113,50 @@ end;
 
 procedure SetColor(r, g, b, a: Single);
 begin
+  if (r = 1) and (g = 1) and (b = 1) and (a = 1) then
+  begin
+    fColor := $FFFFFFFF;
+    fColorInBytes := True;
+    Exit;
+  end;
   fColorF[0] := EnsureRange(r, 0, 1);
   fColorF[1] := EnsureRange(g, 0, 1);
   fColorF[2] := EnsureRange(b, 0, 1);
   fColorF[3] := EnsureRange(a, 0, 1);
-  fColor[0] := ToByte(r);
-  fColor[1] := ToByte(g);
-  fColor[2] := ToByte(b);
-  fColor[3] := ToByte(a);
+  fColorInBytes := False;
+  fColor := ToByte(r) or Cardinal(ToByte(g)) shl 8 or Cardinal(ToByte(b)) shl 16 or Cardinal(ToByte(a)) shl 24;
+end;
+
+
+procedure SetColorBytes(aColor: Cardinal); inline;
+begin
+  fColor := aColor;
+  fColorInBytes := True;
+end;
+
+
+procedure NeedColorF;
+var
+  I: Integer;
+begin
+  if not fColorInBytes then Exit;
+  for I := 0 to 3 do
+    fColorF[I] := (fColor shr (I * 8) and $FF) / 255;
+  fColorInBytes := False;
 end;
 
 
 procedure L_Color3f(red: GLfloat; green: GLfloat; blue: GLfloat); begin SetColor(red, green, blue, 1); end;
 procedure L_Color4f(red: GLfloat; green: GLfloat; blue: GLfloat; alpha: GLfloat); begin SetColor(red, green, blue, alpha); end;
-procedure L_Color3ub(red: GLubyte; green: GLubyte; blue: GLubyte); begin SetColor(red / 255, green / 255, blue / 255, 1); end;
-procedure L_Color4ub(red: GLubyte; green: GLubyte; blue: GLubyte; alpha: GLubyte); begin SetColor(red / 255, green / 255, blue / 255, alpha / 255); end;
+procedure L_Color3ub(red: GLubyte; green: GLubyte; blue: GLubyte); begin SetColorBytes(red or Cardinal(green) shl 8 or Cardinal(blue) shl 16 or $FF000000); end;
+procedure L_Color4ub(red: GLubyte; green: GLubyte; blue: GLubyte; alpha: GLubyte); begin SetColorBytes(red or Cardinal(green) shl 8 or Cardinal(blue) shl 16 or Cardinal(alpha) shl 24); end;
 
 procedure L_Color4ubv(const v: PGLubyte);
 var
   p: PByte;
 begin
   p := PByte(v);
-  SetColor(p[0] / 255, p[1] / 255, p[2] / 255, p[3] / 255);
+  SetColorBytes(p[0] or Cardinal(p[1]) shl 8 or Cardinal(p[2]) shl 16 or Cardinal(p[3]) shl 24);
 end;
 
 // OpenGL sets the missing coordinate of glTexCoord1 to 0
@@ -959,7 +1177,7 @@ procedure L_MatrixMode(mode: GLenum); begin fMatrixMode := mode; end;
 procedure L_LoadIdentity();
 begin
   CurrentMatrix^ := IDENTITY;
-  fMVPDirty := True;
+  MatrixChanged;
 end;
 
 procedure L_PushMatrix();
@@ -975,8 +1193,9 @@ begin
   else
   if fModelViewTop < MODELVIEW_DEPTH - 1 then
   begin
-    fModelView[fModelViewTop + 1] := fModelView[fModelViewTop];
+    CopyMat(fModelView[fModelViewTop], fModelView[fModelViewTop + 1]);
     Inc(fModelViewTop);
+    fModelViewChanged[fModelViewTop] := False;
   end;
 end;
 
@@ -985,29 +1204,49 @@ begin
   if fMatrixMode = LGL_PROJECTION then
   begin
     if fProjectionTop > 0 then Dec(fProjectionTop);
+    fMVPDirty := True;
   end
   else
   if fModelViewTop > 0 then
+  begin
+    if fModelViewChanged[fModelViewTop] then
+      fMVPDirty := True;
     Dec(fModelViewTop);
-  fMVPDirty := True;
+  end;
 end;
 
+// These two are MultCurrent of their matrix, in the same order, without the terms that are 0
 procedure L_Translatef(x: GLfloat; y: GLfloat; z: GLfloat);
 var
-  M: TMat4;
+  P: PMat4;
+  R: Integer;
+  s: Single;
 begin
-  M := IDENTITY;
-  M[12] := x; M[13] := y; M[14] := z;
-  MultCurrent(M);
+  P := CurrentMatrix;
+  for R := 0 to 3 do
+  begin
+    s := P^[R] * x;
+    s := s + P^[4 + R] * y;
+    s := s + P^[8 + R] * z;
+    s := s + P^[12 + R];
+    P^[12 + R] := s;
+  end;
+  MatrixChanged;
 end;
 
 procedure L_Scalef(x: GLfloat; y: GLfloat; z: GLfloat);
 var
-  M: TMat4;
+  P: PMat4;
+  R: Integer;
 begin
-  M := IDENTITY;
-  M[0] := x; M[5] := y; M[10] := z;
-  MultCurrent(M);
+  P := CurrentMatrix;
+  for R := 0 to 3 do
+  begin
+    P^[R] := P^[R] * x;
+    P^[4 + R] := P^[4 + R] * y;
+    P^[8 + R] := P^[8 + R] * z;
+  end;
+  MatrixChanged;
 end;
 
 procedure L_Rotatef(angle: GLfloat; x: GLfloat; y: GLfloat; z: GLfloat);
@@ -1064,15 +1303,16 @@ end;
 procedure SetEnabled(cap: GLenum; aOn: Boolean);
 begin
   case cap of
-    LGL_BLEND:        fS.Blend := aOn;
-    LGL_DEPTH_TEST:   fS.DepthTest := aOn;
-    LGL_STENCIL_TEST: fS.StencilTest := aOn;
-    LGL_ALPHA_TEST:   fS.AlphaTest := aOn;
-    LGL_TEXTURE_2D:   fS.Texture2D := aOn;
-    LGL_LINE_STIPPLE: fS.Stipple := aOn;
-    LGL_CULL_FACE:    fS.Cull := aOn;
+    LGL_BLEND:        begin if fS.Blend = aOn then Exit; fS.Blend := aOn; end;
+    LGL_DEPTH_TEST:   begin if fS.DepthTest = aOn then Exit; fS.DepthTest := aOn; end;
+    LGL_STENCIL_TEST: begin if fS.StencilTest = aOn then Exit; fS.StencilTest := aOn; end;
+    LGL_ALPHA_TEST:   begin if fS.AlphaTest = aOn then Exit; fS.AlphaTest := aOn; end;
+    LGL_CULL_FACE:    begin if fS.Cull = aOn then Exit; fS.Cull := aOn; end;
     LGL_CLIP_PLANE0..LGL_CLIP_PLANE0 + 3:
                       fS.Clip[cap - LGL_CLIP_PLANE0] := aOn;
+    // No part of a batch's state
+    LGL_TEXTURE_2D:   begin fS.Texture2D := aOn; Exit; end;
+    LGL_LINE_STIPPLE: begin fS.Stipple := aOn; Exit; end;
   else
     Exit; // GL_NORMALIZE, GL_COLOR_MATERIAL, GL_LIGHTING, GL_LINE_SMOOTH: nothing to do
   end;
@@ -1084,6 +1324,7 @@ procedure L_Disable(cap: GLenum); begin SetEnabled(cap, False); end;
 
 procedure L_BlendFunc(sfactor: GLenum; dfactor: GLenum);
 begin
+  if (fS.BlendSrc = sfactor) and (fS.BlendDst = dfactor) then Exit;
   fS.BlendSrc := sfactor;
   fS.BlendDst := dfactor;
   fKeyDirty := True;
@@ -1348,20 +1589,20 @@ begin
       for I := 0 to width * height - 1 do
         alpha[I] := src[I * 4 + 3];
     fTextures[idx].AlphaOnly := True;
-    t2 := NowUsec;
+    t2 := BackendClock;
     esTexImage2D(ES_TEXTURE_2D, level, ES_R8, width, height, ES_RED, ES_UNSIGNED_BYTE, @alpha[0]);
-    Inc(backend, NowUsec - t2);
+    Inc(backend, BackendClock - t2);
     Inc(fFrame.BytesUploaded, width * height);
   end
   else
   begin
     fTextures[idx].AlphaOnly := False;
-    t2 := NowUsec;
+    t2 := BackendClock;
     if internalformat = LGL_RGB5_A1 then
       esTexImage2D(ES_TEXTURE_2D, level, ES_RGB5_A1, width, height, ES_RGBA, ES_UNSIGNED_BYTE, pixels)
     else
       esTexImage2D(ES_TEXTURE_2D, level, ES_RGBA8, width, height, ES_RGBA, ES_UNSIGNED_BYTE, pixels);
-    Inc(backend, NowUsec - t2);
+    Inc(backend, BackendClock - t2);
     Inc(fFrame.BytesUploaded, width * height * 4);
   end;
   Inc(fFrame.TextureUploads);
@@ -1428,14 +1669,14 @@ var
   t: Int64;
 begin
   if fDry then Exit;
-  t := NowUsec;
+  t := BackendClock;
   if target = LGL_ARRAY_BUFFER then name := fArrayBuffer else name := fElementBuffer;
   if BufferHandle(name) = 0 then Exit;
   BindVAO(fVAOVA);
   esBindBuffer(target, BufferHandle(name));
   esBufferData(target, size, data, usage);
   Inc(fFrame.BytesUploaded, size);
-  Inc(fFrame.BackendUsec, NowUsec - t);
+  Inc(fFrame.BackendUsec, BackendClock - t);
 end;
 
 
@@ -1501,7 +1742,7 @@ var
 begin
   if fDry then Exit;
   Flush(beVertexArray);
-  t := NowUsec;
+  t := BackendClock;
   if BufferHandle(fElementBuffer) = 0 then Exit;
   EnsureKey;
   ApplyKey(fKey);
@@ -1512,6 +1753,7 @@ begin
   esBindBuffer(ES_ELEMENT_ARRAY_BUFFER, BufferHandle(fElementBuffer));
 
   UpdateMVP;
+  NeedColorF;
   esUniformMatrix4fv(fLocVAMatrix, @fMVP[0]);
   esUniform4f(fLocVAColor, fColorF[0], fColorF[1], fColorF[2], fColorF[3]);
   idx := -1;
@@ -1537,7 +1779,7 @@ begin
 
   Inc(fFrame.DrawCalls);
   Inc(fFrame.Vertices, count);
-  Inc(fFrame.BackendUsec, NowUsec - t);
+  Inc(fFrame.BackendUsec, BackendClock - t);
 end;
 
 
@@ -1634,13 +1876,13 @@ var
 begin
   if fDry then Exit;
   Flush(beClear);
-  t := NowUsec;
+  t := BackendClock;
   EnsureKey;
   k := fKey;
   k.Scissor := False;
   ApplyKey(k);
   esClear(mask);
-  Inc(fFrame.BackendUsec, NowUsec - t);
+  Inc(fFrame.BackendUsec, BackendClock - t);
 end;
 
 procedure L_ClearColor(red: GLclampf; green: GLclampf; blue: GLclampf; alpha: GLclampf); begin esClearColor(red, green, blue, alpha); end;
@@ -1697,9 +1939,9 @@ var
   t: Int64;
 begin
   Flush(beFrameEnd);
-  t := NowUsec;
+  t := BackendClock;
   esFlush; // a software renderer draws the queued work here
-  Inc(fFrame.BackendUsec, NowUsec - t);
+  Inc(fFrame.BackendUsec, BackendClock - t);
   fLastFrame := fFrame;
   FillChar(fFrame, SizeOf(fFrame), 0);
 end;
@@ -1755,6 +1997,9 @@ begin
         p[0] := esGetInteger(ES_MAX_VIEWPORT_DIMS, 0);
         p[1] := esGetInteger(ES_MAX_VIEWPORT_DIMS, 1);
       end;
+    // The back end's own is always 1: wide lines are the layer's work
+    LGL_LINE_WIDTH:
+      p[0] := Round(fS.LineWidth);
   else
     p[0] := esGetInteger(pname);
   end;
@@ -1994,6 +2239,7 @@ begin
   fModelViewTop := 0;
   fProjectionTop := 0;
   fMatrixMode := LGL_MODELVIEW;
+  for I := 0 to MODELVIEW_DEPTH - 1 do fModelViewChanged[I] := True;
   fMVPDirty := True;
   SetColor(1, 1, 1, 1);
   fU := 0;
@@ -2018,6 +2264,7 @@ begin
   FillChar(fClip, SizeOf(fClip), 0);
   fAttribTop := 0;
   fKeyDirty := True;
+  fBatchKeyIsKey := False;
 
   fViewX := esGetInteger(LGL_VIEWPORT, 0);
   fViewY := esGetInteger(LGL_VIEWPORT, 1);
@@ -2131,6 +2378,12 @@ end;
 procedure GLLayerSetDry(aDry: Boolean);
 begin
   fDry := aDry;
+end;
+
+
+procedure GLLayerSetTiming(aTiming: Boolean);
+begin
+  fTiming := aTiming;
 end;
 
 

@@ -1,11 +1,12 @@
 // Where the game's time goes in one view of the speed test's saved game (T7 item f): a sampling
 // profile of the game's worker in Chromium, draw calls left out, as self and total time by
-// function (for a module that keeps its functions' names: OPT=0 tools/build.sh web).
+// function (their names are in the site's kmr.symbols; what the optimiser has put into another function
+// counts for that one, unless the module is made with OPT=0 tools/build.sh web).
 //
 // Usage: profile.mjs [scene steps] [seconds] [key] [pattern]
 //   key is pressed first (F6: three times the speed); of functions whose names match the pattern, the
 //   total time is listed too
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { LAUNCH, OUT, engines, load, serve, sleep } from './lib.mjs';
 
 const [steps = 'reveal; view 125 91; zoom 0.1', seconds = '10', key = '', wanted = ''] = process.argv.slice(2);
@@ -42,6 +43,8 @@ await browser.close();
 server.stop();
 await writeFile(`${OUT}/profile.cpuprofile`, JSON.stringify(profile));
 
+const names = new Map((await readFile('/w/site/kmr.symbols', 'utf8').catch(() => '')).split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)]));
+for (const n of profile.nodes) n.callFrame.functionName = n.callFrame.functionName.replace(/^wasm-function\[(\d+)\]$/, (all, i) => names.get(i) ?? all);
 const byId = new Map(profile.nodes.map((n) => [n.id, n]));
 const parent = new Map();
 for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id);

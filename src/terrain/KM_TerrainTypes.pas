@@ -144,11 +144,15 @@ type
 
   TKMTerrainTileBriefArray = array of TKMTerrainTileBrief;
 
+  PKMTerrainTile = ^TKMTerrainTile;
+
   TKMTerrainTileExt = record
     Light: Single; // in values of [-1..1]
     RenderLight: Single;
     RenderHeight: Byte;
   end;
+
+  PKMTerrainTileExt = ^TKMTerrainTileExt;
 
   TKMLand = array [1..MAX_MAP_SIZE, 1..MAX_MAP_SIZE] of TKMTerrainTile;
 

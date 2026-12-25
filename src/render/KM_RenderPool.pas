@@ -24,6 +24,23 @@ type
     SelectionRect: TKMRectF; // Used for selecting units by sprite
   end;
 
+  PKMRenderSprite = ^TKMRenderSprite;
+
+  // What the sprites are sorted by
+  TKMRenderSortItem = record
+    FeetY: Single;
+    Index: Integer;
+  end;
+  TKMRenderSortArray = array of TKMRenderSortItem;
+
+  // A tree, a stone or a plant on the map, as far as it stays the same in all the pictures of a tick
+  TKMRenderObject = record
+    Obj: Word;
+    Step: Cardinal;       // Of its animation
+    LocX, LocY: Double;   // Of the tile, on the ground
+    Feet: TKMPointF;
+  end;
+
   // List of sprites prepared to be rendered
   TKMRenderList = class
   private
@@ -31,11 +48,11 @@ type
     fCount: Word;
     fRenderOrder: array of Word; // Order in which sprites will be drawn ()
     fRenderList: array of TKMRenderSprite;
+    fSortList, fSortAux: TKMRenderSortArray;
 
     fDbgSpritesQueued: Word;
     fDbgSpritesDrawn: Word;
 
-    procedure ClipRenderList;
     procedure SendToRender(aId: Integer);
   public
     constructor Create;
@@ -62,6 +79,11 @@ type
     rPitch,rHeading,rBank: Integer;
     fRenderList: TKMRenderList;
     fRenderTerrain: TKMRenderTerrain;
+
+    fObjects: array of TKMRenderObject;
+    fObjectsCount: Integer;
+    fObjectsOrder: TKMRenderSortArray;  // As they are to be drawn
+    fObjectsUpdate: Cardinal;           // Of which fRenderTerrain.Updates they are
     fRenderDebug: TKMRenderDebug;
 
     fFieldsList: TKMPointTagList;
@@ -98,6 +120,8 @@ type
 
     // Terrain rendering sub-class
     procedure CollectPlans(const aRect: TKMRect);
+    procedure PrepareObjects(aAnimStep: Cardinal);
+    procedure AddObjects;
     procedure CollectTerrainObjects(const aRect: TKMRect; aAnimStep: Cardinal);
     procedure PaintFlagPoint(const aHouseEntrance, aFlagPoint: TKMPoint; aColor: Cardinal; aTexId: Integer; aFirstPass: Boolean;
                              aDoImmediateRender: Boolean = False);
@@ -157,6 +181,7 @@ implementation
 uses
   Classes, SysUtils, Math,
   dglOpenGL,
+  {$IFDEF KMR_GL_LAYER} KM_GLLayer, {$ENDIF}
   KM_Entity,
   KM_RenderAux, KM_RenderGameAux, KM_HandsCollection, KM_Game, KM_GameSettings, KM_Sound,
   KM_AIFields, KM_TerrainPainter, KM_Cursor,
@@ -172,6 +197,23 @@ uses
 const
   DELETE_COLOR = $1616FF;
   INTERP_LEVEL = 8;
+
+
+// One picture of an atlas, upright, from its lower left corner at (aX1, aY1) to (aX2, aY2)
+procedure DrawPicture(const aTex: TKMTexCoords; aX1, aY1, aX2, aY2: Single); inline;
+begin
+  TKMRender.BindTexture(aTex.TexID);
+  {$IFDEF KMR_GL_LAYER}
+  GLLayerSprite(aTex.u1, aTex.v1, aTex.u2, aTex.v2, aX1, aY1, aX2, aY2);
+  {$ELSE}
+  glBegin(GL_QUADS);
+    glTexCoord2f(aTex.u1, aTex.v2); glVertex2f(aX1, aY1);
+    glTexCoord2f(aTex.u2, aTex.v2); glVertex2f(aX2, aY1);
+    glTexCoord2f(aTex.u2, aTex.v1); glVertex2f(aX2, aY2);
+    glTexCoord2f(aTex.u1, aTex.v1); glVertex2f(aX1, aY2);
+  glEnd;
+  {$ENDIF}
+end;
 
 
 { TKMRenderPool }
@@ -476,6 +518,181 @@ begin
 end;
 
 
+// Puts the first aCount items in order. Items with the same FeetY stay in the order they are in, else
+// they would change places from picture to picture (Z fighting)
+procedure SortByFeet(var aItems, aAux: TKMRenderSortArray; aCount: Integer);
+
+  // The items are added row by row of the map, so they come nearly in order. That is why short stretches
+  // are put in order by insertion, and two neighbours that follow each other already are left alone
+  procedure Insertion(aStart, aEnd: Integer);
+  var
+    I, K: Integer;
+    item: TKMRenderSortItem;
+  begin
+    for I := aStart + 1 to aEnd - 1 do
+      if aItems[I].FeetY < aItems[I - 1].FeetY then
+      begin
+        item := aItems[I];
+        K := I;
+        repeat
+          aItems[K] := aItems[K - 1];
+          Dec(K);
+        until (K = aStart) or (aItems[K - 1].FeetY <= item.FeetY);
+        aItems[K] := item;
+      end;
+  end;
+
+  procedure Merge(aStart, aMid, aEnd: Integer);
+  var
+    I, A, B, count: Integer;
+  begin
+    if aItems[aMid - 1].FeetY <= aItems[aMid].FeetY then Exit;
+
+    count := aMid - aStart;
+    Move(aItems[aStart], aAux[0], count * SizeOf(aAux[0]));
+    A := 0;
+    B := aMid;
+    I := aStart;
+    while A < count do
+    begin
+      if (B < aEnd) and (aItems[B].FeetY < aAux[A].FeetY) then
+      begin
+        aItems[I] := aItems[B];
+        Inc(B);
+      end
+      else
+      begin
+        aItems[I] := aAux[A];
+        Inc(A);
+      end;
+      Inc(I);
+    end;
+  end;
+
+const
+  STRETCH = 8;
+var
+  I, width: Integer;
+begin
+  if Length(aAux) < Length(aItems) then
+    SetLength(aAux, Length(aItems));
+  I := 0;
+  while I < aCount do
+  begin
+    Insertion(I, Min(I + STRETCH, aCount));
+    Inc(I, STRETCH);
+  end;
+  width := STRETCH;
+  while width < aCount do
+  begin
+    I := 0;
+    while I + width < aCount do
+    begin
+      Merge(I, I + width, Min(I + 2 * width, aCount));
+      Inc(I, 2 * width);
+    end;
+    width := width * 2;
+  end;
+end;
+
+
+// The objects on the visible tiles, which RenderMapElement would add to the list, in the order they are
+// drawn in. Only their animation goes on between two ticks
+procedure TKMRenderPool.PrepareObjects(aAnimStep: Cardinal);
+var
+  trees: PRXData;
+
+  // aX, aY: of the tile, or the quarter of it the plant stands on
+  procedure Add(aObj: Word; aStep: Cardinal; aX, aY: Single);
+  var
+    id0: Integer;
+  begin
+    if fObjectsCount = Length(fObjects) then
+      SetLength(fObjects, fObjectsCount * 2 + 256);
+    id0 := gMapElements[aObj].Anim.Step[1] + 1;
+    with fObjects[fObjectsCount] do
+    begin
+      Obj := aObj;
+      Step := aStep;
+      LocX := aX;
+      Feet.X := aX + (trees.Pivot[id0].X + trees.Size[id0].X/2) / CELL_SIZE_PX;
+      Feet.Y := aY + (trees.Pivot[id0].Y + trees.Size[id0].Y) / CELL_SIZE_PX;
+      // With the precision these have in RenderMapElement1 and 4, else some would be a pixel away
+      if gMapElements[aObj].WineOrCorn then
+        LocY := aY - gTerrain.RenderHeightAt(Feet.X, Feet.Y)
+      else
+        LocY := Round(aY) - gTerrain.RenderHeightAt(Feet.X, Feet.Y);
+    end;
+    Inc(fObjectsCount);
+  end;
+
+var
+  I, X, Y: Integer;
+  obj: Word;
+  step: Cardinal;
+  aux: TKMRenderSortArray;
+begin
+  trees := @fRXData[rxTrees];
+  fObjectsCount := 0;
+  for I := 0 to fRenderTerrain.Objects.Count - 1 do
+  begin
+    X := fRenderTerrain.Objects.Tiles[I].X;
+    Y := fRenderTerrain.Objects.Tiles[I].Y;
+    obj := gTerrain.Land^[Y, X].Obj;
+    if (obj = OBJ_BLOCK) or not gMapElements[obj].WineOrCorn and (gMapElements[obj].Anim.Count = 0) then Continue;
+
+    step := aAnimStep;
+    if gGameParams.DynamicFOW and (gMySpectator.FogOfWar.CheckTileRevelation(X, Y) <= 128) then
+      step := 0; // Stop animation
+
+    if not gMapElements[obj].WineOrCorn then
+      Add(obj, step, X - 1, Y - 1)
+    else
+    if obj in [54..57] then // As in RenderMapElement and RenderMapElement4
+    begin
+      Add(obj, step    , X - 0.75, Y - 0.6);
+      Add(obj, step + 1, X - 0.25, Y - 0.6);
+    end
+    else
+    begin
+      Add(obj, step    , X - 0.75, Y - 0.75);
+      Add(obj, step + 1, X - 0.25, Y - 0.75);
+      Add(obj, step + 1, X - 0.75, Y - 0.25);
+      Add(obj, step    , X - 0.25, Y - 0.25);
+    end;
+  end;
+
+  if Length(fObjectsOrder) < fObjectsCount then
+    SetLength(fObjectsOrder, Length(fObjects));
+  for I := 0 to fObjectsCount - 1 do
+  begin
+    fObjectsOrder[I].FeetY := fObjects[I].Feet.Y;
+    fObjectsOrder[I].Index := I;
+  end;
+  aux := nil;
+  SortByFeet(fObjectsOrder, aux, fObjectsCount);
+end;
+
+
+procedure TKMRenderPool.AddObjects;
+var
+  I, id: Integer;
+  trees: PRXData;
+begin
+  trees := @fRXData[rxTrees];
+  for I := 0 to fObjectsCount - 1 do
+    with fObjects[fObjectsOrder[I].Index] do
+    begin
+      id := gRes.Interpolation.Tree(Obj, Step, gGameParams.TickFrac, True);
+      if id > 0 then
+        fRenderList.AddSpriteG(rxTrees, id, 0,
+          LocX + trees.Pivot[id].X / CELL_SIZE_PX,
+          LocY + (trees.Pivot[id].Y + trees.Size[id].Y) / CELL_SIZE_PX,
+          Feet.X, Feet.Y);
+    end;
+end;
+
+
 procedure TKMRenderPool.CollectTerrainObjects(const aRect: TKMRect; aAnimStep: Cardinal);
 var
   I, K: Integer;
@@ -486,12 +703,20 @@ begin
     gGame.MapEditor.Paint(plObjects, aRect);
 
   with gTerrain do
-    for I := aRect.Top to aRect.Bottom do
-      for K := aRect.Left to aRect.Right do
-      begin
-        if (Land^[I, K].Obj <> OBJ_NONE) then
-          RenderMapElement(Land^[I, K].Obj, AnimStep, K, I);
-      end;
+    if fRenderTerrain.KnowsTiles then
+    begin
+      if fObjectsUpdate <> fRenderTerrain.Updates then
+        PrepareObjects(AnimStep);
+      fObjectsUpdate := fRenderTerrain.Updates;
+      AddObjects;
+    end
+    else
+      for I := aRect.Top to aRect.Bottom do
+        for K := aRect.Left to aRect.Right do
+        begin
+          if (Land^[I, K].Obj <> OBJ_NONE) then
+            RenderMapElement(Land^[I, K].Obj, AnimStep, K, I);
+        end;
 
   // Falling trees are in a separate list
   with gTerrain do
@@ -632,7 +857,7 @@ end;
 procedure TKMRenderPool.RenderMapElement4(aIndex: Word; aAnimStep: Cardinal; aLocX, aLocY: Integer; aIsDouble: Boolean; aDoImmediateRender: Boolean = False;
   aDeleting: Boolean = False);
 var
-  R: TRXData;
+  R: PRXData;
 
   procedure AddSpriteBy(aAnimStep: Integer; aLocSubX, aLocSubY: Single);
   var
@@ -664,7 +889,7 @@ begin
       aAnimStep := 0;
   end;
 
-  R := fRXData[rxTrees];
+  R := @fRXData[rxTrees];
   if aIsDouble then
   begin
     AddSpriteBy(aAnimStep  , aLocX - 0.75, aLocY - 0.6);
@@ -684,9 +909,9 @@ end;
 procedure TKMRenderPool.AddAlert(const aLoc: TKMPointF; aId: Integer; aFlagColor: TColor4);
 var
   cornerX, cornerY: Single;
-  R: TRXData;
+  R: PRXData;
 begin
-  R := fRXData[rxGui];
+  R := @fRXData[rxGui];
 
   cornerX := aLoc.X + R.Pivot[aId].X / CELL_SIZE_PX;
   cornerY := gTerrain.RenderFlatToHeight(aLoc).Y + R.Pivot[aId].Y / CELL_SIZE_PX;
@@ -700,9 +925,9 @@ procedure TKMRenderPool.AddHouseTablet(aHouse: TKMHouseType; const aLoc: TKMPoin
 var
   Id: Integer;
   cornerX, cornerY, gX, gY: Single;
-  R: TRXData;
+  R: PRXData;
 begin
-  R := fRXData[rxGui];
+  R := @fRXData[rxGui];
   Id := gRes.Houses[aHouse].TabletIcon;
 
   gX := aLoc.X + (R.Pivot[Id].X + R.Size[Id].X / 2) / CELL_SIZE_PX - 0.5;
@@ -716,12 +941,12 @@ end;
 // Render house build supply
 procedure TKMRenderPool.AddHouseBuildSupply(aHouse: TKMHouseType; const aLoc: TKMPoint; aWood, aStone: Byte);
 var
-  rx: TRXData;
+  rx: PRXData;
   id: Integer;
   houseBuildSupply: TKMHouseBuildSupply;
   cornerX, cornerY: Single;
 begin
-  rx := fRXData[rxHouses];
+  rx := @fRXData[rxHouses];
   houseBuildSupply := gRes.Houses[aHouse].BuildSupply;
 
   if aWood <> 0 then
@@ -761,7 +986,7 @@ end;
 procedure TKMRenderPool.AddHouse(aHouse: TKMHouseType; const aLoc: TKMPoint; aWoodStep, aStoneStep, aSnowStep: Single;
                                aDoImmediateRender: Boolean = False; aDoHighlight: Boolean = False; aHighlightColor: TColor4 = 0);
 var
-  rxData: TRXData;
+  rxData: PRXData;
   picWood, picStone, picSnow: Integer;
   groundWood, groundStone, gX, gY: Single;
 
@@ -780,7 +1005,7 @@ begin
   // We cannot skip when WoodStep = 0 because building supply is rendered as a child.
   // Instead RenderSpriteAlphaTest will skip rendering when WoodStep = 0
 
-  rxData := fRXData[rxHouses];
+  rxData := @fRXData[rxHouses];
 
   picWood := gRes.Houses[aHouse].WoodPic + 1;
   picStone := gRes.Houses[aHouse].StonePic + 1;
@@ -831,7 +1056,7 @@ var
   id: Cardinal;
   AT: TKMHouseActionType;
   A: TKMAnimLoop;
-  rxData: TRXData;
+  rxData: PRXData;
   cornerX, cornerY: Single;
 const
   //These house actions should animate smoothly and continuously, regardless of AnimStep
@@ -843,7 +1068,7 @@ const
 begin
   if aActSet = [] then Exit;
 
-  rxData := fRXData[rxHouses];
+  rxData := @fRXData[rxHouses];
 
   //See if action is in set and render it
   for AT := Low(TKMHouseActionType) to High(TKMHouseActionType) do
@@ -880,7 +1105,7 @@ procedure TKMRenderPool.AddHouseSupply(aHouse: TKMHouseType; const aLoc: TKMPoin
                                      aDoImmediateRender: Boolean = False; aDoHighlight: Boolean = False; aHighlightColor: TColor4 = 0);
 var
   id, I, K, I2, count: Integer;
-  rxData: TRXData;
+  rxData: PRXData;
 
   procedure AddHouseSupplySprite(aId: Integer);
   var
@@ -899,7 +1124,7 @@ var
   end;
 
 begin
-  rxData := fRXData[rxHouses];
+  rxData := @fRXData[rxHouses];
 
   for I := 1 to 4 do
   if R1[I - 1] > 0 then
@@ -954,7 +1179,7 @@ procedure TKMRenderPool.AddHouseMarketSupply(const aLoc: TKMPoint; aResType: TKM
 var
   I, id: Integer;
   cornerX, cornerY: Single;
-  rxData: TRXData;
+  rxData: PRXData;
 begin
   if aResType = wtHorse then // Horses are a beast, BeastId is the count, age is 1
     for I := 1 to Min(aResCount, MARKET_WARES[aResType].Count) do // Render each beast
@@ -965,7 +1190,7 @@ begin
     id := (MARKET_WARES[aResType].TexStart-1) + Min(aResCount, MARKET_WARES[aResType].Count);
     if id = 0 then Exit;
 
-    rxData := fRXData[rxHouses];
+    rxData := @fRXData[rxHouses];
     cornerX := aLoc.X + (rxData.Pivot[id].X + MARKET_WARES_OFF_X) / CELL_SIZE_PX - 1;
     cornerY := aLoc.Y + (rxData.Pivot[id].Y + MARKET_WARES_OFF_Y + rxData.Size[id].Y) / CELL_SIZE_PX - 1
                      - gTerrain.LandExt^[aLoc.Y+1,aLoc.X].RenderHeight / CELL_HEIGHT_DIV;
@@ -978,10 +1203,10 @@ procedure TKMRenderPool.AddHouseStableBeasts(aHouse: TKMHouseType; const aLoc: T
 var
   cornerX, cornerY: Single;
   id: Integer;
-  rxData: TRXData;
+  rxData: PRXData;
   A: TKMAnimLoop;
 begin
-  rxData := fRXData[aRX];
+  rxData := @fRXData[aRX];
 
   A := gRes.Houses.BeastAnim[aHouse,aBeastId,aBeastAge];
 
@@ -999,7 +1224,7 @@ procedure TKMRenderPool.AddProjectile(aProj: TKMProjectileType; const aRenderPos
 var
   FOW: Byte;
   id: Integer;
-  rxData: TRXData;
+  rxData: PRXData;
   cornerX, cornerY: Single;
   ground: Single;
 begin
@@ -1021,7 +1246,7 @@ begin
     id := 1; // Nothing?
   end;
 
-  rxData := fRXData[rxUnits];
+  rxData := @fRXData[rxUnits];
 
   cornerX := rxData.Pivot[id].X / CELL_SIZE_PX - 1;
   cornerY := (rxData.Pivot[id].Y + rxData.Size[id].Y) / CELL_SIZE_PX - 1;
@@ -1043,12 +1268,12 @@ procedure TKMRenderPool.AddUnit(aUnit: TKMUnitType; aUID: Integer; aAct: TKMUnit
 var
   cornerX, cornerY, ground: Single;
   id, id0: Integer;
-  R: TRXData;
+  R: PRXData;
 begin
   id := gRes.Interpolation.UnitAction(aUnit, aAct, aDir, StepId, StepFrac);
   id0 := gRes.Interpolation.UnitAction(aUnit, aAct, aDir, UNIT_STILL_FRAMES[aDir], 0.0);
   if id <= 0 then Exit;
-  R := fRXData[rxUnits];
+  R := @fRXData[rxUnits];
 
   cornerX := pX + R.Pivot[id].X / CELL_SIZE_PX;
   cornerY := gTerrain.RenderFlatToHeight(pX, pY) + (R.Pivot[id].Y + R.Size[id].Y) / CELL_SIZE_PX;
@@ -1075,11 +1300,11 @@ procedure TKMRenderPool.AddHouseEater(const aLoc: TKMPoint; aUnit: TKMUnitType; 
 var
   cornerX, cornerY: Single;
   id: Integer;
-  R: TRXData;
+  R: PRXData;
 begin
   id := gRes.Interpolation.UnitAction(aUnit, aAct, aDir, aStepId, gGameParams.TickFrac);
   if id <= 0 then Exit;
-  R := fRXData[rxUnits];
+  R := @fRXData[rxUnits];
 
   // Eaters need to interpolate land height the same as the inn otherwise they are rendered at the wrong place
   cornerX := aLoc.X + aOffX + R.Pivot[id].X / CELL_SIZE_PX - 1;
@@ -1095,13 +1320,13 @@ var
   cornerX, cornerY: Single;
   id: Integer;
   A: TKMAnimLoop;
-  R: TRXData;
+  R: PRXData;
 begin
   A := gRes.Units.SerfCarry[aCarry, aDir];
   id := gRes.Interpolation.SerfCarry(aCarry, aDir, aStepId, aStepFrac);
 
   if id <= 0 then Exit;
-  R := fRXData[rxUnits];
+  R := @fRXData[rxUnits];
 
   cornerX := pX + (R.Pivot[id].X + A.MoveX) / CELL_SIZE_PX;
   cornerY := gTerrain.RenderFlatToHeight(pX, pY) + (R.Pivot[id].Y + R.Size[id].Y + A.MoveY) / CELL_SIZE_PX;
@@ -1114,12 +1339,12 @@ procedure TKMRenderPool.AddUnitThought(aUnit: TKMUnitType; aAct: TKMUnitActionTy
                                      Thought: TKMUnitThought; pX,pY: Single);
 var
   cornerX, cornerY, ground: Single;
-  R: TRXData;
+  R: PRXData;
   A: TKMAnimLoop;
   id, id0: Integer;
 begin
   if Thought = thNone then Exit;
-  R := fRXData[rxUnits];
+  R := @fRXData[rxUnits];
 
   // Unit position
   A := gRes.Units[aUnit].UnitAnim[aAct, aDir];
@@ -1154,12 +1379,12 @@ const
     ( 0, 28, 30, 30, 26, 25, 24, 25, 27),  // gtRanged
     ( 0,  4, 16, 16,  4,  5,  2,  3,  4)); // gtMounted
 var
-  R: TRXData;
+  R: PRXData;
   A: TKMAnimLoop;
   id0, idFlag: Integer;
   flagX, flagY, ground: Single;
 begin
-  R := fRXData[rxUnits];
+  R := @fRXData[rxUnits];
 
   // Unit position
   A := gRes.Units[aUnit].UnitAnim[aAct, aDir];
@@ -1197,7 +1422,7 @@ procedure TKMRenderPool.RenderSprite(aRX: TRXType; aId: Integer; aX, aY: Single;
   aHighlightColor: TColor4 = 0; aForced: Boolean = False);
 var
   tX, tY: Integer;
-  rX, rY: Single;
+  rX, rY, rX2, rY2: Single;
 begin
   tX := EnsureRange(Round(aX), 1, gTerrain.MapX);
   tY := EnsureRange(Round(aY), 1, gTerrain.MapY);
@@ -1210,32 +1435,22 @@ begin
 
   with gGFXData[aRX, aId] do
   begin
+    rX2 := rX+pxWidth/CELL_SIZE_PX;
+    rY2 := rY-pxHeight/CELL_SIZE_PX;
+
     // FOW is rendered over the top so no need to make sprites black anymore
-    glColor4ub(255, 255, 255, 255);
-
-    TKMRender.BindTexture(Tex.TexID);
     if aDoHighlight then
-      glColor3ub(aHighlightColor and $FF, aHighlightColor shr 8 and $FF, aHighlightColor shr 16 and $FF);
-    glBegin(GL_QUADS);
-      glTexCoord2f(Tex.u1, Tex.v2); glVertex2f(rX                     , rY                      );
-      glTexCoord2f(Tex.u2, Tex.v2); glVertex2f(rX+pxWidth/CELL_SIZE_PX, rY                      );
-      glTexCoord2f(Tex.u2, Tex.v1); glVertex2f(rX+pxWidth/CELL_SIZE_PX, rY-pxHeight/CELL_SIZE_PX);
-      glTexCoord2f(Tex.u1, Tex.v1); glVertex2f(rX                     , rY-pxHeight/CELL_SIZE_PX);
-    glEnd;
-  end;
+      glColor3ub(aHighlightColor and $FF, aHighlightColor shr 8 and $FF, aHighlightColor shr 16 and $FF)
+    else
+      glColor4ub(255, 255, 255, 255);
+    DrawPicture(Tex, rX, rY, rX2, rY2);
 
-  if gGFXData[aRX, aId].Alt.TexID <> 0 then
-    with gGFXData[aRX, aId] do
+    if Alt.TexID <> 0 then
     begin
       glColor4ubv(@aColor);
-      TKMRender.BindTexture(Alt.TexID);
-      glBegin(GL_QUADS);
-        glTexCoord2f(Alt.u1, Alt.v2); glVertex2f(rX                     , rY                      );
-        glTexCoord2f(Alt.u2, Alt.v2); glVertex2f(rX+pxWidth/CELL_SIZE_PX, rY                      );
-        glTexCoord2f(Alt.u2, Alt.v1); glVertex2f(rX+pxWidth/CELL_SIZE_PX, rY-pxHeight/CELL_SIZE_PX);
-        glTexCoord2f(Alt.u1, Alt.v1); glVertex2f(rX                     , rY-pxHeight/CELL_SIZE_PX);
-      glEnd;
+      DrawPicture(Alt, rX, rY, rX2, rY2);
     end;
+  end;
 end;
 
 
@@ -1978,112 +2193,29 @@ begin
 end;
 
 
-procedure TKMRenderList.ClipRenderList;
+// Sort all items in list from top-right to bottom-left. Children stay with their parents
+procedure TKMRenderList.SortRenderList;
 var
-  I, J: Integer;
+  I, count: Integer;
 begin
-  SetLength(fRenderOrder, fCount);
-  J := 0;
+  if Length(fSortList) < fCount then
+    SetLength(fSortList, Length(fRenderList));
+
+  count := 0;
   for I := 0 to fCount - 1 do
     if fRenderList[I].NewInst then
     begin
-      fRenderOrder[J] := I;
-      Inc(J);
+      fSortList[count].FeetY := fRenderList[I].Feet.Y;
+      fSortList[count].Index := I;
+      Inc(count);
     end;
-  SetLength(fRenderOrder, J);
-end;
 
+  SortByFeet(fSortList, fSortAux, count);
 
-// Sort all items in list from top-right to bottom-left
-procedure TKMRenderList.SortRenderList;
-var
-  renderOrderAux: array of Word;
-
-  procedure DoQuickSort(aLo, aHi: Integer);
-  var
-    lo, hi: Integer;
-    mid: Single;
-  begin
-    lo := aLo;
-    hi := aHi;
-    mid := fRenderList[fRenderOrder[(lo + hi) div 2]].Feet.Y;
-    repeat
-      while fRenderList[fRenderOrder[lo]].Feet.Y < mid do Inc(lo);
-      while fRenderList[fRenderOrder[hi]].Feet.Y > mid do Dec(hi);
-      if lo <= hi then
-      begin
-        SwapInt(fRenderOrder[lo], fRenderOrder[hi]);
-        Inc(lo);
-        Dec(hi);
-      end;
-    until lo > hi;
-    if hi > aLo then DoQuickSort(aLo, hi);
-    if lo < aHi then DoQuickSort(lo, aHi);
-  end;
-
-  procedure Merge(aStart, aMid, aEnd: Integer);
-  var
-    I, A, B: Integer;
-  begin
-    A := aStart;
-    B := aMid;
-    for I := aStart to aEnd - 1 do
-      if (A < aMid) and ((B >= aEnd)
-      or (fRenderList[renderOrderAux[A]].Feet.Y <= fRenderList[renderOrderAux[B]].Feet.Y)) then
-      begin
-        fRenderOrder[I] := renderOrderAux[A];
-        Inc(A);
-      end else
-      begin
-        fRenderOrder[I] := renderOrderAux[B];
-        Inc(B);
-      end;
-  end;
-
-  // The same as Merge, but RenderOrder and RenderOrderAux are switched
-  procedure MergeAux(aStart, aMid, aEnd: Integer);
-  var
-    I, A, B: Integer;
-  begin
-    A := aStart;
-    B := aMid;
-    for I := aStart to aEnd-1 do
-      if (A < aMid) and ((B >= aEnd)
-      or (fRenderList[fRenderOrder[A]].Feet.Y <= fRenderList[fRenderOrder[B]].Feet.Y)) then
-      begin
-        renderOrderAux[I] := fRenderOrder[A];
-        Inc(A);
-      end else begin
-        renderOrderAux[I] := fRenderOrder[B];
-        Inc(B);
-      end;
-  end;
-
-  // aUseAux tells us which array to store results in, it should flip each recurse
-  procedure DoMergeSort(aStart, aEnd: Integer; aUseAux: Boolean);
-  var
-    mid: Integer;
-  begin
-    if aEnd - aStart < 2 then Exit;
-    mid := (aStart + aEnd) div 2;
-    DoMergeSort(aStart, mid, not aUseAux);
-    DoMergeSort(mid, aEnd, not aUseAux);
-    if aUseAux then
-      MergeAux(aStart, mid, aEnd)
-    else
-      Merge(aStart, mid, aEnd);
-  end;
-
-begin
-  ClipRenderList;
-  if fCount > 0 then
-  begin
-    SetLength(renderOrderAux, Length(fRenderOrder));
-    Move(fRenderOrder[0], renderOrderAux[0], Length(fRenderOrder)*SizeOf(fRenderOrder[0]));
-    // Quicksort is unstable which causes Z fighting, so we use mergesort
-    DoMergeSort(0, Length(fRenderOrder), False);
-    // DoQuickSort(0, Length(RenderOrder) - 1);
-  end;
+  if Length(fRenderOrder) <> count then
+    SetLength(fRenderOrder, count);
+  for I := 0 to count - 1 do
+    fRenderOrder[I] := fSortList[I].Index;
 end;
 
 
@@ -2094,21 +2226,25 @@ const
 var
   hAdd, imH, hTop: Single;
   snsTop, snsBottom: Integer;
+  sprite: PKMRenderSprite;
 begin
   if fCount >= Length(fRenderList) then
     SetLength(fRenderList, fCount + 256); // Book some space
 
-  fRenderList[fCount].Loc        := KMPointF(pX, pY); // Position of sprite, floating-point
-  fRenderList[fCount].Feet       := KMPointF(gX, gY); // Ground position of sprite for Z-sorting
-  fRenderList[fCount].RX         := aRX;             // RX library
-  fRenderList[fCount].Id         := aId;             // Texture Id
-  fRenderList[fCount].UID        := aUID;            // Object Id
-  fRenderList[fCount].NewInst    := True;            // Is this a new item (can be occluded), or a child one (always on top of it's parent)
-  fRenderList[fCount].TeamColor  := aTeam;           // Team Id (determines color)
-  fRenderList[fCount].AlphaStep  := aAlphaStep;      // Alpha step for wip buildings
+  sprite := @fRenderList[fCount];
+  sprite.Loc.X      := pX;              // Position of sprite, floating-point
+  sprite.Loc.Y      := pY;
+  sprite.Feet.X     := gX;              // Ground position of sprite for Z-sorting
+  sprite.Feet.Y     := gY;
+  sprite.RX         := aRX;             // RX library
+  sprite.Id         := aId;             // Texture Id
+  sprite.UID        := aUID;            // Object Id
+  sprite.NewInst    := True;            // Is this a new item (can be occluded), or a child one (always on top of it's parent)
+  sprite.TeamColor  := aTeam;           // Team Id (determines color)
+  sprite.AlphaStep  := aAlphaStep;      // Alpha step for wip buildings
 
   if aUID > 0 then
-    with fRenderList[fCount].SelectionRect do
+    with sprite.SelectionRect do
     begin
       snsTop    := fUnitsRXData.SizeNoShadow[aId].Top;
       snsBottom := fUnitsRXData.SizeNoShadow[aId].Bottom;
@@ -2150,14 +2286,13 @@ end;
 
 procedure TKMRenderList.SendToRender(aId: Integer);
 var
-  sp1, sp2: TKMRenderSprite;
-  sp2Exists: Boolean;
+  sp1, sp2: PKMRenderSprite;
 begin
   // Shortcuts to Sprites info
-  sp1 := fRenderList[aId];
-  sp2Exists := (aId + 1 < fCount);
-  if sp2Exists then
-    sp2 := fRenderList[aId + 1];
+  sp1 := @fRenderList[aId];
+  sp2 := nil;
+  if aId + 1 < fCount then
+    sp2 := @fRenderList[aId + 1];
 
   if sp1.AlphaStep = -1 then
     gRenderPool.RenderSprite(sp1.RX, sp1.Id, sp1.Loc.X, sp1.Loc.Y, sp1.TeamColor)
@@ -2167,7 +2302,7 @@ begin
     // Wooden part where it is occluded (so that smooth shadows dont overlay)
 
     // Check if next comes our child, Stone layer
-    if sp2Exists and not sp2.NewInst and (sp2.AlphaStep > 0) then
+    if (sp2 <> nil) and not sp2.NewInst and (sp2.AlphaStep > 0) then
       gRenderPool.RenderSpriteAlphaTest(sp1.RX, sp1.Id, sp1.AlphaStep, sp1.Loc.X, sp1.Loc.Y,
                                                 sp2.Id, sp2.AlphaStep, sp2.Loc.X, sp2.Loc.Y)
     else

@@ -152,10 +152,10 @@ end;
 
 function TKMResInterpolation.Tree(aObject, aStep: Integer; aStepFrac: Single; aLoop: Boolean): Integer;
 var
-  A: TKMAnimLoop;
+  A: ^TKMAnimLoop;
   step, subStep: Integer;
 begin
-  A := gMapElements[aObject].Anim;
+  A := @gMapElements[aObject].Anim;
 
   step := aStep mod Byte(A.Count) + 1;
 
