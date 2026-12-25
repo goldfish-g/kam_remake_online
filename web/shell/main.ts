@@ -432,6 +432,7 @@ async function writeClipboard(text: string): Promise<void> {
 }
 
 worker.onmessage = (ev: MessageEvent) => {
+  clearTimeout(silent);
   const m = ev.data;
   switch (m.type) {
     case 'status': status.textContent = m.text; break;
@@ -439,6 +440,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'waiting': showWaiting(m.name, m.size); break;
     case 'started':
       started = true;
+      sessionStorage.removeItem('kmr-again');
       status.remove();
       canvas.focus();
       void bench();
@@ -489,6 +491,12 @@ worker.onmessage = (ev: MessageEvent) => {
       break;
   }
 };
+
+// The worker's files may fail to load as well: an error without a message (all others come from the worker
+// itself), or no word from it at all
+const again = () => (globalThis as any).again();
+const silent = setTimeout(again, 8000);
+worker.onerror = (e) => { if (!started && !e.message) again(); };
 
 await count();
 const offscreen = canvas.transferControlToOffscreen();

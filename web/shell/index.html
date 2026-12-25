@@ -49,6 +49,19 @@
 <div id="touch-bar"></div>
 <div id="coming"></div>
 <div id="waiting"></div>
-<script type="module" src="main.js"></script>
+<script>
+  // Firefox now and then fails to load one of the page's or the worker's files right after a running game
+  // was left, and nothing starts. That passes within seconds: the page tries again by itself, three times
+  // and a little later each time, before it says so (main.ts clears the count)
+  function again() {
+    const tries = Number(sessionStorage.getItem('kmr-again') ?? 0);
+    sessionStorage.setItem('kmr-again', tries + 1);
+    if (tries < 3) return setTimeout(() => location.reload(), 1000 * tries);
+    sessionStorage.removeItem('kmr-again');
+    document.getElementById('status').textContent = '';
+    document.getElementById('notices').innerHTML = '<div class="notice notice-2">The game could not be loaded.<button onclick="location.reload()">Reload</button></div>';
+  }
+</script>
+<script type="module" src="main.js" onerror="again()"></script>
 </body>
 </html>
