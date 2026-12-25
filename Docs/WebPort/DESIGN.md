@@ -462,6 +462,7 @@ As built. P5.6 made five packs of these groups, and the menu waited for all of t
 - **Why so many.** An update brings only the packs that changed: one text 1.2 MB, one map 2.1 MB, list included. With five packs it was 20 MB for either.
 - `.tiles` files, which map scripts load (`src/scripting/KM_ScriptingActions.pas:4021`), are on-demand like other non-mission files.
 - No `.mi` files are generated at pack time. The game writes the 264 `.mi` files itself (151 KB), and they are kept from then on (6.3). It can do so only when all maps are here, which the page tells it (`kmr_files_ready`). In the browser it then looks through them for 4 ms of each of the menu's frames (`TKMMain.CacheMaps`); all at once, the menu stood still for two seconds.
+- **The packs that come while the game runs have a thread of their own** (`web/worker/download.ts`, `download-worker.ts`; 2026-12-25). It fetches, unpacks and checks them, and the game's thread gets pieces of half a megabyte and, at the end, a blob to store. Before, the game's thread did all that, and browsers hand over what has arrived before they ask for the next picture: on a first visit over 50 Mbit/s, eight waits of 55 to 89 ms in the first 15 seconds of a mission. Now there is one at most.
 - First visit: 9.3 MB until the menu, without music (packs 6.65 MB, module 2.1 MB, manifest 0.45 MB), then 62.3 MB while the game runs. With brotli 8.0 and 53 MB.
 
 ### 7.3 Sources

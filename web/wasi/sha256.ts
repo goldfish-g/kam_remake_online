@@ -18,11 +18,7 @@ const K = new Uint32Array([
 
 /** The SHA-256 of `data`, as 64 lower-case hex digits. */
 export function sha256(data: Uint8Array): string {
-  const run = hashing(data);
-  for (;;) {
-    const { done, value } = run.next();
-    if (done) return value;
-  }
+  return new Sha256().update(data).digest();
 }
 
 /** The same without holding this thread up: by the browser itself where it offers that, or in pieces. */
@@ -32,24 +28,69 @@ export async function sha256Gently(data: Uint8Array): Promise<string> {
     const digest = new Uint8Array(await subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>));
     return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  const run = hashing(data);
-  for (;;) {
-    const { done, value } = run.next();
-    if (done) return value;
-    await new Promise((ok) => { setTimeout(ok, 0); });
+  const hash = new Sha256();
+  for (let at = 0; at < data.length; at += PIECE) {
+    if (at > 0) await new Promise((ok) => { setTimeout(ok, 0); });
+    hash.update(data.subarray(at, at + PIECE));
   }
+  return hash.digest();
 }
 
 /** Bytes between two pauses: about 2 ms of work. */
 const PIECE = 256 * 1024;
 
-function* hashing(data: Uint8Array): Generator<undefined, string> {
-  const h = new Uint32Array([
+/** The same for data that comes bit by bit. */
+export class Sha256 {
+  private h = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]);
-  const w = new Uint32Array(64);
+  private w = new Uint32Array(64);
+  private rest = new Uint8Array(64); // what does not fill a block yet
+  private size = 0;
 
-  const block = (bytes: Uint8Array, at: number): void => {
+  copy(): Sha256 {
+    const c = new Sha256();
+    c.h.set(this.h);
+    c.rest.set(this.rest);
+    c.size = this.size;
+    return c;
+  }
+
+  update(data: Uint8Array): this {
+    const had = this.size % 64;
+    this.size += data.length;
+    let at = 0;
+    if (had > 0) {
+      at = Math.min(64 - had, data.length);
+      this.rest.set(data.subarray(0, at), had);
+      if (had + at < 64) return this;
+      this.block(this.rest, 0);
+    }
+    for (; at + 64 <= data.length; at += 64) this.block(data, at);
+    this.rest.set(data.subarray(at));
+    return this;
+  }
+
+  /** Of everything so far. Nothing can be added afterwards. */
+  digest(): string {
+    // The rest, the 0x80 marker and the length in bits, in one or two blocks
+    const had = this.size % 64;
+    const tail = new Uint8Array(had < 56 ? 64 : 128);
+    tail.set(this.rest.subarray(0, had));
+    tail[had] = 0x80;
+    const bits = this.size * 8;
+    const dv = new DataView(tail.buffer);
+    dv.setUint32(tail.length - 8, Math.floor(bits / 0x1_0000_0000));
+    dv.setUint32(tail.length - 4, bits >>> 0);
+    for (let at = 0; at < tail.length; at += 64) this.block(tail, at);
+
+    let hex = '';
+    for (const v of this.h) hex += v.toString(16).padStart(8, '0');
+    return hex;
+  }
+
+  private block(bytes: Uint8Array, at: number): void {
+    const { h, w } = this;
     for (let i = 0; i < 16; i++) {
       const j = at + i * 4;
       w[i] = (bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3];
@@ -71,24 +112,5 @@ function* hashing(data: Uint8Array): Generator<undefined, string> {
       H = G; G = F; F = E; E = (D + t1) | 0; D = C; C = B; B = A; A = (t1 + t2) | 0;
     }
     h[0] += A; h[1] += B; h[2] += C; h[3] += D; h[4] += E; h[5] += F; h[6] += G; h[7] += H;
-  };
-
-  const whole = data.length - (data.length % 64);
-  for (let at = 0; at < whole; at += 64) {
-    if (at > 0 && at % PIECE === 0) yield;
-    block(data, at);
   }
-  // The rest, the 0x80 marker and the length in bits, in one or two blocks
-  const tail = new Uint8Array(data.length % 64 < 56 ? 64 : 128);
-  tail.set(data.subarray(whole));
-  tail[data.length % 64] = 0x80;
-  const bits = data.length * 8;
-  const dv = new DataView(tail.buffer);
-  dv.setUint32(tail.length - 8, Math.floor(bits / 0x1_0000_0000));
-  dv.setUint32(tail.length - 4, bits >>> 0);
-  for (let at = 0; at < tail.length; at += 64) block(tail, at);
-
-  let hex = '';
-  for (const v of h) hex += v.toString(16).padStart(8, '0');
-  return hex;
 }

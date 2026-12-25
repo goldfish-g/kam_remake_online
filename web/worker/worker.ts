@@ -13,6 +13,7 @@ import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
 import { Need, NextStep, Slots } from './ahead.ts';
+import { beside } from './download.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
 import type { LaterPacks } from './later.ts';
 import type { ManifestPack } from '../tools/pack.ts';
@@ -639,6 +640,7 @@ async function start(m: StartMessage): Promise<void> {
   const mine = m.own === undefined ? undefined : await fromPlayer(cache, m.own === 'again');
   if (mine) mark('own files');
   let later: LaterPacks | undefined;
+  const get = beside();
   let toldAt = -Infinity;
   let shown = -1;
   const fetchNow = lazyFetcher(mine ? undefined : SITE, cache, syncGet, report, syncRead, () => later);
@@ -654,7 +656,7 @@ async function start(m: StartMessage): Promise<void> {
     // The speed test has everything here before it measures
     all: m.stats?.bench,
     host: {
-      now: syncGet, report,
+      now: syncGet, report, fetch: get,
       progress: (here, of) => {
         const percent = Math.floor((100 * here) / of);
         if (percent !== shown) post('later', { percent });
@@ -731,9 +733,10 @@ async function start(m: StartMessage): Promise<void> {
   post('started');
   schedule();
   const from = performance.now();
-  const coming = later.left;
+  const more = later.left;
   void later.run().then(() => {
-    if (coming > 0) console.log(`[assets] ${coming} more packs came in ${((performance.now() - from) / 1000).toFixed(1)} s`);
+    get.close();
+    if (more > 0) console.log(`[assets] ${more} more packs came in ${((performance.now() - from) / 1000).toFixed(1)} s`);
     // Now the game may look through all maps
     if (running) game?.kmr_files_ready();
   });

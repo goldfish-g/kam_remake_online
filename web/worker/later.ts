@@ -14,6 +14,7 @@
 import type { OnDemand } from '../wasi/vfs.ts';
 import type { ManifestPack } from '../tools/pack.ts';
 import type { AssetCache } from './assets.ts';
+import type { Get } from './download.ts';
 import { sha256, sha256Gently } from '../wasi/sha256.ts';
 
 /** The bytes of a file from `from` up to `end`, without that one. */
@@ -28,7 +29,7 @@ export interface LaterHost {
   /** The game has asked for a file of this pack, and it cannot be had. */
   failed?(pack: ManifestPack): void;
   report?(text: string): void;
-  fetch?: typeof fetch;
+  fetch?: Get;
   /** Fetches at once, holding this thread up; undefined when it fails. Of a part asked for, the server
    *  may give the whole all the same. */
   now(url: string, part?: Part, size?: number): Uint8Array | undefined;
@@ -96,9 +97,8 @@ export class LaterPacks {
   private url(pack: ManifestPack): URL { return new URL(`assets/${pack.sha256}`, this.site); }
 
   // Its files can be read from now on. Once the browser has stored it, they are read from there
-  private async arrived({ pack, files }: Waiting, data: Uint8Array): Promise<void> {
+  private async arrived({ pack, files }: Waiting, data: Uint8Array, blob = new Blob([data as Uint8Array<ArrayBuffer>])): Promise<void> {
     this.list.delete(pack.sha256);
-    const blob = new Blob([data as Uint8Array<ArrayBuffer>]); // a copy
     if (data.buffer.byteLength > (this.spare?.byteLength ?? 0)) this.spare = data.buffer as ArrayBuffer;
     placeIn(pack, blob, files);
     if (pack.later !== 'asked') this.host.progress?.(this.here += sentSize(pack), this.total);
@@ -164,7 +164,7 @@ export class LaterPacks {
 
   /** Fetches one after another until none is left. Without a connection it tries again, less and less often. */
   async run(): Promise<void> {
-    const get = this.host.fetch ?? fetch;
+    const get = this.host.fetch ?? (fetch as Get);
     const sleep = this.host.sleep ?? ((ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); }));
     let failures = 0;
     for (let w = this.next; w; w = this.next) {
@@ -190,7 +190,7 @@ export class LaterPacks {
         for (;;) {
           const { done, value } = await reader.read();
           if (abort.signal.aborted) throw new Error('called off');
-          if (done) break;
+          if (done || !value) break;
           if (w.arrived + value.length > end) {
             w.arrived = 0;
             throw new Error('it is larger than it should be');
@@ -205,13 +205,14 @@ export class LaterPacks {
           continue;
         }
         // The game is running on this thread: its pictures must not wait for the check
-        if ((await sha256Gently(data)) !== pack.sha256) {
+        const whole = r.whole?.();
+        if ((whole?.sha256 ?? await sha256Gently(data)) !== pack.sha256) {
           w.arrived = 0;
           w.faults++;
           throw new Error('it arrived damaged');
         }
         // The game may have fetched it itself while this was waiting
-        if (this.list.has(pack.sha256)) await this.arrived(w, data);
+        if (this.list.has(pack.sha256)) await this.arrived(w, data, whole?.blob);
         failures = 0;
       } catch (e) {
         if (abort.signal.aborted) continue;
