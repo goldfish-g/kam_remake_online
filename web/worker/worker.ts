@@ -18,7 +18,7 @@ import type { ManifestPack } from '../tools/pack.ts';
 import { keptForOwn, ownFiles } from './own.ts';
 import type { AssetCache } from './assets.ts';
 import type { Chosen, OwnFiles, OwnHost } from './own.ts';
-import { count, examine, exportAll, exportOne, folderNumber, store } from './transfer.ts';
+import { examine, exportAll, exportOne, folderNumber, store } from './transfer.ts';
 import type { Choice, Item, Offered } from './transfer.ts';
 
 interface GameExports {
@@ -41,7 +41,7 @@ interface GameExports {
   kmr_dialog_result(dialog: number, answer: number): void;
   kmr_fullscreen(active: number): void;
   kmr_music_ended(stream: number): void;
-  kmr_files_imported(folder: number, ptr: number, len: number): void;
+  kmr_files_imported(folder: number, ptr: number, len: number): number;
   kmr_files_ready(): void;
   kmr_scene(ptr: number, len: number): number;
   kmr_alloc(size: number): number;
@@ -125,7 +125,7 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
   } catch (e) {
     store = new MemoryStore();
     records = [];
-    post('notice', { kind: 1, text: `Saved games and settings will not be kept after this page closes: ${e instanceof Error ? e.message : e}` });
+    post('notice', { kind: 1, text: `Saved games will be lost when this page closes: ${e instanceof Error ? e.message : e}` });
   }
   const { restored, removed, drop, kept } = restore(fs, records);
   if (drop.length > 0) await store.apply([], drop).catch(() => {});
@@ -136,7 +136,7 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
     report: (t) => console.log(`[files] ${t}`),
     fail: (e) => {
       console.error(`[files] ${describe(e)}`);
-      if (!warned) post('notice', { kind: 1, text: `The browser could not store your saved games: ${e instanceof Error ? e.message : e}` });
+      if (!warned) post('notice', { kind: 1, text: `Your saved games could not be stored: ${e instanceof Error ? e.message : e}` });
       warned = true;
     },
   });
@@ -150,12 +150,13 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
 // Files the player or the game has made or changed, written back already or about to be
 const own = (key: string) => persister!.kept.has(key) || files!.changes.has(key);
 
-async function sendDownload(made: () => Promise<{ name: string; blob: Blob }>, all: boolean): Promise<void> {
+async function sendDownload(made: () => Promise<{ name: string; blob: Blob }>): Promise<void> {
+  post('downloadComes');
   try {
     await compressor?.done;
-    post('download', { ...await made(), all });
+    post('download', await made());
   } catch (e) {
-    post('downloadFailed', { all, why: e instanceof Error ? e.message : String(e) });
+    post('downloadFailed', { why: e instanceof Error ? e.message : String(e) });
   }
 }
 
@@ -166,10 +167,10 @@ async function examineFiles(id: number, chosen: { path: string; file: Blob }[]):
   try {
     const { items, refused, left } = await examine(chosen.map(({ path, file }): Offered => ({ path, blob: file })), files!, revision);
     offered = { id, items };
-    post('importPlan', { id, refused, left, items: items.map(({ kind, folder, name, about, state, there }) => ({ kind, folder, name, about, state, there })) });
+    post('importPlan', { id, refused, left, items: items.map(({ files: _, ...item }) => item) });
   } catch (e) {
     console.error(`[files] ${describe(e)}`);
-    post('importPlan', { id, items: [], left: 0, refused: [{ name: 'The files', why: `they could not be read (${e instanceof Error ? e.message : e})` }] });
+    post('importPlan', { id, items: [], left: 0, refused: [{ name: chosen[0].path, why: e instanceof Error ? e.message : String(e) }] });
   }
 }
 
@@ -188,11 +189,13 @@ function storeFiles(id: number, choices: Choice[]): void {
       return { why: e instanceof Error ? e.message : String(e) };
     }
   });
+  console.log(`[files] opened: ${results.flatMap(({ name }, i) => (name === undefined ? [] : [`${items[i].folder}/${name}`])).join(', ') || 'nothing'}`);
   if (last.size > 0) persister?.flush();
   // The lists show what came in. The single player's folders last: theirs is the choice that stays
+  let shown = false;
   if (running && game)
-    for (const [folder, name] of [...last].sort(([a], [b]) => b - a)) withText(name, (ptr, len) => game!.kmr_files_imported(folder, ptr, len));
-  post('importDone', { id, results });
+    for (const [folder, name] of [...last].sort(([a], [b]) => b - a)) withText(name, (ptr, len) => { shown = game!.kmr_files_imported(folder, ptr, len) !== 0 || shown; });
+  post('importDone', { id, results, shown });
 }
 
 // The module's "audio" imports (DESIGN.md 8.1; work package P6.1): what the OpenAL stand-in
@@ -293,18 +296,18 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     sys_loading: (step: number, total: number, ptr: number, len: number) => {
       const what = text(ptr, len);
       console.log(`[loading] ${step}${total ? ` of ${total}` : ''}: ${what}`);
-      post('status', { text: `Starting: ${what}` });
+      post('status', { text: total ? `Starting: ${Math.round((100 * step) / total)}%` : 'Starting' });
     },
     sys_fullscreen: (enable: number) => post('fullscreen', { enable: enable !== 0 }),
     // A saved game to compress while the game plays on (compress.ts; work package P6.4)
     sys_compress_later: (ptr: number, len: number, tail: number) => compressor?.later(text(ptr, len), tail >>> 0),
     sys_leave_warning: (enable: number) => post('leaveWarning', { enable: enable !== 0 }),
-    // One save or map to a file, and files to bring in (KM_WebFiles)
+    // One save or map to a file, or with no name all of the player's; and files to open (KM_WebFiles)
     sys_offer_download: (ptr: number, len: number) => {
       const path = text(ptr, len);
-      void sendDownload(() => exportOne(files!, path), false);
+      void sendDownload(() => (path ? exportOne(files!, path) : exportAll(files!, own)));
     },
-    sys_request_import: (kind: number) => post('openFiles', { kind, own: count(files!, own) }),
+    sys_request_import: () => post('openFiles'),
     // The game's step within a frame, for the counters
     sys_step_begin: () => { if (stats) stepFrom = performance.now(); },
     sys_step_end: (ticks: number) => { if (stats) step = { ms: performance.now() - stepFrom, ticks }; },
@@ -450,11 +453,11 @@ async function fromPlayer(cache: AssetCache, again: boolean): Promise<OwnFiles> 
       post('ownProgress', { part });
     },
   };
-  post('status', { text: 'Loading game files' });
+  post('status', { text: 'Loading' });
   const files = await ownFiles(SITE, cache, host, again);
   post('ownDone');
   if (files.news.length > 0)
-    post('notice', { kind: 0, text: `This page has maps that are not in your files: ${files.news.slice(0, 10).join(', ')}${files.news.length > 10 ? ' and more' : ''}. To look for them in your folder again, open the page with ?own=again.` });
+    post('notice', { kind: 0, text: `New maps that are not in your files: ${files.news.slice(0, 3).join(', ')}${files.news.length > 3 ? ` and ${files.news.length - 3} more` : ''}. ?own=again looks in your folder.` });
   return files;
 }
 
@@ -482,11 +485,11 @@ async function start(m: StartMessage): Promise<void> {
   // its textures, so the player is told; what was saved is kept
   canvas.addEventListener('webglcontextlost', () => {
     console.error('[gl] WebGL context lost');
-    post('notice', { kind: 2, text: 'The browser took the graphics away from the game. Reload the page to carry on; your saved games are kept.' });
+    post('notice', { kind: 2, reload: true, text: 'The browser took the graphics away from the game.' });
   });
 
   mark('WebGL2 context');
-  post('status', { text: 'Loading the game module' });
+  post('status', { text: 'Loading' });
   const modulePromise = WebAssembly.compileStreaming(fetch(new URL('kmr.wasm', SITE)));
 
   const fs = new MemFS();
@@ -523,7 +526,7 @@ async function start(m: StartMessage): Promise<void> {
       waiting: (pack, size) => post('waiting', pack ? { name: contentsOf(pack), size } : {}),
       failed: (pack) => {
         // The game may ask for one file after another
-        if (performance.now() - toldAt > 10000) post('notice', { kind: 1, text: `Not everything could be downloaded (${contentsOf(pack)}). Check your connection and try again; the page goes on trying too.` });
+        if (performance.now() - toldAt > 10000) post('notice', { kind: 1, text: `No connection: ${contentsOf(pack)} could not be downloaded.` });
         toldAt = performance.now();
       },
     },
@@ -533,7 +536,7 @@ async function start(m: StartMessage): Promise<void> {
   console.log(`[assets] ${assets.manifest.gameRevision}: ${assets.files} files in packs, ${MB(assets.fetchedBytes)} MB fetched, `
     + `${MB(assets.cachedBytes)} MB from the cache, ${MB(assets.madeBytes)} MB made from older packs, ${later.left} packs to come; ${assets.lazy} on-demand files, ${assets.lazyCached} of them kept; `
     + `${assets.removed} old cache entries removed; ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-  post('status', { text: 'Loading your saved games and settings' });
+  post('status', { text: 'Loading' });
   mark('game files');
   files = fs;
   revision = assets.manifest.gameRevision;
@@ -649,12 +652,7 @@ self.onmessage = (ev: MessageEvent) => {
       case 'ownAnswer':
         ownAnswer(m.files);
         break;
-      case 'countFiles':
-        if (persister) post('openFiles', { own: count(files!, own) });
-        break;
-      case 'exportAll':
-        void sendDownload(() => exportAll(files!, own), true);
-        break;
+
       case 'importFiles':
         void examineFiles(m.id, m.files);
         break;

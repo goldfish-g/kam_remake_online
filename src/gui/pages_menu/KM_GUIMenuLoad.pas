@@ -70,7 +70,6 @@ uses
   KM_Resource, KM_ResTexts, KM_ResFonts, KM_ResTypes,
   KM_GameSettings,
   KM_RenderUI, KM_Pics,
-  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapTypes;
 
 
@@ -121,12 +120,12 @@ begin
     Button_Delete.Anchors := [anLeft,anBottom];
     Button_Delete.OnClick := Load_Delete_Click;
 
-    {$IFDEF KMR_BROWSER}Files_Load := TKMFileButtons.Create(Panel_Load, 200, 635, 350, KMR_FILES_SAVES, True);{$ENDIF}
+    {$IFDEF KMR_BROWSER}Files_Load := TKMFileButtons.Create(Panel_Load, 200, 635, 350, True);{$ENDIF}
 
     Button_LoadBack := TKMButton.Create(Panel_Load, 200, 700, 350, 30, gResTexts[TX_MENU_BACK], bsMenu);
     Button_LoadBack.Anchors := [anLeft,anBottom];
     Button_LoadBack.OnClick := BackClick;
-    {$IFDEF KMR_BROWSER}Button_LoadBack.Top := 714;{$ENDIF} // Below the line about where saves are kept
+    {$IFDEF KMR_BROWSER}Button_LoadBack.Top := 715;{$ENDIF} // Below the buttons for files
 
     MinimapView_Load := TKMMinimapView.Create(fMinimap, Panel_Load, 630, 555, 191, 191, True);
     MinimapView_Load.Anchors := [anLeft, anBottom];

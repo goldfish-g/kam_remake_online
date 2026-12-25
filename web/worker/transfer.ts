@@ -40,12 +40,15 @@ export interface Item {
   kind: Kind;
   folder: Folder;
   name: string;
-  about: string; // what the player can tell it by
+  title: string; // what the player knows it by: the name, or the campaign's
   /** new; the very same is there; another of this name is there; the game's own map has the name. */
   state: 'new' | 'same' | 'exists' | 'game';
-  there?: string; // `about` of the one that is there
+  tells?: Tells;
+  there?: Tells; // the one that is there, as far as it can be read
   files: { name: string; data: Uint8Array<ArrayBuffer> }[]; // name: from the item's folder on
 }
+/** What tells two of one name apart: when a game was saved, which mission of a campaign is open. */
+export interface Tells { saved?: number; open?: number }
 export interface Refused { name: string; why: string }
 export type Choice = 'bring' | 'replace' | 'both' | 'skip';
 
@@ -115,10 +118,6 @@ const marked = (data: Uint8Array, marker: string) => data.length >= marker.lengt
   && String.fromCharCode(...data.subarray(2, 2 + marker.length)) === marker;
 
 const printable = (s: string) => s.replace(/[^\p{L}\p{N}\p{P}\p{S}\p{Zs}]/gu, '').slice(0, 80);
-const clock = (ticks: number) => {
-  const s = Math.floor(ticks / 10);
-  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-};
 
 export interface SaveHead { version: string; title: string; ticks: number; saved: Date }
 
@@ -157,10 +156,7 @@ export async function readSave(data: Uint8Array<ArrayBuffer>): Promise<SaveHead>
   return { version, title: printable(title), ticks, saved };
 }
 
-const describeSave = (h: SaveHead, zone?: string) => {
-  const when = Number.isNaN(h.saved.getTime()) || h.saved.getFullYear() < 2000 ? '' : `, saved ${h.saved.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })}`;
-  return `${h.title || 'a game'}, ${clock(h.ticks)} played${when}`;
-};
+const savedAt = ({ saved }: SaveHead): Tells => (saved.getFullYear() >= 2000 ? { saved: saved.getTime() } : {});
 
 /** The size of a map, from the beginning of its .map file (LoadMapHeader). */
 export function readMap(data: Uint8Array): { x: number; y: number } {
@@ -189,9 +185,9 @@ function checkMission(data: Uint8Array): void {
 /**
  * A campaign's progress is a small XML file of the game's own (TKMCampaignSavedData.SaveProgress):
  * elements and attributes only, all of names it knows. Anything else is refused, as the game reads
- * the file while it starts. Returns what the player can tell it by.
+ * the file while it starts.
  */
-export function checkProgress(data: Uint8Array, id: string): string {
+export function checkProgress(data: Uint8Array, id: string): { title: string; open: number } {
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(data);
@@ -220,8 +216,7 @@ export function checkProgress(data: Uint8Array, id: string): string {
     if (!m[4]) open.push(m[2]);
   }
   if (open.length > 0 || low(own?.get('id') ?? '') !== low(id)) throw new Refusal('it is damaged or not a campaign\'s progress');
-  const missions = Number(own!.get('unlockedMission') ?? 0) + 1;
-  return `progress in the campaign ${printable(own!.get('name') ?? '') || id}: ${missions === 1 ? 'the first mission is' : `${missions} missions are`} open`;
+  return { title: printable(own!.get('name') ?? '') || id, open: Number(own!.get('unlockedMission') ?? 0) + 1 };
 }
 
 interface Found {
@@ -245,7 +240,7 @@ async function openAll(offered: Offered[], refused: Refused[]): Promise<Found[]>
     const start = new Uint8Array(await blob.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)));
     const begins = (...b: number[]) => b.every((v, i) => start[i] === v);
     if (begins(0x52, 0x61, 0x72, 0x21) || begins(0x37, 0x7a, 0xbc, 0xaf)) {
-      refused.push({ name: path, why: 'only zip files can be opened here; unpack it and choose the files in it' });
+      refused.push({ name: path, why: 'only zip files can be opened, so unpack it first' });
       continue;
     }
     if (!begins(0x50, 0x4b, 3, 4) && !begins(0x50, 0x4b, 5, 6)) {
@@ -300,7 +295,7 @@ function sortOut(found: Found[], refused: Refused[]): { groups: Group[]; left: n
       if (extension(key) !== 'map') continue;
       const name = base(file);
       if (!files.has(`${without(key)}.dat`)) {
-        refused.push({ name, why: `the map's .dat file is missing; choose the map's whole folder or all its files` });
+        refused.push({ name, why: 'choose all files of the map together' });
         used.add(file);
         continue;
       }
@@ -319,7 +314,7 @@ function sortOut(found: Found[], refused: Refused[]): { groups: Group[]; left: n
       }
       files_.forEach((f) => used.add(f.file));
       if (dirs.get(parent)?.has('info.cmp')) {
-        refused.push({ name, why: 'it is part of a campaign, which cannot be brought in yet' });
+        refused.push({ name, why: 'it is part of a campaign' });
         continue;
       }
       // Not MapsDL, where the game keeps what a multiplayer host sent: from there its list of single
@@ -334,9 +329,8 @@ function sortOut(found: Found[], refused: Refused[]): { groups: Group[]; left: n
       const own = SAVE_FILES.flatMap((e) => files.get(`${key}.${e}`) ?? []);
       own.forEach((f) => used.add(f));
       if (internal(name)) continue;
-      const missing = SAVE_NEEDS.filter((e) => !files.has(`${key}.${e}`));
-      if (missing.length > 0) {
-        refused.push({ name, why: `its .${missing.join(' and .')} file is missing; a saved game is a .sav, a .bas and an .rpl file, choose all of them` });
+      if (SAVE_NEEDS.some((e) => !files.has(`${key}.${e}`))) {
+        refused.push({ name, why: 'choose its .sav, .bas and .rpl files together' });
         continue;
       }
       const folder = lay(dir);
@@ -368,7 +362,7 @@ const equal = (a: Uint8Array, b: Uint8Array | undefined) => {
 };
 
 /** Says of an item whether something is in its place, and what. */
-async function compare(fs: MemFS, item: Item, zone?: string): Promise<void> {
+async function compare(fs: MemFS, item: Item): Promise<void> {
   const place = placeOf(item);
   const there = fs.resolve(fs.root, place);
   if (!there) return;
@@ -380,16 +374,11 @@ async function compare(fs: MemFS, item: Item, zone?: string): Promise<void> {
   item.state = there.kind === 'dir' && filesAt(fs, there).some(({ path }) => fs.base.has(pathKey(path))) ? 'game' : 'exists';
   if (item.kind === 'save') {
     const sav = bytesAt(fs, `${place}/${item.name}.sav`);
-    item.there = sav && await readSave(sav.slice()).then((h) => describeSave(h, zone), () => undefined);
+    item.there = sav && await readSave(sav.slice()).then(savedAt, () => undefined);
   } else if (item.kind === 'progress') {
     try {
-      item.there = checkProgress(bytesAt(fs, place)!, item.name);
-    } catch { /* it cannot be described */ }
-  } else {
-    try {
-      const { x, y } = readMap(bytesAt(fs, `${place}/${item.name}.map`)!);
-      item.there = `a map of ${x} x ${y}`;
-    } catch { /* it cannot be described */ }
+      item.there = { open: checkProgress(bytesAt(fs, place)!, item.name).open };
+    } catch { /* it cannot be read */ }
   }
 }
 
@@ -397,7 +386,7 @@ async function compare(fs: MemFS, item: Item, zone?: string): Promise<void> {
  * Looks through what the player offers. Nothing is stored; `items` can be, `refused` says what is
  * wrong with the rest, and `left` counts files that are none of these things.
  */
-export async function examine(offered: Offered[], fs: MemFS, version: string, zone?: string): Promise<{ items: Item[]; refused: Refused[]; left: number }> {
+export async function examine(offered: Offered[], fs: MemFS, version: string): Promise<{ items: Item[]; refused: Refused[]; left: number }> {
   const refused: Refused[] = [];
   const { groups, left } = sortOut(await openAll(offered, refused), refused);
   const items: Item[] = [];
@@ -416,30 +405,30 @@ export async function examine(offered: Offered[], fs: MemFS, version: string, zo
         }
         all += file.size;
         if (file.size > (g.kind === 'progress' ? LIMITS.progress : LIMITS.file)) throw new Refusal('it is too large');
-        if (all > LIMITS.all) throw new Refusal(`more than ${LIMITS.all / MB} MB at once; choose fewer files at a time`);
+        if (all > LIMITS.all) throw new Refusal(`these are more than ${LIMITS.all / MB} MB at once`);
         files.push({ name, data: await file.read() });
       }
       // An automatic save would soon make room for a newer one of that name
       const name = automatic(g.name) ? `${g.name} imported` : g.name;
-      const item: Item = { kind: g.kind, folder: g.folder, name, about: '', state: 'new', files: renamed(files, g.name, name) };
+      const item: Item = { kind: g.kind, folder: g.folder, name, title: name, state: 'new', files: renamed(files, g.name, name) };
       const file = (e: string) => item.files.find((f) => low(f.name) === low(`${name}.${e}`))!.data;
       if (g.kind === 'save') {
         const head = await readSave(file('sav'));
         const first = await readSave(file('bas'));
         const other = [head, first].find((h) => h.version !== version);
-        if (other) throw new Refusal(`version ${other.version} of the game made it, and this is ${version}, which cannot open it`);
+        if (other) throw new Refusal(`it is from version ${other.version} of the game, and this is ${version}`);
         if (!marked(file('rpl'), 'GIPCompressed')) throw new Refusal('its .rpl file is damaged');
         const points = item.files.find((f) => extension(f.name) === 'spt');
         if (points && !marked(points.data, 'SavePoints')) throw new Refusal('its .spt file is damaged');
-        item.about = describeSave(head, zone);
+        item.tells = savedAt(head);
       } else if (g.kind === 'map') {
-        const { x, y } = readMap(file('map'));
+        readMap(file('map'));
         checkMission(file('dat'));
-        item.about = `a map of ${x} x ${y}`;
       } else {
-        item.about = checkProgress(files[0].data, g.name);
+        const { title, open } = checkProgress(files[0].data, g.name);
+        Object.assign(item, { title, tells: { open } });
       }
-      await compare(fs, item, zone);
+      await compare(fs, item);
       items.push(item);
     } catch (e) {
       refused.push({ name: g.name, why: why(e) });
@@ -461,10 +450,11 @@ function freeName(fs: MemFS, item: Item): string {
   }
 }
 
-/** Puts an item into the game's folders as the player chose. Returns its name there. */
+/** Puts an item into the game's folders as the player chose. Returns its name there, also if it was there already. */
 export function store(fs: MemFS, item: Item, choice: Choice): string | undefined {
-  if (choice === 'skip' || item.state === 'same') return undefined;
+  if (choice === 'skip') return undefined;
   const there = fs.resolve(fs.root, placeOf(item));
+  if (item.state === 'same' && there) return item.kind === 'progress' ? item.name : there.name;
   // Without the player's word nothing is replaced: another import may have taken the place since.
   // The game's own maps never are
   const own = there?.kind === 'dir' && filesAt(fs, there).some(({ path }) => fs.base.has(pathKey(path)));
@@ -485,7 +475,7 @@ export function store(fs: MemFS, item: Item, choice: Choice): string | undefined
 function filesOf(fs: MemFS, folder: Folder, dir: VDir): { path: string; data: Uint8Array<ArrayBuffer>; time: Date }[] {
   const wanted = kindOf(folder) === 'save' ? SAVE_FILES : MAP_FILES;
   return filesAt(fs, dir).filter(({ path }) => wanted.includes(extension(path))).map(({ path, file }) => {
-    if (!fs.materialize(file)) throw new Error(`${file.name} could not be fetched; are you offline?`);
+    if (!fs.materialize(file)) throw new Error('there is no connection');
     return { path: path.slice(GAME.length + 1), data: file.data.slice(0, file.size) as Uint8Array<ArrayBuffer>, time: new Date(Number(file.mtime / 1_000_000n)) };
   });
 }
@@ -520,22 +510,12 @@ function own(fs: MemFS, kept: Kept): { folder: Folder; dir?: VDir; path?: string
   return list;
 }
 
-/** How much the player has: for the window that offers to take it along. */
-export function count(fs: MemFS, kept: Kept): { saves: number; maps: number; progress: number; bytes: number } {
-  const r = { saves: 0, maps: 0, progress: 0, bytes: 0 };
-  for (const o of own(fs, kept)) {
-    if (o.dir) {
-      r[kindOf(o.folder) === 'save' ? 'saves' : 'maps']++;
-      for (const { path, file } of fs.files(o.dir)) if ([...SAVE_FILES, ...MAP_FILES].includes(extension(path))) r.bytes += file.size;
-    } else r.progress++;
-  }
-  return r;
-}
 
 /** Everything the player has made: saves, maps and how far the campaigns are. */
 export async function exportAll(fs: MemFS, kept: Kept, now = new Date()): Promise<{ name: string; blob: Blob }> {
   const files = own(fs, kept).flatMap((o) => (o.dir ? filesOf(fs, o.folder, o.dir)
     : [{ path: o.path!.slice(GAME.length + 1), data: fs.readFile(o.path!)!.slice() as Uint8Array<ArrayBuffer> }]));
+  if (files.length === 0) throw new Error('there is nothing of yours yet');
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   return { name: `KaM saves and maps ${day}.zip`, blob: await writeZip(files) };
 }

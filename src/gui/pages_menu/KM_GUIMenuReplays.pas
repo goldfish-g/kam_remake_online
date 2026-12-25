@@ -86,7 +86,6 @@ uses
   KM_RenderUI,
   KM_ResTexts, KM_ResFonts, KM_ResTypes,
   KM_GameSettings,
-  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapTypes;
 
 const
@@ -149,7 +148,7 @@ begin
   Button_Delete.Anchors := [anLeft,anBottom];
   Button_Delete.OnClick := DeleteClick;
 
-  {$IFDEF KMR_BROWSER}Files_Replays := TKMFileButtons.Create(Panel_Replays, BTN_LEFT, 671, 350, KMR_FILES_REPLAYS, False);{$ENDIF}
+  {$IFDEF KMR_BROWSER}Files_Replays := TKMFileButtons.Create(Panel_Replays, BTN_LEFT, 671, 350);{$ENDIF}
 
   Button_ReplaysBack := TKMButton.Create(Panel_Replays, BTN_LEFT, 700, 350, 30, gResTexts[TX_MENU_BACK], bsMenu);
   Button_ReplaysBack.Anchors := [anLeft,anBottom];

@@ -5,8 +5,9 @@ import { deflateSync } from 'node:zlib';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { MemoryStore, Persister, restore } from '../../web/wasi/persist.ts';
 import { crc32, readZip, writeZip } from '../../web/worker/zip.ts';
-import { count, examine, exportAll, exportOne, nameProblem, store } from '../../web/worker/transfer.ts';
+import { examine, exportAll, exportOne, nameProblem, store } from '../../web/worker/transfer.ts';
 import type { Offered } from '../../web/worker/transfer.ts';
+import { alreadyHere, furtherOn, wentWrong, whereItIs } from '../../web/shell/files.ts';
 
 type Bytes = Uint8Array<ArrayBuffer>;
 const u8 = (...parts: (number[] | Uint8Array | string)[]): Bytes => {
@@ -19,8 +20,8 @@ const ansi = (s: string) => u8(n16(s.length), s);
 const wide = (s: string) => u8(n16(s.length), [...s].flatMap((c) => n16(c.charCodeAt(0))));
 
 /** A .sav or .bas file as the game writes it, but for what its body means. */
-function saveFile({ version = 'r16441', title = 'A Midwinter\'s Day', ticks = 36000, hands = 2, map = 96, packed = false, body = 'body' } = {}): Bytes {
-  const when = new Uint8Array(new Float64Array([46016.5]).buffer); // 2025-12-25 12:00 UTC
+function saveFile({ version = 'r16441', title = 'A Midwinter\'s Day', ticks = 36000, day = 46016.5, hands = 2, map = 96, packed = false, body = 'body' } = {}): Bytes {
+  const when = new Uint8Array(new Float64Array([day]).buffer); // 2025-12-25 12:00 UTC
   const head = u8(ansi('KaM_GameInfo'), ansi(version), new Array(12).fill(7), wide(title), n32(ticks), when, [0, 4], n32(map), n32(map), [hands],
     ...Array.from({ length: hands }, () => u8([1, 1, 1, 1], ansi('Player'), new Array(9).fill(0))), 'the rest');
   const h = packed ? new Uint8Array(deflateSync(head)) : head;
@@ -39,7 +40,7 @@ const zipped = async (files: Files, name = 'some.zip'): Promise<Offered[]> =>
   [{ path: name, blob: await writeZip(Object.entries(files).map(([path, data]) => ({ path, data: typeof data === 'string' ? u8(data) : data as Bytes }))) }];
 
 const VERSION = 'r16441';
-const look = (offered: Offered[], fs: MemFS) => examine(offered, fs, VERSION, 'UTC');
+const look = (offered: Offered[], fs: MemFS) => examine(offered, fs, VERSION);
 /** A game folder with one map of the game's own. */
 function gameFolder(): MemFS {
   const fs = new MemFS();
@@ -116,7 +117,7 @@ test('a save comes in from a zip, from its three files, and from a folder', asyn
     assert.deepEqual(refused, []);
     assert.equal(left, 0);
     assert.deepEqual(items.map(({ kind, folder, name, state }) => ({ kind, folder, name, state })), [{ kind: 'save', folder: 'Saves', name: 'My save', state: 'new' }]);
-    assert.match(items[0].about, /^A Midwinter's Day, 1:00:00 played, saved .*2025.*12:00/);
+    assert.deepEqual(items[0].tells, { saved: Date.UTC(2025, 11, 25, 12) });
     assert.equal(store(fs, items[0], 'bring'), 'My save');
     assert.deepEqual(list(fs, '/kmr/Saves'), ['bas', 'rpl', 'sav'].map((e) => `/kmr/Saves/My save/My save.${e}`));
     assert.equal(fs.changes.size, 3);
@@ -133,12 +134,17 @@ test('an existing save is replaced only on the player\'s word', async () => {
   const fs = gameFolder();
   const first = await look(offer(save('My save')), fs);
   store(fs, first.items[0], 'bring');
-  assert.equal((await look(offer(save('my SAVE')), fs)).items[0].state, 'same');
+  // The very same: nothing is written, and the list can show the one that is here
+  const same = (await look(offer(save('my SAVE')), fs)).items[0];
+  fs.changes.clear();
+  assert.deepEqual([same.state, store(fs, same, 'bring'), fs.changes.size], ['same', 'My save', 0]);
 
-  const other = (await look(offer(save('My save', { ticks: 72000 }, { 'My save.spt': u8(ansi('SavePoints')) })), fs)).items[0];
+  const other = (await look(offer(save('My save', { day: 46017 }, { 'My save.spt': u8(ansi('SavePoints')) })), fs)).items[0];
   assert.equal(other.state, 'exists');
-  assert.match(other.there!, /1:00:00 played/);
-  assert.match(other.about, /2:00:00 played/);
+  assert.equal(alreadyHere([other]), '"My save" is already here, and older.');
+  assert.equal(alreadyHere([{ ...other, tells: other.there, there: other.tells }]), '"My save" is already here, and newer.');
+  assert.equal(alreadyHere([{ ...other, there: undefined }]), '"My save" is already here.');
+  assert.equal(alreadyHere([other, other]), '2 of these are already here.');
   const before = fs.readFile('/kmr/Saves/My save/My save.sav')!.slice();
   assert.equal(store(fs, other, 'skip'), undefined);
   assert.equal(store(fs, other, 'bring'), 'My save (2)');
@@ -171,8 +177,8 @@ test('a save of another version, an incomplete one and a damaged one are refused
   const fs = gameFolder();
   const cases: [Files, RegExp][] = [
     [save('Old', { version: 'r16397' }), /version r16397 .* r16441/],
-    [{ 'Part.sav': saveFile() }, /\.bas and \.rpl file is missing/],
-    [{ 'Part.bas': saveFile(), 'Part.rpl': replayFile() }, /\.sav file is missing/],
+    [{ 'Part.sav': saveFile() }, /\.sav, \.bas and \.rpl files together/],
+    [{ 'Part.bas': saveFile(), 'Part.rpl': replayFile() }, /\.sav, \.bas and \.rpl files together/],
     [save('Hands', { hands: 28 }), /damaged/],
     [save('Big', { map: 100000 }), /damaged/],
     [save('Cut', {}, { 'Cut.sav': saveFile().slice(0, -2) }), /damaged/],
@@ -214,7 +220,7 @@ test('maps: a folder with its scripts and sounds; loose files; what does not bel
   };
   const fs = gameFolder();
   const { items, left } = await look(await zipped(under('MapsMP/My map', files)), fs);
-  assert.deepEqual(items.map((i) => [i.folder, i.name, i.about, i.files.length]), [['MapsMP', 'My map', 'a map of 64 x 64', 7]]);
+  assert.deepEqual(items.map((i) => [i.folder, i.name, i.files.length]), [['MapsMP', 'My map', 7]]);
   assert.equal(left, 2);
   store(fs, items[0], 'bring');
   assert.ok(fs.readFile('/kmr/MapsMP/My map/Scripts/part.script'));
@@ -245,7 +251,7 @@ test('several maps in one archive stay apart; a campaign is refused; damaged map
   assert.match(campaign.refused[0].why, /campaign/);
   assert.match((await look(offer({ ...map('D'), 'D.map': mapFile(3000) }), fs)).refused[0].why, /\.map file is damaged/);
   assert.match((await look(offer({ ...map('D'), 'D.dat': 'hello' }), fs)).refused[0].why, /not a mission/);
-  assert.match((await look(offer({ 'D.map': mapFile() }), fs)).refused[0].why, /\.dat file is missing/);
+  assert.match((await look(offer({ 'D.map': mapFile() }), fs)).refused[0].why, /all files of the map/);
 });
 
 const progress = (id = 'TSK', open = 3) => `<?xml version="1.0" encoding="UTF-8"?>\n<campaignData version="1.0">\n  <campaign id="${id}" name="The Shattered Kingdom" wasOpened="True" unlockedMission="${open}">\n`
@@ -255,10 +261,12 @@ const progress = (id = 'TSK', open = 3) => `<?xml version="1.0" encoding="UTF-8"
 test('campaign progress: only the game\'s own kind of file, and one for each campaign', async () => {
   const fs = gameFolder();
   const { items } = await look(offer({ 'SavesCMP/TSK.xml': progress() }), fs);
-  assert.equal(items[0].about, 'progress in the campaign The Shattered Kingdom: 4 missions are open');
+  assert.deepEqual([items[0].title, items[0].tells], ['The Shattered Kingdom', { open: 4 }]);
   store(fs, items[0], 'bring');
   const further = (await look(offer({ 'SavesCMP/TSK.xml': progress('TSK', 7) }), fs)).items[0];
-  assert.deepEqual([further.state, further.there], ['exists', items[0].about]);
+  assert.equal(further.state, 'exists');
+  assert.equal(furtherOn([further]), 'The Shattered Kingdom: you are at mission 4 here, and at mission 8 in the file.');
+  assert.equal(furtherOn([{ ...further, there: {} }]), 'You have played The Shattered Kingdom here as well.');
   assert.equal(store(fs, further, 'both'), undefined);
   assert.equal(store(fs, further, 'replace'), 'TSK');
   for (const bad of ['', 'hello', progress('TPR'), progress().replace('</campaignData>', ''), progress().replace('"3"', '"x"'), progress().replace('$00000002', '$FFFFFFFF'), `<!DOCTYPE x [<!ENTITY a "b">]>${progress()}`, progress() + progress(), progress().replace('missions', 'script')]) {
@@ -286,7 +294,7 @@ test('everything goes out of one browser and into another; the game\'s own files
   put(under('Maps/Mine', { 'Mine.dat': mission(), 'Mine.map': mapFile() }));
   put({ 'Maps/Town/Town.mi': 'cache', 'Saves/basesave/basesave.bas': 'x', 'SavesCMP/TSK.xml': progress(), 'KaM_Remake_Settings.xml': '<Root/>' });
   await p.flush();
-  assert.deepEqual({ ...count(here, (k) => p.kept.has(k)), bytes: 0 }, { saves: 2, maps: 1, progress: 1, bytes: 0 });
+  await assert.rejects(exportAll(gameFolder(), () => false), /nothing of yours/);
   const all = await exportAll(here, (k) => p.kept.has(k), new Date(2026, 11, 5));
   assert.equal(all.name, 'KaM saves and maps 2026-12-05.zip');
 
@@ -303,6 +311,15 @@ test('everything goes out of one browser and into another; the game\'s own files
   assert.equal(one.name, 'KaM save - One.zip');
   assert.deepEqual((await readZip(one.blob)).map((e) => e.path), ['Saves/One/One.sav', 'Saves/One/One.bas', 'Saves/One/One.rpl']);
   await assert.rejects(exportOne(here, '/kmr/data/x'), /nothing/);
+});
+
+test('what the player is told: nothing if all is well, else one sentence', () => {
+  assert.equal(wentWrong([], 2), undefined);
+  assert.equal(wentWrong([], 0), 'There is no saved game or map in it.');
+  assert.equal(wentWrong([{ name: 'A', why: 'it is damaged' }], 1), '"A" could not be opened: it is damaged.');
+  assert.equal(wentWrong([{ name: 'A', why: 'it is damaged' }, { name: 'B', why: 'x' }], 0), '"A" and 1 more could not be opened: it is damaged.');
+  assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }]), '"Town" is under "Play Single Map" now.');
+  assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }, { folder: 'Saves', name: 'S' }]), '2 saved games and maps are in the game now.');
 });
 
 test('a rar file and nonsense', async () => {

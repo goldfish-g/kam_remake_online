@@ -9,7 +9,8 @@ import { MusicPlayer } from './music.ts';
 import { Mp2Decoder } from './mp2.ts';
 import type { MusicOp } from './music.ts';
 import type { StatsReport } from './stats.ts';
-import { FilesWindow, dropped } from './files.ts';
+import { asking, question } from './box.ts';
+import { Files, dropped } from './files.ts';
 import { MOST_FILES, OwnWindow } from './own.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
@@ -39,7 +40,7 @@ function showWaiting(name?: string, size = 0): void {
   clearTimeout(waitingTimer);
   if (name === undefined) waiting.textContent = '';
   else waitingTimer = window.setTimeout(() => {
-    waiting.textContent = `Downloading ${name}: ${Math.max(0.1, size / 1e6).toFixed(1)} MB to go. Then the game goes on by itself.`;
+    waiting.textContent = `Downloading ${name}: ${Math.max(0.1, size / 1e6).toFixed(1)} MB`;
   }, waiting.textContent ? 0 : 300);
 }
 
@@ -150,48 +151,22 @@ const ANSWERS: { bit: number; label: string; result: number }[] = [
   { bit: 5, label: 'Retry', result: 4 }, { bit: 6, label: 'Ignore', result: 5 }, { bit: 4, label: 'Abort', result: 3 },
   { bit: 3, label: 'Cancel', result: 2 }, { bit: 11, label: 'Close', result: 11 },
 ];
-let question: HTMLDivElement | null = null;
 
-function ask(dialog: number, buttons: number, text: string): void {
+async function ask(dialog: number, buttons: number, text: string): Promise<void> {
   releaseAll();
-  const box = document.createElement('div');
-  box.className = 'question';
-  box.setAttribute('role', 'alertdialog');
-  box.setAttribute('aria-modal', 'true');
-  const body = document.createElement('div');
-  const p = document.createElement('p');
-  p.textContent = text;
-  const row = document.createElement('div');
-  for (const a of ANSWERS.filter((x) => buttons & (1 << x.bit))) {
-    const b = document.createElement('button');
-    b.textContent = a.label;
-    b.addEventListener('click', () => {
-      if (TRACE) console.log('answer', JSON.stringify({ dialog, answer: a.result }));
-      worker.postMessage({ type: 'dialogResult', dialog, answer: a.result });
-      box.remove();
-      question = null;
-      canvas.focus();
-    });
-    row.append(b);
-  }
-  body.append(p, row);
-  box.append(body);
-  document.body.append(box);
-  question = box;
-  (row.firstElementChild as HTMLButtonElement | null)?.focus();
   if (TRACE) console.log('question', JSON.stringify({ dialog, buttons, text }));
+  const answer = await question(text, ANSWERS.filter((x) => buttons & (1 << x.bit)).map((a) => [a.label, a.result]));
+  if (TRACE) console.log('answer', JSON.stringify({ dialog, answer }));
+  worker.postMessage({ type: 'dialogResult', dialog, answer });
 }
 
-// --- saves, replays and maps as files (files.ts; work package P6.6): the window the game's lists
-// open, and files dropped on the page, which the browser would open in the game's place ---
-const files = new FilesWindow({
+// --- saves, replays and maps as files (files.ts; work package P6.6): those the player chooses, and
+// those dropped on the page, which the browser would open in the game's place ---
+const files = new Files({
   post: (m) => worker.postMessage(m),
   opening: releaseAll,
-  picking: () => { picking = true; },
-  closed() {
-    picking = false;
-    canvas.focus();
-  },
+  picking: (open) => { picking = open; },
+  notice: (text) => showNotice(text, 1),
 });
 // The player's own installation as the source of the game's files (own.ts; work package P5.7): ?own
 // in the address; ?own=again asks for the folder even if its files are here
@@ -199,12 +174,12 @@ const own = new OwnWindow((chosen) => worker.postMessage({ type: 'ownAnswer', fi
 window.addEventListener('dragover', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
-  e.dataTransfer.dropEffect = (started && !question) || own.waiting ? 'copy' : 'none';
+  e.dataTransfer.dropEffect = (started && !asking()) || own.waiting ? 'copy' : 'none';
 });
 window.addEventListener('drop', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
-  if (!own.waiting && (!started || question)) return;
+  if (!own.waiting && (!started || asking())) return;
   const take = own.waiting ? dropped(e.dataTransfer, MOST_FILES).then((chosen) => own.chosen(chosen)) : dropped(e.dataTransfer).then((chosen) => files.examine(chosen));
   take.catch((error) => showNotice(`The files could not be read: ${error?.message ?? error}`, 1));
 });
@@ -216,7 +191,7 @@ const holdPage = (e: BeforeUnloadEvent) => {
 };
 
 window.addEventListener('keydown', (e) => {
-  if (!started || question || files.open || isBrowserKey(e)) return;
+  if (!started || asking() || isBrowserKey(e)) return;
   playerInput();
   // Ctrl+V reaches the game after the paste event has brought the text (DESIGN.md 10)
   if (e.ctrlKey && e.code === 'KeyV') {
@@ -235,7 +210,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  if (!started || question || files.open || isBrowserKey(e)) return;
+  if (!started || asking() || isBrowserKey(e)) return;
   const vk = KEY_CODES[e.code];
   e.preventDefault();
   if (e.code === 'KeyV') pasteKey = false;
@@ -430,13 +405,13 @@ function cursorCss(width: number, height: number, hotX: number, hotY: number, rg
   return `url(${c.toDataURL('image/png')}) ${hotX} ${hotY}, default`;
 }
 
-function showNotice(text: string, kind: number): void {
+function showNotice(text: string, kind: number, reload = false): void {
   const box = document.createElement('div');
   box.className = `notice notice-${kind}`;
   box.textContent = text;
   const close = document.createElement('button');
-  close.textContent = 'OK';
-  close.onclick = () => box.remove();
+  close.textContent = reload ? 'Reload' : 'OK';
+  close.onclick = () => (reload ? location.reload() : box.remove());
   box.append(close);
   notices.append(box);
 }
@@ -460,7 +435,7 @@ worker.onmessage = (ev: MessageEvent) => {
   const m = ev.data;
   switch (m.type) {
     case 'status': status.textContent = m.text; break;
-    case 'later': coming.textContent = m.percent < 100 ? `Downloading more maps and pictures: ${m.percent}%` : ''; break;
+    case 'later': coming.textContent = m.percent < 100 ? `Downloading: ${m.percent}%` : ''; break;
     case 'waiting': showWaiting(m.name, m.size); break;
     case 'started':
       started = true;
@@ -472,7 +447,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'title': document.title = m.text; break;
     case 'cursorDefine': cursors.set(m.id, cursorCss(m.width, m.height, m.hotX, m.hotY, m.rgba)); break;
     case 'cursor': canvas.style.cursor = cursors.get(m.id) ?? 'default'; break;
-    case 'notice': showNotice(m.text, m.kind); break;
+    case 'notice': showNotice(m.text, m.kind, m.reload); break;
     case 'openUrl': window.open(m.url, '_blank', 'noopener'); break;
     case 'clipboard': writeClipboard(m.text); break;
     case 'audio':
@@ -484,20 +459,17 @@ worker.onmessage = (ev: MessageEvent) => {
         else audio.apply(op as AudioOp);
       }
       break;
-    case 'question': ask(m.dialog, m.buttons, m.text); break;
-    case 'openFiles': files.start(m.own, m.kind); break;
+    case 'question': void ask(m.dialog, m.buttons, m.text); break;
+    case 'openFiles': void files.pick(); break;
     case 'ownAsk': own.ask(m.site, m.said); break;
     case 'ownProgress': own.progress(m.part); break;
     case 'ownReport': own.report(m.said); break;
     case 'ownDone': own.close(); break;
-    case 'importPlan': files.plan(m); break;
+    case 'importPlan': void files.plan(m); break;
     case 'importDone': files.done(m); break;
+    case 'downloadComes': files.busy('Saving...'); break;
     case 'download': files.download(m); break;
-    case 'downloadFailed': {
-      const text = files.downloadFailed(m);
-      if (text) showNotice(text, 1);
-      break;
-    }
+    case 'downloadFailed': files.downloadFailed(m); break;
     case 'fullscreen':
       wantFullscreen = m.enable;
       if (m.enable) enterFullscreen();
@@ -512,7 +484,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'stopped': showNotice(`The game has stopped: ${m.reason}.`, 0); started = false; break;
     case 'error':
       started = false;
-      showNotice(`The game could not run: ${m.message}`, 2);
+      showNotice(`The game could not run: ${m.message}`, 2, true);
       console.error(m.message);
       break;
   }

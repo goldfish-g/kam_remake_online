@@ -85,7 +85,7 @@ type
     {$IFDEF KMR_BROWSER}
     // Something came in from a file (KM_WebFiles): the lists select it, and the open page shows it.
     // aFolder: a KMR_FOLDER_ constant; not aShow while a game runs
-    procedure FilesImported(aFolder: Integer; const aName: UnicodeString; aShow: Boolean);
+    function FilesImported(aFolder: Integer; const aName: UnicodeString; aShow: Boolean): Boolean;
     {$ENDIF}
     procedure Resize(X,Y: Word); override;
     procedure UpdateHotkeys; override;
@@ -236,11 +236,15 @@ end;
 
 
 {$IFDEF KMR_BROWSER}
-procedure TKMMainMenuInterface.FilesImported(aFolder: Integer; const aName: UnicodeString; aShow: Boolean);
+// Returns whether the page that is open lists what came in
+function TKMMainMenuInterface.FilesImported(aFolder: Integer; const aName: UnicodeString; aShow: Boolean): Boolean;
 var
   pages: set of TKMMenuPageType;
 begin
+  Result := False;
   case aFolder of
+    KMR_FOLDER_SAVES_CMP:
+      Exit(aShow and (fMenuPage <> nil) and (fMenuPage.MenuType in [gpCampSelect, gpCampaign]));
     KMR_FOLDER_SAVES:
       begin
         gGameSettings.MenuSPSaveFileName := aName;
@@ -266,7 +270,11 @@ begin
 
   // Shown anew, a page reads its folder again
   if aShow and (fMenuPage <> nil) and (fMenuPage.MenuType in pages) then
+  begin
+    // Not every multiplayer map can be played alone
+    Result := (aFolder = KMR_FOLDER_MAPS) or (fMenuPage.MenuType <> gpSingleMap);
     PageChange(fMenuPage.MenuType);
+  end;
 end;
 
 

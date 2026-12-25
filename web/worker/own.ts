@@ -66,8 +66,8 @@ async function piecesOf(chosen: Chosen[]): Promise<Piece[]> {
     const { file } = chosen[0];
     const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 2).arrayBuffer()));
     if (head === 'PK') return (await readZip(file, 65000)).map((e) => ({ path: e.path, size: e.size, read: () => e.read() }));
-    if (head === 'MZ') throw new Unusable('That is a program. If it is the installer of KaM Remake, run it on a Windows PC first, then choose the folder it has made.');
-    throw new Unusable('That is a single file, and not a .zip file. Choose the folder KaM Remake is installed in, or a .zip file of it.');
+    if (head === 'MZ') throw new Unusable('That is a program, not the folder it is in.');
+    throw new Unusable('That is neither a folder nor a zip file.');
   }
   return chosen.map(({ path, file }) => ({ path, size: file.size, blob: file, read: async () => new Uint8Array(await file.arrayBuffer()) }));
 }
@@ -86,13 +86,13 @@ function findGame(pieces: Piece[], want: Manifest): Map<string, Piece> {
     const has = wanted.filter((w) => all.get(root + w)).length;
     if (!best || has > best.has) best = { root, has };
   }
-  if (!best) throw new Unusable('There is no KaM Remake in it. Choose the folder that has KaM_Remake.exe in it.');
+  if (!best) throw new Unusable('There is no KaM Remake in it.');
   const { root } = best;
   const inside = [...all].filter(([k]) => k.startsWith(root)).map(([k, p]) => [k.slice(root.length), p] as const);
   if (!inside.some(([k]) => k.startsWith('data/sprites/')) && inside.some(([k]) => k.startsWith('data/gfx/res/')))
-    throw new Unusable('That is the original Knights and Merchants. The files needed are those of KaM Remake: choose the folder that has KaM_Remake.exe in it.');
+    throw new Unusable('That is the original Knights and Merchants, not KaM Remake.');
   if (root === '' && inside.every(([k]) => k.startsWith('data/')))
-    throw new Unusable('That is only the folder "data" of the game. Choose the one it is in, which has KaM_Remake.exe in it.');
+    throw new Unusable('That is only its folder "data", not the whole.');
   return new Map(inside);
 }
 
@@ -349,7 +349,7 @@ export async function ownFiles(site: URL, cache: AssetCache, host: OwnHost, agai
   if (record && !again) {
     const made = await gather(want, others, record.bundles, cache, host.progress);
     if (made.said.needed.length === 0) return finish(made, false);
-    said = { why: 'This page has been updated and needs files it did not need before. Please choose the folder again.', needed: [], maps: [], others: [] };
+    said = { why: 'The game has been updated and needs your files again.', needed: [], maps: [], others: [] };
   }
   for (;;) {
     const chosen = await host.choose(about, said);

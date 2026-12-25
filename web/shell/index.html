@@ -12,46 +12,27 @@
      reaches the game as a click */
   #game { display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; pointer-events: none; }
-  #notices { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 10; }
-  .notice { background: #2a2418; border: 1px solid #806a40; padding: 10px 14px; max-width: 640px; display: flex; gap: 12px; align-items: start; white-space: pre-wrap; }
+  #notices { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16px); display: grid; gap: 8px; z-index: 10; }
+  .notice { background: #2a2418; border: 1px solid #806a40; padding: 10px 14px; max-width: 640px; box-sizing: border-box; overflow-wrap: anywhere; display: flex; gap: 12px; align-items: center; white-space: pre-wrap; }
   .notice-1 { border-color: #c09030; }
   .notice-2 { border-color: #c04030; }
-  .notice button { flex: none; }
+  .notice button { flex: none; min-width: 64px; min-height: 36px; font: inherit; color: #e8dcc0; background: #4a3c22; border: 1px solid #806a40; }
   /* A question from the game: over everything, the game gets no input until it is answered */
   .question { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0, 0, 0, 0.55); }
   .question > div { background: #2a2418; border: 1px solid #c09030; padding: 16px 20px; max-width: min(560px, calc(100vw - 32px)); }
   .question p { margin: 0 0 14px; white-space: pre-wrap; }
   .question div div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-  .question button { min-width: 88px; min-height: 36px; font: inherit; color: #e8dcc0; background: #4a3c22; border: 1px solid #806a40; }
-  /* Saves and maps as files (files.ts): larger than a question, and scrolled on a phone */
-  .files > div { box-sizing: border-box; width: min(620px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 16px);
-    overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
-  .files h2 { margin: 0 0 10px; font-size: 19px; }
-  .files h3 { margin: 18px 0 6px; font-size: 15px; }
-  .files p { margin: 0 0 10px; }
-  .files ul { margin: 0 0 10px; padding-left: 20px; }
-  .files dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0 0 14px; }
-  .files dt { color: #b8a880; }
-  .files dd { margin: 0; }
-  .files .name { font-size: 17px; font-weight: 600; }
-  .files .small { font-size: 13px; color: #c8b890; }
-  .files .said:empty { display: none; }
-  .files .said { border-left: 3px solid #c09030; padding-left: 10px; }
-  .files .all { display: flex; gap: 8px; align-items: center; min-height: 44px; }
-  .files .all input { width: 20px; height: 20px; }
-  .files div .row { justify-content: flex-start; margin: 0 0 10px; }
-  .files button { min-height: 44px; padding: 0 16px; }
-  .files button.main { background: #6b5426; border-color: #c09030; }
+  .question button { min-width: 88px; min-height: 44px; padding: 0 16px; font: inherit; color: #e8dcc0; background: #4a3c22; border: 1px solid #806a40; }
+  .question p { overflow-wrap: anywhere; } /* names of files */
   /* The player's own installation (own.ts) */
   .own { background: #000; }
-  .own .said { margin: 0 0 14px; }
-  .own summary { min-height: 32px; cursor: pointer; }
+  .own .wrong { color: #f0b050; }
   .own progress { width: 100%; height: 18px; accent-color: #c09030; }
   /* The counters and the speed test (?stats, ?bench) */
   #stats { position: fixed; bottom: 8px; right: 8px; padding: 2px 8px; background: rgba(0, 0, 0, 0.6); font-size: 13px; pointer-events: none; z-index: 5; }
-  /* Game files that come while the game runs, and one the game waits for */
-  #coming { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); padding: 2px 8px; background: rgba(0, 0, 0, 0.6); font-size: 13px; pointer-events: none; z-index: 5; }
-  #waiting { position: fixed; top: 40%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 12px 18px; background: #2a2418; border: 1px solid #c09030; text-align: center; pointer-events: none; z-index: 15; }
+  /* Game files that come while the game runs, and what the game or the player waits for */
+  #coming { position: fixed; bottom: 8px; left: 8px; padding: 2px 8px; background: rgba(0, 0, 0, 0.6); font-size: 13px; pointer-events: none; z-index: 5; }
+  #waiting, .line { position: fixed; top: 40%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 12px 18px; background: #2a2418; border: 1px solid #c09030; text-align: center; pointer-events: none; z-index: 15; }
   #coming:empty, #waiting:empty { display: none; }
   .bench ul { margin: 0 0 14px; padding-left: 20px; }
   .bench-progress { pointer-events: none; }

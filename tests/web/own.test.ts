@@ -13,6 +13,7 @@ import type { Manifest } from '../../web/tools/pack.ts';
 import { LAYOUTS, MemoryAssetCache, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
 import { RECORD, keptForOwn, ownFiles } from '../../web/worker/own.ts';
 import type { Chosen, Said } from '../../web/worker/own.ts';
+import { useless, without as without_ } from '../../web/shell/own.ts';
 import { writeZip } from '../../web/worker/zip.ts';
 
 const GAME: Record<string, string> = {
@@ -127,11 +128,13 @@ test('what cannot be the game is refused with the reason, and the page asks agai
     single('photo.jpg', 'JFIF'), single('broken.zip', 'PK, but nothing more'), folder(without(GAME, 'data/Sprites/Units_a.rxx')),
     folder({ ...GAME, 'data/defines/unit.dat': 'Units' }), folder(GAME),
   ]);
-  const why = [/no KaM Remake in it/, /original Knights and Merchants/, /only the folder "data"/, /installer/, /single file/, /cannot be used: it is damaged/];
+  const why = [/no KaM Remake in it/, /original Knights and Merchants/, /only its folder "data"/, /a program/, /neither a folder nor a zip/, /cannot be used: it is damaged/];
   assert.equal(said[0], undefined);
   why.forEach((w, i) => assert.match(said[i + 1]!.why!, w));
   assert.deepEqual(said[7]!.needed, [{ path: 'data/Sprites/Units_a.rxx', why: 'missing' }]);
+  assert.equal(useless(said[7]!), 'That KaM Remake is not complete: data/Sprites/Units_a.rxx is missing.');
   assert.deepEqual(said[8]!.needed, [{ path: 'data/defines/unit.dat', why: 'different' }]);
+  assert.equal(useless(said[8]!), 'That is another version of KaM Remake.');
   assert.deepEqual(files, GAME);
 });
 
@@ -146,6 +149,7 @@ test('a map or campaign that is not whole is left out, other files are done with
   const first = await v.play([folder(mine)]);
   assert.deepEqual(first.shown!.maps, [{ name: 'Campaigns/C', why: 'different' }, { name: 'Maps/m1', why: 'missing' }]);
   assert.deepEqual(first.shown!.others, [{ path: 'Music/a.ogg', why: 'missing' }]);
+  assert.equal(without_(first.shown!), 'Not in your folder: 2 maps (C, m1) and 1 sound or picture.');
   const left = without(GAME, 'Maps/m1/m1.dat', 'Maps/m1/m1.map', 'Maps/m1/m1.ogg', 'Campaigns/C/info.cmp', 'Campaigns/C/C01/C01.dat', 'Music/a.ogg');
   assert.deepEqual(first.files, left);
   assert.ok(!v.cache.items.has(v.manifest().packs.find((p) => p.id === 'maps')!.sha256), 'a pack that is not whole does not pass for the site\'s');

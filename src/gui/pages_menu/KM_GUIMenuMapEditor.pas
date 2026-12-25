@@ -146,7 +146,6 @@ uses
   KM_Resource, KM_ResFonts, KM_ResTypes,
   KM_CommonUtils, KM_MapUtilsExt,
   KM_GameAppSettings,
-  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapTypes;
 
 const
@@ -286,7 +285,7 @@ begin
 
       {$IFDEF KMR_BROWSER}
       // Between the list and the buttons below it
-      Files_Maps := TKMFileButtons.Create(Panel_MapEdLoad, 0, 570, 440, KMR_FILES_MAPS, False);
+      Files_Maps := TKMFileButtons.Create(Panel_MapEdLoad, 0, 570, 440);
       ColumnBox_MapEd.Height := Files_Maps.Top - 10 - ColumnBox_MapEd.Top;
       {$ENDIF}
 

@@ -143,7 +143,7 @@ type
     procedure SendFPSMeasurement(aFPS: Integer);
 
     procedure UnlockAllCampaigns;
-    {$IFDEF KMR_BROWSER}procedure FilesImported(aFolder: Integer; const aName: UnicodeString);{$ENDIF}
+    {$IFDEF KMR_BROWSER}function FilesImported(aFolder: Integer; const aName: UnicodeString): Boolean;{$ENDIF}
 
     procedure DebugControlsUpdated(Sender: TObject; aSenderTag: Integer);
 
@@ -574,10 +574,11 @@ end;
 
 {$IFDEF KMR_BROWSER}
 // The player brought in a save, a map or the progress in a campaign (kmr_files_imported)
-procedure TKMGameApp.FilesImported(aFolder: Integer; const aName: UnicodeString);
+function TKMGameApp.FilesImported(aFolder: Integer; const aName: UnicodeString): Boolean;
 var
   I: Integer;
 begin
+  Result := False;
   if fMainMenuInterface = nil then Exit;
 
   if aFolder = KMR_FOLDER_SAVES_CMP then
@@ -594,8 +595,9 @@ begin
 
     if gGame = nil then
       fMainMenuInterface.RefreshCampaigns;
-  end else
-    fMainMenuInterface.FilesImported(aFolder, aName, gGame = nil);
+  end;
+
+  Result := fMainMenuInterface.FilesImported(aFolder, aName, gGame = nil);
 end;
 
 

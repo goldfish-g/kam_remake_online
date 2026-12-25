@@ -86,12 +86,10 @@ export async function runBench(host: BenchHost): Promise<void> {
 
   const short = options.has('short');
   if (!options.has('auto')) {
-    say(short ? 'Short speed test. It plays two saved games for about two minutes and measures how smoothly they run. Please leave this page in front and do not touch anything while it runs.'
-      : 'Speed test. It loads a large saved game, plays it for about three minutes and measures how smoothly it runs. Please leave this page in front and do not touch anything while it runs.');
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
-    if (!wakeLock && navigator.maxTouchPoints > 0) say('On a phone or tablet, first set the screen to stay on for five minutes or more: if it switches off, the result does not count.');
+    say(`Keep this page in front for ${short ? 'two' : 'three'} minutes, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
     const button = document.createElement('button');
-    button.textContent = 'Start the speed test';
+    button.textContent = 'Start';
     body.append(button);
     button.focus();
     await new Promise((done) => button.addEventListener('click', done, { once: true }));
@@ -101,7 +99,7 @@ export async function runBench(host: BenchHost): Promise<void> {
   box.remove();
   body.replaceChildren();
   document.getElementById('notices')!.append(progress);
-  progress.textContent = 'Speed test: loading the saved game';
+  progress.textContent = 'Speed test: loading';
 
   const moveAround = async (ms: number) => {
     for (const key of [KEY.right, KEY.down, KEY.left, KEY.up]) await held(key, ms * pace);
@@ -115,7 +113,7 @@ export async function runBench(host: BenchHost): Promise<void> {
     host.size();
     await scene(`${MISSION.view}; zoom 1`);
     await measure('mission-own-size', 'an ordinary mission, the size of this window', () => wait(15000 * pace));
-    progress.textContent = 'Speed test: loading the second saved game';
+    progress.textContent = 'Speed test: loading';
     await scene('load "Speed test"');
     host.size(FULL_HD);
     await scene(`reveal; view ${TOWN}; zoom 1`);
@@ -154,7 +152,6 @@ export async function runBench(host: BenchHost): Promise<void> {
     const loadMs = await (short ? shortRun() : fullRun());
     if (loadMs === undefined) return; // hold
 
-    const saves = results.flatMap((r) => r.saves);
     report.extra = { bench: { options: [...options], loadMs, own, fullHD: FULL_HD, hidden, results } };
     await report.send();
     const named: Record<string, string> = {
@@ -165,19 +162,15 @@ export async function runBench(host: BenchHost): Promise<void> {
       'town-busy': 'A town, close up, the processor kept busy',
     };
     document.body.append(box);
-    say('Speed test finished.');
     const list = document.createElement('ul');
     for (const r of results) {
       const li = document.createElement('li');
-      li.textContent = `${named[r.name]}: ${Math.round(r.fps)} frames a second, slowest ${Math.round(r.interval.max)} ms`
-        + (short ? `; the game's step ${r.step.avg.toFixed(1)} ms, the rest ${r.rest.avg.toFixed(1)} ms` : '');
+      li.textContent = `${named[r.name]}: ${Math.round(r.fps)} frames a second`;
       list.append(li);
     }
     body.append(list);
-    if (saves.length > 0) say(`${saves.length} automatic saves; the longest held the picture up for ${Math.round(Math.max(...saves.map((x) => x.intervalMs)))} ms.`);
-    if (hidden) say('The page was not in front all the time, so please run the test again.');
-    say(report.kept ? `The result has been sent (${report.id}). You can close this page.`
-      : 'The result could not be sent. Please take a picture of this page.');
+    if (hidden) say('The page was not in front all the time. Please run the test again.');
+    else say(report.kept ? 'Done, and sent.' : 'The result could not be sent. Please take a picture of it.');
   } catch (e) {
     document.body.append(box);
     say(`The speed test failed: ${e instanceof Error ? e.message : e}`);

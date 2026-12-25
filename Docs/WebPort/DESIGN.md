@@ -170,7 +170,7 @@ procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
 procedure kmr_ws_event(aConn, aKind: Integer; aData: Pointer; aLen: Integer);  // kind: open, data, closed, error
 procedure kmr_http_done(aRequest, aStatus: Integer; aBody: Pointer; aLen: Integer);
 procedure kmr_dialog_result(aDialog, aAnswer: Integer);
-procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);   // what came into a folder of the game last; its list selects it (6.5)
+function kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer): LongBool; // what came into a folder of the game last; its list selects it, and is open (6.5)
 procedure kmr_music_ended(aChannel: Integer);
 procedure kmr_fullscreen(aActive: LongBool);   // the page entered or left full screen by itself (P5.8)
 procedure kmr_files_ready;                     // the packs that come after the start are all here (7.2, P8.2)
@@ -210,8 +210,8 @@ procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
 procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
 procedure sys_fullscreen(aEnable: LongBool);
 procedure sys_persist_flush;
-procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // the folder of one save or map (6.5)
-procedure sys_request_import(aKind: Integer);                                            // host asks for files, checks and stores them, calls kmr_files_imported
+procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // the folder of one save or map, or '' for all of the player's (6.5)
+procedure sys_request_import;                                                            // host asks for files, checks and stores them, calls kmr_files_imported
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 procedure sys_leave_warning(aEnable: LongBool);       // added in P5.8: a game in progress would be lost
@@ -364,20 +364,22 @@ As built in P6.6. Saves, replays and maps leave the browser as files and come in
 
 | Part | Does |
 |---|---|
-| `src/web/KM_WebFiles.pas` | `TKMFileButtons`: "Save to a file" and "Open from a file..." on the pages for loading, replays, single maps and the map editor, under `KMR_BROWSER`. The load page also says that saves are kept for this browser and address only |
+| `src/web/KM_WebFiles.pas` | `TKMFileButtons`: "Save to a file" and "Open from a file" on the pages for loading, replays, single maps and the map editor, under `KMR_BROWSER`; on the load page also "Save all to a file" |
 | `web/worker/transfer.ts`, `zip.ts` | In the game's worker, which has the files: reads what the player offers, checks it, stores it, and packs what goes out |
-| `web/shell/files.ts` | The page's window: chooses files, asks, tells the result, hands files to the browser's downloads |
+| `web/shell/files.ts` | On the page: opens the browser's file window, asks before anything is replaced, says what went wrong, hands files to the browser's downloads |
 
-- **The file** is an ordinary zip whose paths are those of the game's folder (`Saves/My game/My game.sav`). Unpacked into the desktop game's folder, it is in its place there. One save or map gives one file; "Save everything to one file" takes all saves and maps the player made or changed and the campaigns' progress, but not the game's own maps, settings, logs or `basesave`.
-- **In** come such zips, the desktop game's files as they are, and folders (not on phones), chosen or dropped on the page. A save needs its `.sav`, `.bas` and `.rpl`; a map its `.dat` and `.map`. The folder follows from the path in the file where that names one, else `Saves` (`SavesMP` with a `.sloc`) or `Maps`. Campaigns are not taken, only the progress in them.
+**One press for each.** The owner found the page's windows and explanations of the first version too many (2026-12-25). Saving hands the file to the browser, without a word. Opening shows the browser's own file window, and then the save or map is in the list, selected. The page speaks only when something would be replaced or went wrong, in one sentence with one or two buttons; when what came in is in none of the lists on the screen it says where it is; and when the work takes longer than 0.7 s it shows "Opening..." or "Saving...". A browser opens its file window only within a few seconds of the player's press. The press goes to the game first, and back; should that have taken too long, the page asks for a second press.
+
+- **The file** is an ordinary zip whose paths are those of the game's folder (`Saves/My game/My game.sav`). Unpacked into the desktop game's folder, it is in its place there. One save or map gives one file; "Save all to a file" takes all saves and maps the player made or changed and the campaigns' progress, but not the game's own maps, settings, logs or `basesave`.
+- **In** come such zips, the desktop game's files as they are, chosen or dropped on the page, and folders dropped on it. A save needs its `.sav`, `.bas` and `.rpl`; a map its `.dat` and `.map`. The folder follows from the path in the file where that names one, else `Saves` (`SavesMP` with a `.sloc`) or `Maps`. Campaigns are not taken, only the progress in them.
 - **Files may be a stranger's.** Each is read as the thing it claims to be before anything is stored:
   - Names follow the game's own rule for file names, Windows' rules, and allow no control or invisible characters. A zip with a path that leads out of it, or an absolute one, is refused as a whole. Whatever a zip says, a thing goes only into the one folder for its kind.
   - Only the file types a save or map has are taken. A file may have 64 MB, all together 256 MB and 1000 things; unpacking stops at the size the zip states.
   - A save's header is read as the game reads it, with the number of players checked, which the game itself does not do. A map may be 256 × 256 at the most, the game's limit. Progress may contain only the elements and attributes the game writes.
   - A map's script is taken as it is, as on the desktop. The game's interpreter runs it, and none of the calls it offers writes a file.
 - **Version.** The game opens only saves of its own version (`GAME_REVISION`), so another version's save is refused at once, with both versions named.
-- **Nothing is replaced unasked.** For something of the same name but other content, the window shows both and asks: keep both, leave it out, or replace. The very same content is not stored twice. The game's own maps are never replaced; a map of that name comes in as "(2)". An automatic save comes in under another name, since the game would soon overwrite it.
-- **Afterwards** the worker writes back at once (6.3) and calls `kmr_files_imported` for each folder that got something. The open list is read again and selects it. While a game runs, only the settings change.
+- **Nothing is replaced unasked.** For something of the same name but other content the page asks once: keep both, or replace; for a save it says which is newer. Progress in a campaign is there only once: keep mine, or replace, with the mission each is at. Esc leaves it out. The very same content is not stored twice, but selected in the list all the same. The game's own maps are never replaced; a map of that name comes in as "(2)". An automatic save comes in under another name, since the game would soon overwrite it.
+- **Afterwards** the worker writes back at once (6.3) and calls `kmr_files_imported` for each folder that got something. The open list is read again and selects it, and the call returns whether it did. While a game runs, only the settings change.
 - **Full screen.** The browser's file window may end it. That is not taken for the player's wish: the page enters it again with the next input.
 
 ---
@@ -459,7 +461,7 @@ As built. P5.6 made five packs of these groups, and the menu waited for all of t
 - **Local import.** The player selects their KaM Remake installation folder. The page hashes each file the manifest names (paths matched case-insensitively), reports anything missing or different, and stores the files in `kmr-assets`. From then on both sources look identical to the file system. As built (P5.7, `web/worker/own.ts`, `web/shell/own.ts`), reached with `?own` in the address:
   - **What is chosen.** The installation's folder, by the browser's folder window or dragged onto the page, or one `.zip` file of it. The game may lie deeper inside, and there may be more than one: the one that fits best is taken. The original Knights and Merchants, the folder `data` alone, the installer and other files are refused, each with its reason.
   - **What the folder need not have.** 30 of the game's files are texts that this repository tracks and may be newer than the release; at present two are (`data/defines/tiles.json`, `data/text/text.cze.libx`). The site gives these itself, 1.1 MB, in `open/<hash>`, listed in `own.json` with the release the rest is from (`web/tools/open.ts`). None is a file of the original game. Nothing is fetched from `assets/`, which need not exist.
-  - **What is missing or different.** Without any file of the packs every game needs (`isNeeded` in `web/worker/own.ts`) the game does not start; the page says which, and whether it looks like another version. A map or campaign that is not whole is left out, as are single on-demand files, and the page lists them before the game starts.
+  - **What is missing or different.** Without any file of the packs every game needs (`isNeeded` in `web/worker/own.ts`) the game does not start; the page says in one sentence what is wrong: another version, or the first file that is missing. A map or campaign that is not whole is left out, as are single on-demand files; the page names the first of them before the game starts, and says nothing when all is there.
   - **Storage.** The packs are put together in the page and kept under the hashes they have on the site, so an ordinary visit finds them too. On-demand files are kept in bundles of up to 150 files or 8 MB, since one write for each of the 5,492 took most of the import. The entry `own` records what there is and where; it is written last, so an interrupted import starts over.
   - **Later visits** ask for nothing. When the site has changed, new packs are made from the old ones and the site's own files, and the folder is asked for only if that is not enough. `?own=again` asks for it anyway.
   - **If the browser refuses to keep the files,** the game runs for this visit from the chosen files, and the page says so.

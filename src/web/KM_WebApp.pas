@@ -51,8 +51,9 @@ procedure kmr_fullscreen(aActive: LongBool);
 procedure kmr_music_ended(aStream: Integer);
 
 // Something the player chose came into the game's folders (sys_request_import, or files dropped on
-// the page): aFolder is a KMR_FOLDER_ constant, aName (UTF-8) the save or map to show in its list
-procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);
+// the page): aFolder is a KMR_FOLDER_ constant, aName (UTF-8) the save or map to show in its list.
+// Returns whether the list on the screen is the one
+function kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer): LongBool;
 // Every file of the game is here: at the start the page has only what the menu needs, and lists the
 // others, which arrive while the game runs (web/worker/later.ts). Called once
 procedure kmr_files_ready;
@@ -513,14 +514,15 @@ begin
 end;
 
 
-procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);
+function kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer): LongBool;
 var
   s: UTF8String;
 begin
+  Result := False;
   if not Ready then Exit;
   try
     SetString(s, aName, aLen);
-    {$IFDEF KMR_BROWSER}gGameApp.FilesImported(aFolder, UTF8Decode(s));{$ENDIF}
+    {$IFDEF KMR_BROWSER}Result := gGameApp.FilesImported(aFolder, UTF8Decode(s));{$ENDIF}
   except
     on E: Exception do Crash(E);
   end;

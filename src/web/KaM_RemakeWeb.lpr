@@ -31,7 +31,7 @@ procedure kmr_paste(aText: PAnsiChar; aLen: Integer); begin KM_WebApp.kmr_paste(
 procedure kmr_dialog_result(aDialog, aAnswer: Integer); begin KM_WebApp.kmr_dialog_result(aDialog, aAnswer); end;
 procedure kmr_fullscreen(aActive: LongBool); begin KM_WebApp.kmr_fullscreen(aActive); end;
 procedure kmr_music_ended(aStream: Integer); begin KM_WebApp.kmr_music_ended(aStream); end;
-procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer); begin KM_WebApp.kmr_files_imported(aFolder, aName, aLen); end;
+function kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer): LongBool; begin Result := KM_WebApp.kmr_files_imported(aFolder, aName, aLen); end;
 procedure kmr_files_ready; begin KM_WebApp.kmr_files_ready; end;
 function kmr_scene(aSteps: PAnsiChar; aLen: Integer): LongBool; begin Result := KM_WebApp.kmr_scene(aSteps, aLen); end;
 function kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer; begin Result := KM_WebApp.kmr_compress(aData, aSize, aOutSize); end;

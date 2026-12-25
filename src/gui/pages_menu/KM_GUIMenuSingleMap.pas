@@ -111,7 +111,6 @@ implementation
 uses
   KM_ResTexts, KM_ResFonts, KM_ResTypes,
   KM_CommonUtils, KM_RenderUI, KM_GameSettings,
-  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_MapUtils, KM_MapUtilsExt;
 
 const
@@ -216,7 +215,7 @@ begin
 
     {$IFDEF KMR_BROWSER}
     // Below the list, in line with the buttons on the left
-    Files_Maps := TKMFileButtons.Create(Panel_Single, ColumnBox_Maps.Left, aParent.Height - PAD_VERT - 30, half, KMR_FILES_MAPS, False);
+    Files_Maps := TKMFileButtons.Create(Panel_Single, ColumnBox_Maps.Left, aParent.Height - PAD_VERT - 30, half);
     ColumnBox_Maps.Height := Files_Maps.Top - 10 - ColumnBox_Maps.Top;
     {$ENDIF}
 

@@ -49,9 +49,9 @@ async function visit({ context, url = PLAIN, query = '?own&trace', viewport = [1
   await page.goto(`${url}/${query}`);
   const v = {
     page, context, log, at,
-    text: () => page.locator('.own > div').innerText({ timeout: 60000 }),
+    text: () => page.locator('.question > div').innerText({ timeout: 60000 }),
     async press(label) {
-      const b = page.locator('.own button', { hasText: label }).first();
+      const b = page.locator('.question button', { hasText: label }).first();
       await (touch ? b.tap() : b.click());
     },
     /** Chooses in the browser's file window; resolves when the page has something to say, or starts. */
@@ -60,7 +60,7 @@ async function visit({ context, url = PLAIN, query = '?own&trace', viewport = [1
       await chooser.setFiles(path);
       await page.locator('.own progress').waitFor({ timeout: 60000 });
       await until(async () => (await page.locator('.own progress').count()) === 0, 300000, 100);
-      return (await page.locator('.own').count()) > 0 ? v.text() : '';
+      return (await page.locator('.question').count()) > 0 ? v.text() : '';
     },
     async started(what) {
       const ok = await until(() => page.evaluate(() => !document.getElementById('status')), 120000, 100);
@@ -87,13 +87,13 @@ const replace = async (path, bytes) => { await rm(path); await writeFile(path, b
 const PARTS = {
   async folder(url = PLAIN, whole = true) {
     const v = await visit({ url, tag: whole ? 'folder' : 'secure' });
-    check('the page asks for the folder', /KaM Remake from your own files[\s\S]*r16397/.test(await v.text()));
+    check('the page asks for the folder', /Choose your KaM Remake folder, release r16397\. About 700 MB/.test(await v.text()));
     await v.shot('asks');
     const t = Date.now();
-    const said = await v.choose('Choose the folder...', FOLDER);
+    const said = await v.choose('Choose the folder', FOLDER);
     console.log(`       ${((Date.now() - t) / 1000).toFixed(1)} s from choosing the folder to its report; load ${await load()}`);
     // The test site has two maps the release does not have
-    check('it says what the folder does not have', /2 maps and campaigns[\s\S]*Maps\/tpr01: missing[\s\S]*Maps\/tsk01: missing/.test(said) && !/other file/.test(said), said.replace(/\s+/g, ' ').slice(0, 300));
+    check('it says what the folder does not have', /^Not in your folder: 2 maps \(tpr01, tsk01\)\.\s*Start the game$/.test(said), said.replace(/\s+/g, ' ').slice(0, 300));
     await v.shot('report');
     await v.press('Start the game');
     await v.started('the game starts');
@@ -131,16 +131,16 @@ const PARTS = {
   async refuse() {
     const v = await visit({ tag: 'refuse' });
     const says = async (what, dir, expected, shot) => {
-      const said = await v.choose('Choose the folder...', dir);
+      const said = await v.choose('Choose the folder', dir);
       check(what, expected.test(said), said.replace(/\s+/g, ' ').slice(0, 330));
       if (shot) await v.shot(shot);
     };
     await says('a folder without the game', '/e2e/t7', /no KaM Remake in it/);
-    await says('only its data folder', join(FOLDER, 'data'), /only the folder "data"/);
-    await says('an incomplete one', await variant('incomplete', (d) => rm(join(d, 'data/sprites/Units_a.rxx'))), /not complete: 1 file[\s\S]*Units_a\.rxx: missing/, 'incomplete');
+    await says('only its data folder', join(FOLDER, 'data'), /only its folder "data"/);
+    await says('an incomplete one', await variant('incomplete', (d) => rm(join(d, 'data/sprites/Units_a.rxx'))), /not complete: data\/Sprites\/Units_a\.rxx is missing/i, 'incomplete');
     await says('another version', await variant('other', async (d) => {
       for (const f of ['Houses_a', 'Trees_a', 'Units_a', 'GUIMain']) await replace(join(d, 'data/sprites', `${f}.rxx`), Buffer.alloc(1000));
-    }), /another version[\s\S]*release r16397; 4 files/, 'version');
+    }), /another version[\s\S]*release r16397/, 'version');
     await v.context.close();
   },
 
@@ -155,12 +155,12 @@ const PARTS = {
     await small.shot('asks');
     await small.context.close();
     const v = await visit({ tag: 'phone', viewport: [816, 906], touch: true });
-    check('on a phone the zip file comes first', /Choose a \.zip file\.\.\.[\s\S]*Choose the folder\.\.\./.test(await v.text()));
+    check('on a phone the zip file comes first', /or a zip file of it\.[\s\S]*Choose a zip file[\s\S]*Choose the folder/.test(await v.text()));
     await v.shot('asks');
     const t = Date.now();
-    const said = await v.choose('Choose a .zip file...', zip);
+    const said = await v.choose('Choose a zip file', zip);
     console.log(`       ${((Date.now() - t) / 1000).toFixed(1)} s from choosing the zip file to the report; load ${await load()}`);
-    check('it is read', /game is ready/.test(said), said.replace(/\s+/g, ' ').slice(0, 200));
+    check('it is read', /^Not in your folder: 2 maps/.test(said), said.replace(/\s+/g, ' ').slice(0, 200));
     await v.shot('report');
     await v.press('Start the game');
     await v.started('the game starts');
@@ -175,8 +175,8 @@ const PARTS = {
     await allHere(a.page);
     await a.page.close();
     const b = await visit({ context: a.context, tag: 'both' });
-    check('the own way asks all the same', /your own files/.test(await b.text()));
-    await b.choose('Choose the folder...', FOLDER);
+    check('the own way asks all the same', /your KaM Remake folder/.test(await b.text()));
+    await b.choose('Choose the folder', FOLDER);
     await b.press('Start the game');
     await b.started('it starts from the folder');
     b.noAssets();
