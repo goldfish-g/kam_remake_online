@@ -417,6 +417,23 @@ function showNotice(text: string, kind: number, reload = false): void {
   notices.append(box);
 }
 
+// A link of the game's, or one of its files
+function openTab({ url, file, name }: { url?: string; file?: Blob; name?: string }): void {
+  if (url) window.open(url, '_blank', 'noopener');
+  if (!file) return;
+  const at = URL.createObjectURL(file);
+  // A browser that opens no tab may still save it
+  if (!window.open(at, '_blank')) saveAs(at, name!);
+  setTimeout(() => URL.revokeObjectURL(at), 60000);
+}
+
+function saveAs(address: string, name: string): void {
+  const link = document.createElement('a');
+  link.href = address;
+  link.download = name;
+  link.click();
+}
+
 async function writeClipboard(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
@@ -455,7 +472,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'cursorDefine': cursors.set(m.id, cursorCss(m.width, m.height, m.hotX, m.hotY, m.rgba)); break;
     case 'cursor': canvas.style.cursor = cursors.get(m.id) ?? 'default'; break;
     case 'notice': showNotice(m.text, m.kind, m.reload); break;
-    case 'openUrl': window.open(m.url, '_blank', 'noopener'); break;
+    case 'openUrl': openTab(m); break;
     case 'clipboard': writeClipboard(m.text); break;
     case 'audio':
       for (const op of m.ops as (AudioOp | MusicOp)[]) {

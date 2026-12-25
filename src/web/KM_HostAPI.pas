@@ -25,6 +25,8 @@ procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
 // A message for the player that needs no answer (the game's MessageDlg); aKind is KMR_NOTICE_*
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer);
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
+// Shows one of the game's files that the browser can show: the description of a map, a PDF
+procedure sys_open_document(aPath: PAnsiChar; aLen: Integer);
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 // A question for the player, one the game asks with a choice of buttons (work package P5.8).
 // aButtons has the bit 1 shl Ord(b) set for each TMsgDlgBtn b offered. The answer, the chosen
@@ -76,6 +78,7 @@ procedure HostCrash(const aText: string);
 procedure HostClipboardWrite(const aText: string);
 procedure HostNotice(aKind: Integer; const aText: string);
 procedure HostOpenURL(const aUrl: string);
+procedure HostOpenDocument(const aPath: string);
 procedure HostCompressLater(const aFileName: string; aTail: Cardinal);
 procedure HostOfferDownload(const aPath: string);
 procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
@@ -129,6 +132,11 @@ end;
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
 begin
   SDLHostOpenURL(aUrl, aLen);
+end;
+
+procedure sys_open_document(aPath: PAnsiChar; aLen: Integer);
+begin
+  SDLHostOpenURL(aPath, aLen);
 end;
 
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
@@ -185,6 +193,7 @@ procedure sys_cursor_set(aId: Integer); external 'sys' name 'sys_cursor_set';
 procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_clipboard_write';
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_notice';
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer); external 'sys' name 'sys_open_url';
+procedure sys_open_document(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_open_document';
 procedure sys_crash(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_crash';
 procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_question';
 procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_loading';
@@ -249,6 +258,15 @@ var
 begin
   s := UTF8String(aUrl);
   sys_open_url(PAnsiChar(s), Length(s));
+end;
+
+
+procedure HostOpenDocument(const aPath: string);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aPath);
+  sys_open_document(PAnsiChar(s), Length(s));
 end;
 
 

@@ -210,6 +210,7 @@ procedure sys_cursor_set(aId: Integer);
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer);                    // never blocks
 procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer);     // answer: kmr_dialog_result
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
+procedure sys_open_document(aPath: PAnsiChar; aLen: Integer);   // one of the game's files, in a tab of its own (P6.8)
 procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
 procedure sys_fullscreen(aEnable: LongBool);
 procedure sys_persist_flush;

@@ -177,12 +177,16 @@ begin
 end;
 
 
-// As the desktop's CloseQuery decides whether to ask: a game in progress that is not a replay
+// As the desktop's CloseQuery decides whether to ask: a game in progress that is not a replay. But not
+// for the results of a game that is over, where only a campaign has something to lose: its next mission
+// is unlocked on the way back to the menu
 procedure UpdateLeaveWarning;
 var
   inGame: Boolean;
 begin
   inGame := (gGameApp <> nil) and (gGameApp.Game <> nil) and not gGameApp.Game.Params.IsReplay;
+  if inGame and not gGameApp.Game.Params.IsCampaign and (gGameApp.Game.GamePlayInterface <> nil) then
+    inGame := not gGameApp.Game.GamePlayInterface.StatsOpened;
   if inGame = gLeaveWarning then Exit;
   gLeaveWarning := inGame;
   sys_leave_warning(inGame);
@@ -192,6 +196,13 @@ end;
 function OpenLink(const aURL: string): Boolean;
 begin
   HostOpenURL(aURL);
+  Result := True;
+end;
+
+
+function OpenGameFile(const aPath: string): Boolean;
+begin
+  HostOpenDocument(aPath);
   Result := True;
 end;
 
@@ -292,6 +303,7 @@ begin
     OnMessageDlg := ShowNotice;
     OnAskQuestion := AskPlayer;
     OnOpenURL := OpenLink;
+    OnOpenDocument := OpenGameFile;
     gMain := TKMMain.Create;
     if not gMain.Start(aWidth, aHeight) then
       gCrashed := True;

@@ -1,8 +1,8 @@
 unit LCLIntf;
 { Stand-in for the LCL's LCLIntf (Docs/WebPort/DESIGN.md 2 and 10).
   Key state is fed by the platform layer (SetKeyDown) from the input events it forwards, so
-  GetKeyState answers as Windows does: negative while the key is held. Opening links and
-  documents goes to OnOpenURL, which the platform layer sets. }
+  GetKeyState answers as Windows does: negative while the key is held. Opening links goes to
+  OnOpenURL, opening documents to OnOpenDocument, which the platform layer sets. }
 {$MODE Delphi}{$H+}
 
 interface
@@ -15,6 +15,7 @@ type
 
 var
   OnOpenURL: TOpenURLHandler;
+  OnOpenDocument: TOpenURLHandler;
 
 function GetKeyState(nVirtKey: Integer): SmallInt;
 procedure SetKeyDown(aVirtKey: Integer; aDown: Boolean);
@@ -75,10 +76,9 @@ begin
 end;
 
 
-// There is no file manager to open a local document with
 function OpenDocument(const aPath: string): Boolean;
 begin
-  Result := False;
+  Result := Assigned(OnOpenDocument) and OnOpenDocument(aPath);
 end;
 
 

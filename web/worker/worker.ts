@@ -286,6 +286,12 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     sys_clipboard_write: (ptr: number, len: number) => post('clipboard', { text: text(ptr, len) }),
     sys_notice: (kind: number, ptr: number, len: number) => post('notice', { kind, text: text(ptr, len) }),
     sys_open_url: (ptr: number, len: number) => post('openUrl', { url: text(ptr, len) }),
+    // The description of a map, a PDF (work package P6.8). What is missing the player has been told
+    sys_open_document: (ptr: number, len: number) => {
+      const path = text(ptr, len);
+      const data = files!.readFile(path);
+      if (data) post('openUrl', { file: new Blob([data as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), name: path.split('/').pop() });
+    },
     sys_crash: (ptr: number, len: number) => {
       const message = text(ptr, len);
       console.error(`[game crashed] ${message}`);
