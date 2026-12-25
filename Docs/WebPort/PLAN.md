@@ -124,6 +124,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Why.** Free Pascal's WebAssembly threads are young, and threads in browsers need shared memory with special HTTP headers. Nothing in the game needs them for correctness.
 - **Proven by.** T2, T3 (autosave duration).
 - **If autosaves cause a visible hitch.** Hand the raw save bytes to the browser's `CompressionStream` and write the file when it finishes.
+- **Applied 2026-12-24 (T7f, P6.4), in another form.** An autosave of the heaviest save held the picture for half a second, nine tenths of it compression. The save is now written uncompressed, and a second worker compresses it with the game's own code beside the game (DESIGN.md 6.3). Not `CompressionStream`: its bytes differ between browsers, and multiplayer compares whole save files. The game itself still runs without threads.
 
 ### D7. The game runs in a Web Worker and draws to an OffscreenCanvas
 
@@ -135,6 +136,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Cost.** Audio, cursor, clipboard, fullscreen and dialogs go through messages. Queries that need an immediate answer (is this sound still playing?) are answered from bookkeeping kept in the worker.
 - **Rejected.** Main thread only: simpler, but item 1 breaks multiplayer in normal use.
 - **Proven by.** T7, T7a.
+- **Confirmed 2026-12-24 (T7a)** in Chromium and Firefox: hidden for ten minutes under the heaviest save, the worker kept 31 to 40 calls a second and the WebSocket stayed open. Chrome can still freeze a hidden, silent tab with heavy computing after five minutes when its Energy Saver is on, and an open WebSocket is not among the published exceptions (T7.md). The fallback below is kept for that case (P7.6).
 - **If hidden-tab ticking fails in a browser.** Keep a silent audio stream alive (audible tabs are not throttled); if that fails too, document the limitation for that browser.
 
 ### D8. Platform layer: a web variant of `KM_Main` replaces the forms
@@ -149,6 +151,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Rejected.** Rewriting the renderer (large divergence from upstream, no reference to compare against until finished). Emulating in JavaScript (a boundary crossing per vertex).
 - **Proven by.** T6 natively, T7f in the browser.
 - **If batching is not enough.** Rewrite only the sprite submission in `TKMRenderPool` to hand quads straight to the batcher. The rest stays on the layer.
+- **Measured 2026-12-24 (T7f).** Ordinary views leave ample time at 60 frames a second. The view of a whole 256 × 256 map does not, and there the fallback above would not be enough: a frame sends 7.9 MB of vertex data, two thirds of it the terrain's. If that view has to be faster, less data has to be sent (`trials/G2.md`).
 
 ### D10. Files: WASI file API over our own virtual file system
 
@@ -499,15 +502,15 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 | R2 | The simulation is too slow in WebAssembly, especially with many AI players. | T3 | Optimisation switches, `wasm-opt`, profiling. Hard stop if more than 3× over budget. |
 | R3 | Upstream keeps adding syntax Free Pascal rejects. | Lint, every merge | Convert on merge. This is a permanent cost of the fork; nothing is asked of upstream. |
 | R4 | Free Pascal and Delphi builds differ in results or file layouts, so official saves do not load or cross-play desyncs. | T2 step 5, T5 | Packing directives, value converters, local fixes; otherwise web-only rooms (D15). |
-| R5 | Hidden-tab throttling stalls multiplayer. | T7a | Timer in the worker; silent-audio keepalive; documented limitation per browser. |
+| R5 | Hidden-tab throttling stalls multiplayer. | T7a | Timer in the worker (enough in Chromium and Firefox, T7a); silent-audio keepalive for Chrome's Energy Saver, to be tried in P7.6; documented limitation per browser. |
 | R6 | Rights to the original game's assets. | Section 9 | Player-supplied assets by default (D11). Hosting them would need the rights holder's permission. |
-| R7 | The compatibility layer cannot batch well enough. | T6, T7f | Direct batcher submission for sprites (D9). |
-| R8 | Browser shortcuts collide with game controls (function keys, Ctrl combinations, Escape in fullscreen). | T7b | Web default keymap; keyboard lock in fullscreen on Chromium; installed-app mode. |
+| R7 | The compatibility layer cannot batch well enough. | T6, T7f | Seen only in the view of a whole large map (T7f). Sending less vertex data (`trials/G2.md`); direct batcher submission for sprites (D9). |
+| R8 | Browser shortcuts collide with game controls (function keys, Ctrl combinations, Escape in fullscreen). | T7b | Settled in T7b: no action is unreachable. The browser keeps F11, F12 and reloading; keyboard lock in fullscreen on Chromium; installed-app mode (P8.3). |
 | R9 | Memory: 4 GB address space, sprite data held in memory. | T3, T7g | Release source data after upload; cached atlases; interpolation off. |
 | R10 | Safari gaps: OGG decoding, storage quotas, OffscreenCanvas defects. The owner has no Safari, so its engine is tested as WebKit on Linux through Playwright, which is not Apple's build. | T7, P8.1 | Safari is a second tier with documented workarounds; a run in Apple's Safari, on a Mac or a remote-browser service, before release. |
 | R11 | Relay: every web player appears from one address; the relay could be abused as a proxy. | T8 | Allow-list from the master server, rate limits, more than one relay. |
 | R12 | PascalScript's RTTI path misbehaves (the game calls it unstable on Delphi). | T1d, T4 | Generated trampolines (D13). |
-| R13 | Saves lost when a browser evicts storage. | T7d | Request persistent storage; flush on page hide; easy export; warn when storage is not persistent. |
+| R13 | Saves lost when a browser evicts storage. | T7d | Request persistent storage and flush on page hide (done); easy export (P6.6); warn when storage is not persistent (open). Safari deletes after seven days of use without a visit. |
 | R14 | Deep recursion exhausts the engine's call stack, which a page cannot enlarge: each WebAssembly frame also uses the engine's own stack (about 1 MB in V8), so the module's 16 MiB stack does not help. Seen in T2: the walk-connect flood fill recursed once per tile and trapped on a 4-player map. | T2 fixtures, T3 | Rewrite recursion whose depth grows with the map as loops with an explicit stack (done for the flood fill); fixtures on large maps; a recursion stress fixture. |
 
 ---
@@ -518,7 +521,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 2. **Replays for T5.** At least 30 recorded with that release, covering multiplayer, AI and scripted maps. (No longer needed from the owner: since 2026-12-08 the release records them itself under Wine, `trials/T5.md`. Replays of real games played by people are still welcome, because they hold player commands.)
 3. **Asset hosting.** Confirm the default (players supply their own installation), or decide to seek permission to host the data.
 4. **Reference machine.** One named laptop with integrated graphics for the frame-rate and tick-time criteria. (Named on 2026-12-19: a Samsung Galaxy Z Fold7, a phone: Snapdragon 8 Elite for Galaxy, Adreno 830 graphics, 12 GB of memory, 8-inch inner screen at 2184 x 1968. Settled on 2026-12-20: it is also a device the game must be playable on, with the basic touch of section 1.)
-5. **Hosting.** A hostname with TLS for the site and the relay. Not needed before P7.
+5. **Hosting.** A hostname with TLS for the site and the relay. Not needed before P7. (Since 2026-12-24 the test server can be reached through one, behind a password.)
 6. **Browser floor.** Confirm Chrome/Edge 137, Firefox 131, Safari 18.4 is acceptable.
 7. **Reporting the two Free Pascal defects.** Filing needs an account with that project; the patch files are written to be pasted.
 

@@ -174,6 +174,10 @@ procedure kmr_files_imported(aKind, aCount: Integer);
 procedure kmr_music_ended(aChannel: Integer);
 procedure kmr_fullscreen(aActive: LongBool);   // the page entered or left full screen by itself (P5.8)
 
+// beside the game
+function  kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer;   // in a second instance of the module, whose game never starts (6.3, P6.4)
+function  kmr_scene(aSteps: PAnsiChar; aLen: Integer): LongBool;   // scene steps for the page's speed test (11, T7f)
+
 // memory
 function  kmr_alloc(aSize: Integer): Pointer;
 procedure kmr_free(aPtr: Pointer);
@@ -210,6 +214,7 @@ procedure sys_request_import(aKind: Integer);                                   
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 procedure sys_leave_warning(aEnable: LongBool);       // added in P5.8: a game in progress would be lost
+procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);   // added in P6.4: a save whose end is not compressed yet (6.3)
 ```
 
 As built in P5.8 (`src/web/KM_HostAPI.pas`; `KM_HostSDL` under the SDL host):
@@ -229,12 +234,14 @@ As built in P5.8 (`src/web/KM_HostAPI.pas`; `KM_HostSDL` under the SDL host):
 Per `kmr_frame(nowMs, visible)`:
 
 1. Fire due `TTimer` stand-ins.
-2. **Ticks.** `due = timeSinceTick div tickInterval`. Run up to `due` ticks, stopping early once the tick budget for this call is used (10 ms when visible, 40 ms when hidden). Advance the schedule by `due` intervals either way.
+2. **A tick**, if one is due, or the automatic save that the last tick asked for. As built, one tick per call, as `DoIdle` has it. The schedule then moves on by whole intervals. In the browser a single player's automatic save is made in the frame after its tick (`TKMGame.AutoSave`, `DoDueAutosave`; T7f), so that a long tick and a long save do not add up in one frame. In multiplayer it stays in the tick, because every player saves at the same moment of the game and the files must be the same.
 3. **UI state.** `UpdateState` if 100 ms have passed.
 4. **Background jobs.** `TKMInlineThread.RunPending`, which runs the jobs the desktop runs on threads (the scans of maps, saves and campaigns; section 1.4). Natively, their results reach the main thread through `CheckSynchronize` in the message loop.
 5. **Idle state and render**, on the render schedule (the game's own frame-rate cap), as the desktop's `DoRender` (`src/KM_Main.pas:523`): `UpdateStateIdle` with the time since the last slot, then `Render` if `visible`. `UpdateStateIdle` moves scrolling and zoom by the time it is given, so it runs once per slot however often the host calls; when hidden the slots still run, because networking is pumped there, and only the drawing is skipped. (P3 found the first version, which ran it on every call with the time since the last render, scrolling up to 16 times too fast under a host that calls every millisecond; a 120 Hz display with a 60 FPS cap would have doubled it.)
 
-The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden **(confirm: T7a)**.
+**Render slots in the browser** (T7f). The schedule of step 5 goes by the clock in the native builds. In the browser it goes by the display's frames, whose times `requestAnimationFrame` hands over and `kmr_frame` passes on: a frame is drawn when at least two thirds of the cap's interval lie between it and the last one drawn. With the 60 FPS cap that is every frame up to 90 Hz and every second one at 120 Hz. By the clock, the frame after each long tick came too soon after the end of that tick's work and was left out, ten to fifteen times a second.
+
+The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while the page is visible and from a 20 ms timer while it is hidden. Confirmed in T7a: hidden for ten minutes with the heaviest save running, Chromium made 35 to 40 calls a second and Firefox 31 to 37. Whether the next animation frame is asked for before or after a frame's work makes no difference in either browser (`tests/web/t7/raf.mjs`).
 
 `Set8087CW` and the related assertion do nothing in the web build.
 
@@ -300,7 +307,7 @@ Wrap mode `GL_CLAMP` becomes clamp-to-edge. Filters pass through. Texture names 
 
 ### 5.7 Counters
 
-Per frame (`GLLayerLastFrame`, from one `glFinish` to the next): draw calls, batches ended by each cause, vertices, bytes uploaded, texture uploads, and the time spent inside the back end's draw, upload, clear and flush calls. The scene harness prints them for the frame it captures. The layer's own processor time is measured by difference rather than counted per call, since 80,000 primitives a frame would make the clock reads cost more than the layer: the harness draws the frame five times as it is and five times with the layer dry (`GLLayerSetDry`: vertex, draw, clear and buffer calls return at once, so what remains is the game's own drawing code), and the layer's time is the first less the back end's time less the second. A development overlay that shows them during play comes with T7f.
+Per frame (`GLLayerLastFrame`, from one `glFinish` to the next): draw calls, batches ended by each cause, vertices, bytes uploaded, texture uploads, and the time spent inside the back end's draw, upload, clear and flush calls. The scene harness prints them for the frame it captures. The layer's own processor time is measured by difference rather than counted per call, since 80,000 primitives a frame would make the clock reads cost more than the layer: the harness draws the frame five times as it is and five times with the layer dry (`GLLayerSetDry`: vertex, draw, clear and buffer calls return at once, so what remains is the game's own drawing code), and the layer's time is the first less the back end's time less the second. In the browser, `?stats` shows the frame rate and reports the draw calls of a visit (section 11).
 
 ---
 
@@ -332,6 +339,11 @@ As built in P5.5 (`web/wasi/persist.ts`, `web/worker/idb.ts`):
 - At start, after the packs are unpacked and before the module is instantiated, every record is applied over the base.
 - Every change made through the WASI layer records its path: writes, truncation, creation, times, deletions and renames (a renamed folder records every file in it, under the old path and the new). Two seconds after the first recorded change, each recorded path is written back: the whole file if it exists, a whiteout if it was a base file, and otherwise its record is removed. Write-back also happens at once when the page is hidden, when the game quits and after a crash. The timer runs from the first change rather than from a file's close, because the log is opened, appended and closed for each line. `sys_persist_flush` is not wired, because nothing has needed it.
 - `Logs`: at start only the five newest files directly in it are restored; the rest are removed from the store. The game's own clean-up of old logs deletes through the WASI layer as usual.
+- **Saved games are compressed after they are written** (P6.4; `web/worker/compress.ts`). Compressing takes nine tenths of a save's time, a third of a second and more in a long game. So the game writes the file's last part, the body, uncompressed, which the format allows and which makes a valid save at once. `sys_compress_later` names the place where it begins. A second worker holds a second instance of the module, whose game never starts, and compresses the body with the game's own code (`kmr_compress`). The result goes into the file, which is then byte for byte what the game would have written. A file that was renamed meanwhile, as each automatic save is, is still found; one that was deleted or written again is left alone. If the second worker fails, the save stays larger and valid.
+  - Not the browser's `CompressionStream`, which PLAN.md D6 had foreseen: browsers compress to other bytes than the game's zlib, and players of a multiplayer game compare checksums of their whole save files (`src/res/KM_Saves.pas`).
+  - The save made on returning to the lobby (`RETURN_TO_LOBBY_SAVE`) is still compressed at once, because there the players' files are compared straight away.
+  - The replay's save points, every fifteen minutes of the game, are still compressed inside the frame (WORK.md P6.4).
+- **When browsers delete it** (MDN, "Storage quotas and eviction criteria", read 2026-12-24). A site's data is deleted as a whole or not at all. Chrome, Edge and Firefox delete only when the disk runs low or the browser's total is used up, the site used longest ago first, and never a site with persistent storage. Safari, with its tracking prevention on, also deletes what scripts stored by a site without a click or tap in the last seven days of browser use. A site may store up to 60% of the disk in Chrome, Edge and Safari 17 and later, and in Firefox the smaller of 10 GiB and 10% of the disk.
 - Persistent storage: the page asks once, on the first input, where the browser offers it, which is secure contexts only (HTTPS or localhost, not plain HTTP over the private network). In a fresh profile Chromium refuses, since it grants by engagement, and Firefox asks the player. The game is not told the answer yet, so its menu cannot warn the player yet.
 - If IndexedDB cannot be opened, the game runs with its files in memory only, and the page tells the player that nothing will be kept.
 - One tab at a time is assumed: two tabs of the game would each write their own changes over the other's.
@@ -400,7 +412,7 @@ As built (P5.6; `exedir-kmr`, the r16397 release with the repository's `data/`):
   - After a successful load, entries the manifest no longer names are deleted.
   - Without IndexedDB the cache lives in memory, so every visit fetches everything.
   - Measured with the development server (`FLOW=revisit`): a repeat visit transfers no bodies at all, every file answering 304, and has the 195 MB of packs from the cache in 1.2 s (Chromium) and 2.3 s (Firefox).
-  - On reload, Chromium with SwiftShader takes 3.9 s to create the WebGL2 context, against 15 ms on a first visit. Firefox takes 140 ms. This is attributed to the software renderer, to be checked on real hardware in T7g.
+  - On reload, Chromium with SwiftShader takes 3.9 s to create the WebGL2 context, against 15 ms on a first visit. Firefox takes 140 ms. This is attributed to the software renderer. In T7g a reload took 2.1 s in Chromium and 1.0 s in Firefox for it, and a first visit 0.1 to 0.2 s, again without a graphics card. The time on real hardware is in every report a visit sends (section 11, `start`).
 - **Local import.** The player selects their KaM Remake installation folder. The page hashes each file the manifest names (paths matched case-insensitively), reports anything missing or different, and stores the files in `kmr-assets` under the same hashes. From then on both sources look identical to the file system.
 
 The manifest holds paths, sizes and hashes only, so the site can publish it without publishing the files.
@@ -548,7 +560,8 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Focus.** When the canvas loses focus or the page is hidden, the shell sends key-up for every held key and button-up for every held button, then `kmr_focus(False)`.
 - **Touch** (`web/shell/touch.ts`, basic touch of PLAN section 1). Gestures become the mouse input the game already takes: a tap is a left click; a press held 500 ms is a right click; one finger dragged is a left-button drag; two fingers dragged are a middle-button drag at their midpoint, which is the game's own drag-scroll; pinching sends a wheel step for each 15% change in finger distance, restarting the drag-scroll around it, as the drag keeps the map under its starting point at the zoom it began with. A third finger is ignored. A finger lifted within 8 pixels of a screen edge leaves the pointer 8 pixels inside, as the game scrolls while the pointer rests at an edge. Touches do not move the focus, so the on-screen keyboard stays up while the player taps the game. The first touch shows two buttons: the keyboard, a hidden text field whose characters reach the game as `kmr_char` and whose Backspace and Enter as keys; and full screen. The keyboard overlays the page rather than resizing it (`interactive-widget=overlays-content`).
 - **Trace.** With `?trace` in the address, the page logs every event it sends the game to the console.
-- **Browser shortcuts.** Default handling is prevented for every key while the canvas has focus, except a short pass-through list fixed by T7b.
+- **Browser shortcuts** (T7b). Default handling is prevented for every key while the canvas has focus, except for `isBrowserKey` in `web/shell/keys.ts`: F11, F12, Ctrl+R or Cmd+R, and Ctrl+F5. F5 alone goes to the game, which uses it. The keys that browsers never hand to a page in a normal window are Ctrl+N, T, W and Tab. The game binds none of them, but Ctrl+W closes the window, after the question about the running game.
+- **Escape in full screen.** Browsers leave full screen on Escape and do not pass the key on. In Chromium, on a secure address, the page therefore locks it (`navigator.keyboard.lock(['Escape'])`) while in full screen: a press goes to the game, and holding it leaves full screen. Firefox has no keyboard lock, so there Escape leaves full screen and a second press reaches the game.
 
 ---
 
@@ -556,7 +569,10 @@ Captured on the page's main thread and forwarded to the worker in order.
 
 - **Log.** `gLog` writes to `/kmr/Logs` as today. Development builds mirror each line to `sys_log`.
 - **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, which names the Pascal functions because the module carries a name section, appends the end of the log, and offers the result as a download.
-- **Counters.** Tick time, frame time, the GL counters of 5.7, module memory size, unsaved bytes in the file system, network bytes in and out. One overlay, toggled by a development key.
+- **Counters.** As built in T7 (`web/worker/stats.ts`, `web/shell/stats.ts`), loaded only when the address asks for them:
+  - `?stats` shows a line at the bottom right with the frames of the last second and the longest time between two of them. It also sends a report of the visit to the server the page came from, after three seconds, every fifteen seconds and when the page is hidden: frame times and work per frame, automatic saves, draw calls, game and texture memory, the steps of the start with their times, hidden stretches, and the browser, screen and graphics card. The project's test server keeps the reports (`tools/web.sh reports <dir>`). Any other server refuses the first one, and the page stops sending.
+  - `?bench` is the speed test: it loads the heavy saved game that `tools/web.sh bench` puts on a test site, shows it five ways, measures each and sends the result.
+  - Not counted yet: network bytes, for P7.
 - **Debugger.** Development builds carry DWARF for Chrome's WebAssembly debugging extension **(confirm: T1)**. Anything that can be reproduced natively is debugged in an SDL or headless build instead.
 
 ---
@@ -569,4 +585,5 @@ Measured in T1 (`trials/T1.md` has the full table). These are properties of the 
 - **A trap ends the current export, not the module.** The export wrapper of 3.1 rule 7 cannot see it; the host does, as a runtime error. The host treats any trap as a crash: it reports it and stops the frame driver.
 - **Threads never start.** Creating a thread raises nothing and its `Execute` never runs. The game's background jobs therefore run on the main thread (sections 1.4 and 4).
 - **`Extended` is 64-bit**, as in 64-bit Delphi and unlike 32-bit Delphi and x86-64 Linux.
+- **A single player's automatic save is made one frame after its tick** (section 4), before the next tick. The state saved is the same.
 - **Mono OGG sounds have their true length.** The desktop game takes every OGG for stereo (`KM_Sound`, `ov_pcm_total * 4`), so it counts a mono one as playing for twice its length, the second half silent. The web build reads the length from the file.
