@@ -6,11 +6,13 @@
 #                                                       builds the site into <site dir>
 #   WEB=<dir> tools/web.sh code <site dir>              puts new scripts and module into a site
 #                                                       built before, keeping its game files
-#   tools/web.sh bench <saved game folder> <site dir>   puts the speed test's saved game into a
-#                                                       site: a folder holding "Speed test.sav",
-#                                                       .bas and .rpl (trial T7 item f); ?bench in
-#                                                       the address then runs it. ?stats shows and
-#                                                       sends the counters of an ordinary visit
+#   tools/web.sh bench <saved game folder> <site dir>   puts a saved game of the speed test into a
+#                                                       site (trial T7 item f): a folder holding
+#                                                       "Speed test.sav", .bas and .rpl, for ?bench
+#                                                       in the address, or the same of "Long
+#                                                       mission", which ?bench=short needs as well.
+#                                                       ?stats shows and sends the counters of an
+#                                                       ordinary visit
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
 #                                                       http://<this machine>:<port>/
 #   tools/web.sh log | stop
@@ -102,13 +104,15 @@ case "${1:-}" in
   bench)
     SAVED=${2:?usage: tools/web.sh bench <saved game folder> <site dir>}
     OUT=${3:?site dir}
-    [ -f "$SAVED/Speed test.sav" ] || { echo "$SAVED holds no 'Speed test.sav'" >&2; exit 2; }
+    NAMED=
+    for n in 'Speed test' 'Long mission'; do [ ! -f "$SAVED/$n.sav" ] || NAMED=$n; done
+    [ -n "$NAMED" ] || { echo "$SAVED holds neither 'Speed test.sav' nor 'Long mission.sav'" >&2; exit 2; }
     {
       tar -c web/tools
-      tar -c -C "$SAVED" --transform 's,^\.,bench/Speed test,' .
+      tar -c -C "$SAVED" --transform 's,^\.,bench,' .
       tar -c -C "$OUT" --transform 's,^,site/,' manifest.json
     } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
-        sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --add bench site Bench >&2 && tar -c -C site .' \
+        sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --add bench site "Bench/$1" >&2 && tar -c -C site .' - "$NAMED" \
       | tar -x -C "$OUT"
     ;;
   start)
@@ -178,5 +182,5 @@ case "${1:-}" in
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     exit $rc ;;
   *)
-    sed -n '2,34p' "$0" >&2; exit 2 ;;
+    sed -n '2,36p' "$0" >&2; exit 2 ;;
 esac

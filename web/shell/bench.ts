@@ -3,6 +3,10 @@
 // only presses the button. The saved game is on test sites alone (tools/web.sh bench), and what
 // the test writes is kept apart from the player's own saves (worker.ts, prepareBench).
 //
+// ?bench=short is a run of its own, about two minutes: an ordinary mission two hours in, then the
+// heavy game's town twice, as it is and with the processor kept busy between frames. A phone lowers
+// its processor's clock while the game mostly waits, and the difference shows how much that costs.
+//
 // ?bench=auto starts without the button, quick measures for a shorter time, dry leaves the draw
 // calls out (the game's own work, without a graphics card), hold only loads the game and leaves it
 // running (item a, a hidden page); several are joined by commas.
@@ -23,6 +27,8 @@ export interface BenchHost {
 
 const FULL_HD = { width: 1920, height: 1080 };
 const TOWN = '125 91';
+// The ordinary mission: a computer player's town
+const MISSION = { save: 'Long mission', view: 'hand 1' };
 const KEY = { left: 37, up: 38, right: 39, down: 40, speed3: 117 };
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -78,8 +84,10 @@ export async function runBench(host: BenchHost): Promise<void> {
     host.send({ kind: 'keyUp', vk: key, shift: 0 });
   };
 
+  const short = options.has('short');
   if (!options.has('auto')) {
-    say('Speed test. It loads a large saved game, plays it for about three minutes and measures how smoothly it runs. Please leave this page in front and do not touch anything while it runs.');
+    say(short ? 'Short speed test. It plays two saved games for about two minutes and measures how smoothly they run. Please leave this page in front and do not touch anything while it runs.'
+      : 'Speed test. It loads a large saved game, plays it for about three minutes and measures how smoothly it runs. Please leave this page in front and do not touch anything while it runs.');
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
     if (!wakeLock && navigator.maxTouchPoints > 0) say('On a phone or tablet, first set the screen to stay on for five minutes or more: if it switches off, the result does not count.');
     const button = document.createElement('button');
@@ -95,21 +103,39 @@ export async function runBench(host: BenchHost): Promise<void> {
   document.getElementById('notices')!.append(progress);
   progress.textContent = 'Speed test: loading the saved game';
 
-  try {
-    await wait(300);
-    const own = host.size();
+  const moveAround = async (ms: number) => {
+    for (const key of [KEY.right, KEY.down, KEY.left, KEY.up]) await held(key, ms * pace);
+  };
+  const shortRun = async (): Promise<number> => {
+    const loadMs = await scene(`load "${MISSION.save}"`);
+    host.size(FULL_HD);
+    await scene(`reveal; ${MISSION.view}; zoom 1`);
+    await measure('mission-town', 'an ordinary mission, a town', () => wait(20000 * pace));
+    await measure('mission-scrolling', 'an ordinary mission, moving over the map', () => moveAround(5000));
+    host.size();
+    await scene(`${MISSION.view}; zoom 1`);
+    await measure('mission-own-size', 'an ordinary mission, the size of this window', () => wait(15000 * pace));
+    progress.textContent = 'Speed test: loading the second saved game';
+    await scene('load "Speed test"');
+    host.size(FULL_HD);
+    await scene(`reveal; view ${TOWN}; zoom 1`);
+    await measure('town', 'a large battle', () => wait(20000 * pace));
+    worker.postMessage({ type: 'busy', on: true });
+    await measure('town-busy', 'a large battle, the processor kept busy', () => wait(20000 * pace));
+    worker.postMessage({ type: 'busy', on: false });
+    return loadMs;
+  };
+  const fullRun = async (): Promise<number | undefined> => {
     const loadMs = await scene('load "Speed test"');
     host.size(FULL_HD);
     // The middle of the busiest town; the map is shown, as at the end of a long game
     await scene(`reveal; view ${TOWN}; zoom 1`);
     if (options.has('hold')) {
       host.size();
-      return;
+      return undefined;
     }
     await measure('town', 'a town, close up', () => wait(20000 * pace));
-    await measure('scrolling', 'moving over the map', async () => {
-      for (const key of [KEY.right, KEY.down, KEY.left, KEY.up]) await held(key, 5000 * pace);
-    });
+    await measure('scrolling', 'moving over the map', () => moveAround(5000));
     await scene(`view ${TOWN}; zoom 0.1`);
     await measure('whole-map', 'as much of the map as fits', () => wait(20000 * pace));
     host.size();
@@ -119,6 +145,14 @@ export async function runBench(host: BenchHost): Promise<void> {
     // Three times the speed brings the automatic saves on, one for each minute of the game
     await held(KEY.speed3, 50);
     await measure('fast', 'three times the speed, with automatic saves', () => wait(60000 * pace));
+    return loadMs;
+  };
+
+  try {
+    await wait(300);
+    const own = host.size();
+    const loadMs = await (short ? shortRun() : fullRun());
+    if (loadMs === undefined) return; // hold
 
     const saves = results.flatMap((r) => r.saves);
     report.extra = { bench: { options: [...options], loadMs, own, fullHD: FULL_HD, hidden, results } };
@@ -126,13 +160,17 @@ export async function runBench(host: BenchHost): Promise<void> {
     const named: Record<string, string> = {
       town: 'A town, close up', scrolling: 'Moving over the map', 'whole-map': 'As much of the map as fits',
       'own-size': `The size of this window (${own.width} x ${own.height})`, fast: 'Three times the speed',
+      'mission-town': 'Ordinary mission, a town', 'mission-scrolling': 'Ordinary mission, moving over the map',
+      'mission-own-size': `Ordinary mission, the size of this window (${own.width} x ${own.height})`,
+      'town-busy': 'A town, close up, the processor kept busy',
     };
     document.body.append(box);
     say('Speed test finished.');
     const list = document.createElement('ul');
     for (const r of results) {
       const li = document.createElement('li');
-      li.textContent = `${named[r.name]}: ${Math.round(r.fps)} frames a second, slowest ${Math.round(r.interval.max)} ms`;
+      li.textContent = `${named[r.name]}: ${Math.round(r.fps)} frames a second, slowest ${Math.round(r.interval.max)} ms`
+        + (short ? `; the game's step ${r.step.avg.toFixed(1)} ms, the rest ${r.rest.avg.toFixed(1)} ms` : '');
       list.append(li);
     }
     body.append(list);

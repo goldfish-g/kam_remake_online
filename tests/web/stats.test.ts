@@ -32,6 +32,18 @@ test('an even 50 frames a second', () => {
   assert.equal(r.drawCalls, 100);
 });
 
+test('the game\'s step is counted apart from the rest of the frame', () => {
+  const s = new FrameStats(0);
+  for (let i = 0; i < 60; i++) {
+    const step = i % 6 === 0 ? { ms: 10, ticks: i === 0 ? 2 : 1 } : undefined;
+    s.frame({ start: i * 16, end: i * 16 + (step ? 12 : 2), drawn: i !== 6, calls: 1, saved: false, step });
+  }
+  const r = s.summary().current;
+  assert.deepEqual([r.step.frames, r.step.ticks, r.step.avg, r.step.max], [10, 11, 10, 10]);
+  assert.deepEqual([r.rest.avg, r.rest.max], [2, 2]);
+  assert.equal(r.work.max, 12);
+});
+
 test('a save that holds up the next frame is found, with its work', () => {
   const s = new FrameStats(0);
   let t = play(s, 0, 10, 16);

@@ -305,6 +305,7 @@ end;
 procedure TKMMain.Frame(aNowMs: Double; aVisible: Boolean);
 var
   elapsed, renderInterval, frameTime: Cardinal;
+  {$IFDEF KMR_BROWSER}tick: Cardinal;{$ENDIF}
 begin
   if fStopRequested or (gGameApp = nil) then Exit;
 
@@ -315,7 +316,18 @@ begin
   elapsed := TimeSince(fTickSchedule);
   if {$IFDEF KMR_BROWSER}not gGame.DoDueAutosave and{$ENDIF} (elapsed >= fGameTickInterval) then
   begin
+    {$IFDEF KMR_BROWSER}
+    if gGame <> nil then
+    begin
+      tick := gGame.Params.Tick;
+      sys_step_begin;
+    end;
+    {$ENDIF}
     gGameApp.DoGameTick;
+    {$IFDEF KMR_BROWSER}
+    if gGame <> nil then
+      sys_step_end(gGame.Params.Tick - tick);
+    {$ENDIF}
     fTickSchedule := CalculateSchedule(fTickSchedule, elapsed, fGameTickInterval);
   end;
   if fStopRequested or (gGameApp = nil) then Exit;

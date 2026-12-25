@@ -73,6 +73,8 @@ let backend: GLBackend | undefined;
 let compressor: SaveCompressor | undefined;
 let files: MemFS | undefined;
 let presented = false;
+let stepFrom = 0;
+let step: { ms: number; ticks: number } | undefined;
 const decoder = new TextDecoder('utf-8');
 const encoder = new TextEncoder();
 
@@ -216,6 +218,9 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     // A saved game to compress while the game plays on (compress.ts; work package P6.4)
     sys_compress_later: (ptr: number, len: number, tail: number) => compressor?.later(text(ptr, len), tail >>> 0),
     sys_leave_warning: (enable: number) => post('leaveWarning', { enable: enable !== 0 }),
+    // The game's step within a frame, for the counters
+    sys_step_begin: () => { if (stats) stepFrom = performance.now(); },
+    sys_step_end: (ticks: number) => { if (stats) step = { ms: performance.now() - stepFrom, ticks }; },
   };
 }
 
@@ -249,6 +254,7 @@ function withText<T>(value: string, call: (ptr: number, len: number) => T): T {
 // and whether it wrote a saved game
 function countedFrame(s: FrameStats, now: number): void {
   presented = false;
+  step = undefined;
   const calls = backend!.calls;
   const changes = files!.changes.size;
   const start = performance.now();
@@ -256,7 +262,7 @@ function countedFrame(s: FrameStats, now: number): void {
   const end = performance.now();
   // Paths changed are listed until they are written back, seconds later (persist.ts)
   const saved = files!.changes.size > changes && [...files!.changes.keys()].some((k) => k.endsWith('.sav'));
-  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved });
+  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved, step });
   if (end - statsSent >= 1000) sendStats(end);
 }
 
@@ -297,6 +303,17 @@ function schedule(again = false): void {
   if (visible && raf) raf(run);
   else setTimeout(() => run(performance.now()), 20);
 }
+
+// The speed test's "processor kept busy" (web/shell/bench.ts): this thread never rests between two
+// frames. It works in slices of 2 ms, so a frame that is due, or input, waits no longer than that
+let busy = false;
+const slices = new MessageChannel();
+slices.port1.onmessage = () => {
+  if (!busy) return;
+  const until = performance.now() + 2;
+  while (performance.now() < until);
+  slices.port2.postMessage(0);
+};
 
 // Start-up timings, in milliseconds since the worker began (trial T7 item g: load times)
 const marks: { step: string; ms: number }[] = [];
@@ -460,6 +477,10 @@ self.onmessage = (ev: MessageEvent) => {
           const ok = withText(m.steps as string, (ptr, len) => game!.kmr_scene(ptr, len)) !== 0;
           post('sceneDone', { ok, ms: Math.round(performance.now() - from) });
         }
+        break;
+      case 'busy':
+        if (m.on && !busy) slices.port2.postMessage(0);
+        busy = m.on;
         break;
       case 'segment':
         if (stats) post('segmentDone', { summary: stats.begin(m.name, performance.now()) });

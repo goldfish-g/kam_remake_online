@@ -42,6 +42,7 @@ export interface FrameEntry {
   drawn: boolean; // the game drew
   calls: number; // draw calls it made
   saved: boolean; // it wrote a saved game
+  step?: { ms: number; ticks: number }; // the game's step in it, if one was due
 }
 
 /** One stretch of visible play. */
@@ -54,6 +55,9 @@ export class Segment {
   calls = 0;
   interval = new Histogram(); // from one drawn frame to the next, as the player sees it
   work = new Histogram(); // the game's own time in a drawn frame
+  step = new Histogram(); // of that, the game's step (its ticks), in the frames that have one
+  rest = new Histogram(); // and what is left, in every drawn frame: drawing and the interface
+  ticks = 0;
   saves: { at: number; workMs: number; intervalMs: number }[] = [];
   /** The longest frames, for tracing: when, how long the game worked, and how long until the next one. */
   longest: { at: number; workMs: number; intervalMs: number; saved: boolean }[] = [];
@@ -71,6 +75,8 @@ export class Segment {
       interval: this.interval.summary(),
       over50ms: this.interval.above(50),
       work: this.work.summary(),
+      step: { ...this.step.summary(), frames: this.step.count, ticks: this.ticks },
+      rest: this.rest.summary(),
       drawCalls: this.frames ? Math.round(this.calls / this.frames) : 0,
       saves: this.saves,
       longest: this.longest,
@@ -160,6 +166,10 @@ export class FrameStats {
     }
     this.count(e.end);
     const workMs = e.end - e.start;
+    if (e.step) {
+      this.segment.step.add(e.step.ms);
+      this.segment.ticks += e.step.ticks;
+    }
     if (!e.drawn) {
       this.segment.undrawn++;
       // A tick played between two drawn frames holds up the later one all the same
@@ -173,6 +183,7 @@ export class FrameStats {
     s.frames++;
     s.calls += e.calls;
     s.work.add(workMs);
+    s.rest.add(workMs - (e.step?.ms ?? 0));
     // An interval belongs to the frame that made the next one late
     const last = this.lastDrawn;
     if (last) {

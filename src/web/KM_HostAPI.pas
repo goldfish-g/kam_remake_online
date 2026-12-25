@@ -39,6 +39,10 @@ procedure sys_fullscreen(aEnable: LongBool);
 // Whether leaving now would lose a game in progress. The host then asks before the page closes:
 // the desktop's close question (TKMMain.CloseQuery)
 procedure sys_leave_warning(aEnable: LongBool);
+// Around the game's step within a frame, for the host's counters (the speed test, trial T7 item f):
+// what a frame takes besides is drawing and the interface. aTicks: how many ticks the step played
+procedure sys_step_begin;
+procedure sys_step_end(aTicks: Integer);
 
 const
   KMR_NOTICE_INFO = 0;
@@ -139,6 +143,14 @@ end;
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);
 begin
 end;
+
+procedure sys_step_begin;
+begin
+end;
+
+procedure sys_step_end(aTicks: Integer);
+begin
+end;
 {$ELSE}
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_log';
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_set_title';
@@ -155,6 +167,8 @@ procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer); 
 procedure sys_fullscreen(aEnable: LongBool); external 'sys' name 'sys_fullscreen';
 procedure sys_leave_warning(aEnable: LongBool); external 'sys' name 'sys_leave_warning';
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal); external 'sys' name 'sys_compress_later';
+procedure sys_step_begin; external 'sys' name 'sys_step_begin';
+procedure sys_step_end(aTicks: Integer); external 'sys' name 'sys_step_end';
 {$ENDIF}
 
 
