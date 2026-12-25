@@ -126,6 +126,7 @@ type
     fBackGroundPic: TKMPic;
     {$IFDEF KMR_BROWSER}
     fSpritesLoaded: Boolean;
+    fSpritesFailedAt: Cardinal; // TimeGet, 0 if they did not fail
     function GetBackGroundPic: TKMPic;
     {$ENDIF}
 
@@ -970,11 +971,22 @@ end;
 // The browser loads a campaign's pictures when it is first shown. Those of all campaigns are a fifth
 // of what a first visit would download before the menu, and would stay on the graphics card for good
 function TKMCampaign.GetBackGroundPic: TKMPic;
+const
+  SPRITES_AGAIN_MS = 3000; // the pages ask several times in a row
 begin
-  if not fSpritesLoaded then
-  begin
-    fSpritesLoaded := True;
+  if not fSpritesLoaded and ((fSpritesFailedAt = 0) or (TimeSince(fSpritesFailedAt) > SPRITES_AGAIN_MS)) then
+  try
     LoadSprites;
+    fSpritesLoaded := True;
+  except
+    // The connection is gone; the page has told the player
+    on E: Exception do
+    begin
+      gLog.AddTime('No pictures for campaign ' + fSpec.IdStr + ': ' + E.Message);
+      fSpritesFailedAt := Max(1, TimeGet);
+      fBackGroundPic.RX := rxCustom;
+      fBackGroundPic.ID := 0;
+    end;
   end;
   Result := fBackGroundPic;
 end;

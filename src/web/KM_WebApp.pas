@@ -185,6 +185,8 @@ end;
 
 procedure Crash(E: Exception);
 begin
+  if E is EAbort then Exit; // whoever raised it has told the player (TKMGameApp.LoadGameAssets)
+
   gCrashed := True;
   HostCrash(E.ClassName + ': ' + E.Message);
 end;

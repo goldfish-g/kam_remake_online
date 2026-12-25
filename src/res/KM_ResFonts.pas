@@ -138,6 +138,9 @@ type
   private
     fLoadLevel: TKMFontLoadLevel;
     fFontData: array [TKMFont] of TKMFontSpec;
+    {$IFDEF KMR_BROWSER}
+    fFullFonts: set of TKMFont;
+    {$ENDIF}
     function GetFontData(aIndex: TKMFont): TKMFontSpec;
   public
     constructor Create;
@@ -148,6 +151,9 @@ type
     class function GuessPalette(const aFileName: string): TKMPal;
 
     procedure LoadFonts(aLoadLevel: TKMFontLoadLevel = fllFull);
+    {$IFDEF KMR_BROWSER}
+    procedure LoadFull(aFont: TKMFont);
+    {$ENDIF}
     procedure ExportFonts;
   end;
 
@@ -569,6 +575,32 @@ begin
   totalTime := TimeSince(startTime);
   gLog.AddTime('Font load took ' + IntToStr(totalTime) + 'ms');
 end;
+
+
+{$IFDEF KMR_BROWSER}
+// One font with all its letters. In the browser those outside the first atlas are downloaded when they
+// are read, and all fonts would be 12 MB. Without a connection the font stays as it was
+procedure TKMResFonts.LoadFull(aFont: TKMFont);
+var
+  fntPath: string;
+begin
+  if (fLoadLevel = fllFull) or (aFont in fFullFonts) then Exit;
+
+  fntPath := ExeDir + TKMFontSpec.FONTS_FOLDER + FontTypeName[aFont] + '.' + TKMFontSpec.DEFAULT_EXT;
+  try
+    fFontData[aFont].LoadFontX(fntPath, fllFull);
+    Include(fFullFonts, aFont);
+  except
+    on E: Exception do
+    begin
+      gLog.AddTime('Font ' + FontTypeName[aFont] + ' could not be loaded in full: ' + E.Message);
+      fFontData[aFont].LoadFontX(fntPath, fllMinimal);
+    end;
+  end;
+  fFontData[aFont].GenerateTextures(FONT_INFO[aFont].TexMode);
+  fFontData[aFont].Compact;
+end;
+{$ENDIF}
 
 
 procedure TKMResFonts.ExportFonts;

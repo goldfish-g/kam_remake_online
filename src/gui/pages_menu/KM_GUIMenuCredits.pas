@@ -121,7 +121,11 @@ begin
   if gRes.Fonts.LoadLevel <> fllFull then
   begin
     gSystem.Cursor := kmcAnimatedDirSelector;
+    {$IFDEF KMR_BROWSER}
+    gRes.Fonts.LoadFull(fntGrey); // the one the names are written in
+    {$ELSE}
     gRes.LoadLocaleFonts(gGameSettings.Locale, True);
+    {$ENDIF}
     gSystem.Cursor := kmcDefault;
   end;
 

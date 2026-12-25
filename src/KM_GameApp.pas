@@ -537,7 +537,22 @@ begin
 
   GameLoadingStep(gResTexts[TX_MENU_LOADING_DEFINITIONS]);
   gRes.OnLoadingText := GameLoadingStep;
+  {$IFDEF KMR_BROWSER}
+  try
+    gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows);
+  except
+    // The sprites may still be to download, and the connection gone. There is no game yet: whoever
+    // was about to make one is left by EAbort, which KM_WebApp lets pass
+    on E: Exception do
+    begin
+      gLog.AddTime('Game resources could not be loaded: ' + E.Message);
+      fMainMenuInterface.PageChange(gpError, 'The game files for this could not be downloaded.||Please check your connection and try again.');
+      Abort;
+    end;
+  end;
+  {$ELSE}
   gRes.LoadGameResources(gGameSettings.GFX.AlphaShadows);
+  {$ENDIF}
 
   GameLoadingStep(gResTexts[TX_MENU_LOADING_INITIALIZING]);
 
