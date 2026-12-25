@@ -4,12 +4,12 @@ interface
 uses
   Generics.Collections,
   KM_CommonClasses, KM_Defaults, KM_Points,
-  KM_Units, KM_Houses;
+  KM_Entity, KM_Units, KM_Houses;
 
 type
   TKMUnitsCollection = class
   private
-    fUnits: TKMList;
+    fUnits: TKMEntityList;
     function GetUnit(aIndex: Integer): TKMUnit; inline;
     function GetCount: Integer;
   public
@@ -43,7 +43,7 @@ type
 implementation
 uses
   Classes, Math, Types, SysUtils,
-  KM_Entity, KM_Terrain,
+  KM_Terrain,
   KM_Game, KM_GameParams, KM_HandsCollection, KM_Log, KM_Resource, KM_ResUnits, KM_UnitWarrior,
   KM_UnitActionWalkTo, KM_GameUIDTracker,
   KM_DevPerfLog, KM_DevPerfLogTypes,
@@ -55,7 +55,7 @@ constructor TKMUnitsCollection.Create;
 begin
   inherited Create;
 
-  fUnits := TKMList.Create;
+  fUnits := TKMEntityList.Create;
 end;
 
 
@@ -226,16 +226,8 @@ end;
 
 
 function TKMUnitsCollection.GetUnitByUID(aUID: Integer): TKMUnit;
-var
-  I: Integer;
 begin
-  Result := nil;
-  for I := 0 to Count - 1 do
-    if aUID = Units[I].UID then
-    begin
-      Result := Units[I];
-      exit;
-    end;
+  Result := TKMUnit(fUnits.GetByUID(aUID));
 end;
 
 

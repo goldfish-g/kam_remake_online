@@ -3,14 +3,14 @@ unit KM_HouseCollection;
 interface
 uses
   Generics.Collections,
-  KM_Houses,
+  KM_Entity, KM_Houses,
   KM_CommonClasses, KM_Defaults, KM_Points,
   KM_ResTypes;
 
 type
   TKMHousesCollection = class
   private
-    fHouses: TKMList; //Private to hide methods we don't want to expose
+    fHouses: TKMEntityList; //Private to hide methods we don't want to expose
 
     procedure DoAddHouse(aHouse: TKMHouse);
     function AddToCollection(aHouseType: TKMHouseType; aPosX, aPosY: Integer; aOwner: TKMHandID; aHBS: TKMHouseBuildState):TKMHouse;
@@ -52,7 +52,6 @@ type
 implementation
 uses
   Classes, SysUtils, Types, Math,
-  KM_Entity,
   KM_Game, KM_GameParams, KM_GameUIDTracker, KM_Terrain,
   KM_HandTypes, KM_HandEntity,
   KM_HouseInn, KM_HouseMarket, KM_HouseBarracks, KM_HouseSchool, KM_HouseStore, KM_HouseArmorWorkshop, KM_HouseSwineStable,
@@ -66,7 +65,7 @@ constructor TKMHousesCollection.Create;
 begin
   inherited;
 
-  fHouses := TKMList.Create;
+  fHouses := TKMEntityList.Create;
 end;
 
 
@@ -216,13 +215,8 @@ end;
 
 
 function TKMHousesCollection.GetHouseByUID(aUID: Integer): TKMHouse;
-var
-  I: Integer;
 begin
-  Result := nil;
-  for I := 0 to Count - 1 do
-    if aUID = Houses[I].UID then
-      Exit(Houses[I]);
+  Result := TKMHouse(fHouses.GetByUID(aUID));
 end;
 
 

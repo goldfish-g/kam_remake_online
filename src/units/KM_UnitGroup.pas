@@ -3,7 +3,7 @@ unit KM_UnitGroup;
 interface
 uses
   Generics.Collections,
-  KM_Defaults, KM_CommonClasses, KM_Points, KM_Houses, KM_Units,
+  KM_Defaults, KM_CommonClasses, KM_Entity, KM_Points, KM_Houses, KM_Units,
   KM_UnitWarrior,
   KM_UnitGroupTypes,
   KM_HandEntity;
@@ -197,7 +197,7 @@ type
   //Collection of Groups
   TKMUnitGroups = class
   private
-    fGroups: TKMList;
+    fGroups: TKMEntityList;
 
     function GetCount: Integer;
     function GetGroup(aIndex: Integer): TKMUnitGroup;
@@ -238,7 +238,7 @@ type
 implementation
 uses
   Classes, Math, SysUtils, Types, TypInfo,
-  KM_CommonTypes, KM_Entity,
+  KM_CommonTypes,
   KM_Game, KM_GameParams, KM_GameUIDTracker,
   KM_Hand, KM_HandsCollection,
   KM_Terrain, KM_CommonUtils,
@@ -2362,7 +2362,7 @@ constructor TKMUnitGroups.Create;
 begin
   inherited Create;
 
-  fGroups := TKMList.Create;
+  fGroups := TKMEntityList.Create;
 end;
 
 
@@ -2433,16 +2433,8 @@ end;
 
 
 function TKMUnitGroups.GetGroupByUID(aUID: Integer): TKMUnitGroup;
-var
-  I: Integer;
 begin
-  Result := nil;
-  for I := 0 to Count - 1 do
-    if aUID = Groups[I].UID then
-    begin
-      Result := Groups[I];
-      Break;
-    end;
+  Result := TKMUnitGroup(fGroups.GetByUID(aUID));
 end;
 
 

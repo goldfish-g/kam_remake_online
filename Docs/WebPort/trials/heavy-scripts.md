@@ -81,7 +81,7 @@ Those ticks now take 14 ms. The new function gave the same text as the old one f
 
 Points 1 to 4 are ready (2026-12-25). Tried first on today's build, they found four faults that had nothing to do with speed, two of which ended the game in the browser ([T4.md](T4.md), findings 9 to 12). Three are fixed; the fourth is how the script engine works, on the PC too, and stays.
 
-**The index has been through them already**, in a copy outside this repository, against the native build without it: 410 of the 411 missions are identical (the 411th is T4's finding 7), and so are the six fixtures over a full hour, all script functions and all 65 made-up scripts. It is not part of the game yet: it belongs to the proposal.
+**The index has been through them** against the native build without it, before it went into the game (2026-12-25): 410 of the 411 missions are identical (the 411th is T4's finding 7), and so are the six fixtures over a full hour, all script functions and all 65 made-up scripts. It is in every build, the PC one too: it finds what the walk found, and only its speed differs.
 
 ## How heavy a script may be
 
