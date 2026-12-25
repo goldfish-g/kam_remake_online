@@ -9,9 +9,12 @@
 // other file of `core` and `game` the game does not start. A map or campaign that is not whole is
 // left out, and so are on-demand files. The player is told of each.
 //
-// What was brought in is written down in the cache (RECORD): the manifest of what there is. When the
-// site changes, its new packs are made from the old ones and the project's own files, and the player
-// is asked again only if that is not enough.
+// On-demand files are kept in bundles: there are thousands, most of them small, and one write into the
+// browser's storage for each took nearly all the time of the import.
+//
+// What was brought in is written down in the cache (RECORD): the manifest of what there is, and what
+// is in which bundle. When the site changes, its new packs are made from the old ones and the
+// project's own files, and the player is asked again only if that is not enough.
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { hashOf, namedBy, readManifest } from './assets.ts';
@@ -19,13 +22,19 @@ import type { AssetCache } from './assets.ts';
 import type { LazyFile, Manifest, ManifestFile } from '../tools/pack.ts';
 import { ZipError, readZip } from './zip.ts';
 
-/** The record's place in the cache; everything else in it is named by its hash. */
+/** The record's place in the cache; everything else in it is named by a hash. */
 export const RECORD = 'own';
+
+/** On-demand files kept as one; its name in the cache is the hash of theirs. */
+interface Bundle { name: string; files: ManifestFile[] }
+const BUNDLE_FILES = 150;
+const BUNDLE_BYTES = 8 << 20;
 
 interface OwnRecord {
   format: 1;
   wanted: string; // the hash of the site's manifest this was made for
   manifest: Manifest; // what there is of it
+  bundles: Bundle[]; // where its on-demand files are
   without: string[]; // maps and campaigns that were left out
 }
 /** own.json: the release whose files the site's are, and the hashes of the files it gives itself. */
@@ -104,14 +113,14 @@ const fromFolder = (files: Map<string, Piece>): Source => async (f) => {
 };
 
 /** What was brought in before, by hash. */
-function fromBefore({ manifest }: OwnRecord, cache: AssetCache): Source {
-  const lazy = new Set(manifest.lazy.map((f) => f.sha256));
-  const packed = new Map(manifest.packs.flatMap((p) => p.files.map((f) => [f.sha256, { pack: p.sha256, offset: f.offset }] as const)));
+function fromBefore({ manifest, bundles }: OwnRecord, cache: AssetCache): Source {
+  const inside = [...manifest.packs.map((p) => ({ name: p.sha256, files: p.files })), ...bundles];
+  const packed = new Map(inside.flatMap((p) => p.files.map((f) => [f.sha256, { pack: p.name, offset: f.offset }] as const)));
   const packs = new Map<string, Promise<Blob | undefined>>();
   const packOf = (sha: string) => packs.get(sha) ?? packs.set(sha, cache.get(sha)).get(sha)!;
   return async (f) => {
     const at = packed.get(f.sha256);
-    const blob = at ? (await packOf(at.pack))?.slice(at.offset, at.offset + f.size) : lazy.has(f.sha256) ? await cache.get(f.sha256) : undefined;
+    const blob = at && (await packOf(at.pack))?.slice(at.offset, at.offset + f.size);
     return blob?.size === f.size ? { blob } : 'missing';
   };
 }
@@ -134,12 +143,22 @@ const NEEDED = new Set(['core', 'game']);
 /** The map or campaign a file belongs to: its folder within Maps, MapsMP, Campaigns or Tutorials. */
 const mapOf = (path: string): string | undefined => /^(?:Maps|MapsMP|Campaigns|Tutorials)\/[^/]+(?=\/)/i.exec(path)?.[0];
 
-interface Gathered { said: Said; own: { manifest: Manifest; blobs: Map<string, Blob> } }
+interface Gathered { said: Said; own: { manifest: Manifest; blobs: Map<string, Blob> }; bundles: Bundle[] }
+
+/** The files of these bundles, each as a handle into the bundle it is in. */
+async function filesIn(bundles: Bundle[], cache: AssetCache): Promise<Map<string, Blob>> {
+  const blobs = await cache.many(bundles.map((b) => b.name));
+  return new Map(bundles.flatMap(({ name, files }) => files.flatMap((f) => {
+    const blob = blobs.get(name);
+    return blob ? [[f.sha256, blob.slice(f.offset, f.offset + f.size)] as const] : [];
+  })));
+}
 
 /** Gets every file of `want` from the first source that has it, and keeps what came of it. */
-async function gather(want: Manifest, sources: Source[], cache: AssetCache, progress: (part: number) => void): Promise<Gathered> {
+async function gather(want: Manifest, sources: Source[], before: Bundle[], cache: AssetCache, progress: (part: number) => void): Promise<Gathered> {
   const said: Said = { needed: [], maps: [], others: [] };
   const own = { manifest: { ...want, packs: [], lazy: [] } as Manifest, blobs: new Map<string, Blob>() };
+  const bundles: Bundle[] = [];
   const cached = new Set(await cache.keys());
   const onDemand = want.lazy.filter((f) => !/^bench\//i.test(f.path)); // the speed test's saves are the site's
   const total = [...want.packs, ...onDemand].reduce((n, f) => n + f.size, 0);
@@ -155,20 +174,17 @@ async function gather(want: Manifest, sources: Source[], cache: AssetCache, prog
     return why;
   };
   // Once the browser refuses one, the rest is not tried: it has no more room
-  const keep = async (sha: string, data: Blob | Uint8Array, handle: Blob | undefined): Promise<boolean> => {
-    if (cached.has(sha)) return true;
-    if (said.notKept === undefined) {
-      cached.add(sha);
-      try {
-        await cache.put(sha, data);
-        return true;
-      } catch (e) {
-        cached.delete(sha);
-        said.notKept ??= e instanceof Error ? e.message || e.name : String(e);
-      }
+  const keep = async (name: string, data: Blob | Uint8Array): Promise<boolean> => {
+    if (cached.has(name)) return true;
+    if (said.notKept !== undefined) return false;
+    try {
+      await cache.put(name, data);
+      cached.add(name);
+      return true;
+    } catch (e) {
+      said.notKept = e instanceof Error ? e.message || e.name : String(e);
+      return false;
     }
-    if (handle) own.blobs.set(sha, handle);
-    return handle !== undefined;
   };
 
   const without = new Map<string, Why>(); // lower-cased path of a map -> why it is left out
@@ -187,7 +203,7 @@ async function gather(want: Manifest, sources: Source[], cache: AssetCache, prog
       }
     });
     if (said.needed.length > 0) {
-      if (pack.id === want.packs.filter((p) => NEEDED.has(p.id)).pop()!.id) return { said, own };
+      if (pack.id === want.packs.filter((p) => NEEDED.has(p.id)).pop()!.id) return { said, own, bundles };
       continue;
     }
     let mine = pack;
@@ -205,23 +221,65 @@ async function gather(want: Manifest, sources: Source[], cache: AssetCache, prog
       });
       mine = { id: pack.id, sha256: await hashOf(bytes), size: bytes.length, files: moved };
     }
-    await keep(mine.sha256, bytes, new Blob([bytes]));
+    if (!(await keep(mine.sha256, bytes))) own.blobs.set(mine.sha256, new Blob([bytes]));
     own.manifest.packs.push(mine);
   }
 
-  await each(onDemand, async (f) => {
-    if (!without.has(low(mapOf(f.path) ?? ''))) {
-      const got = await obtain(f);
-      if (typeof got === 'string') said.others.push({ path: f.path, why: got });
-      else if (await keep(f.sha256, got.data ?? got.blob!, got.blob)) own.manifest.lazy.push(f);
-      else said.others.push({ path: f.path, why: 'not kept' });
+  // Files that are in a bundle from before stay there
+  const there = new Map(before.filter((b) => cached.has(b.name)).flatMap((b) => b.files.map((f) => [f.sha256, { name: b.name, offset: f.offset }] as const)));
+  const staying = new Map<string, ManifestFile[]>();
+  const coming: LazyFile[][] = [];
+  let room = 0;
+  for (const f of onDemand) {
+    const at = there.get(f.sha256);
+    if (without.has(low(mapOf(f.path) ?? ''))) done += f.size;
+    else if (at) {
+      staying.set(at.name, [...staying.get(at.name) ?? [], { ...f, offset: at.offset }]);
+      own.manifest.lazy.push(f);
+      done += f.size;
+    } else {
+      if (coming.length === 0 || coming[coming.length - 1].length >= BUNDLE_FILES || room < f.size) {
+        coming.push([]);
+        room = BUNDLE_BYTES;
+      }
+      coming[coming.length - 1].push(f);
+      room -= f.size;
     }
-    done += f.size;
-    progress(done / total);
-  });
+  }
+  for (const [name, files] of staying) bundles.push({ name, files });
+  for (const group of coming) {
+    const got = new Map<LazyFile, Got>();
+    await each(group, async (f) => {
+      const g = await obtain(f);
+      if (typeof g === 'string') said.others.push({ path: f.path, why: g });
+      else got.set(f, g);
+      done += f.size;
+      progress(done / total);
+    });
+    const found = group.filter((f) => got.has(f));
+    if (found.length === 0) continue;
+    let offset = 0;
+    const files = found.map((f): ManifestFile => ({ ...f, offset: (offset += f.size) - f.size }));
+    const name = await hashOf(new TextEncoder().encode(files.map((f) => f.sha256).join()));
+    const parts = found.map((f) => got.get(f)!).map((g) => (g.data ?? g.blob!) as BlobPart);
+    if (await keep(name, new Blob(parts))) {
+      bundles.push({ name, files });
+      own.manifest.lazy.push(...found);
+      continue;
+    }
+    // Not kept: for this visit there are the player's files themselves, but not those in a zip file
+    for (const [f, { blob }] of got) {
+      if (blob) {
+        own.blobs.set(f.sha256, blob);
+        own.manifest.lazy.push(f);
+      } else said.others.push({ path: f.path, why: 'not kept' });
+    }
+  }
+  progress(1);
+  for (const [sha, blob] of await filesIn(bundles, cache)) own.blobs.set(sha, blob);
   for (const list of [said.needed, said.others]) list.sort((a, b) => (a.path < b.path ? -1 : 1));
   said.maps.sort((a, b) => (a.name < b.name ? -1 : 1));
-  return { said, own };
+  return { said, own, bundles };
 }
 
 async function readRecord(cache: AssetCache): Promise<OwnRecord | undefined> {
@@ -233,10 +291,13 @@ async function readRecord(cache: AssetCache): Promise<OwnRecord | undefined> {
   }
 }
 
+/** The names in the cache of all there is of the player's files. */
+const inCache = ({ manifest, bundles }: { manifest: Manifest; bundles: Bundle[] }) => [...manifest.packs.map((p) => p.sha256), ...bundles.map((b) => b.name)];
+
 /** What an ordinary visit leaves in the cache for those the player plays from own files. */
 export async function keptForOwn(cache: AssetCache): Promise<string[]> {
   const record = await readRecord(cache);
-  return record ? [RECORD, ...namedBy(record.manifest)] : [RECORD];
+  return record ? [RECORD, ...inCache(record)] : [RECORD];
 }
 
 export interface OwnHost {
@@ -261,33 +322,33 @@ export async function ownFiles(site: URL, cache: AssetCache, host: OwnHost, agai
   const keep = [RECORD, ...namedBy(want)];
   const record = await readRecord(cache);
   const cached = new Set(await cache.keys());
-  const intact = record && namedBy(record.manifest).every((sha) => cached.has(sha));
+  const intact = record && inCache(record).every((name) => cached.has(name));
   if (intact && record.wanted === wanted && !again)
-    return { own: { manifest: record.manifest, blobs: new Map() }, keep, asked: false, news: [] };
+    return { own: { manifest: record.manifest, blobs: await filesIn(record.bundles, cache) }, keep: [...keep, ...inCache(record)], asked: false, news: [] };
 
   const r = await get(new URL('own.json', site), { cache: 'no-cache' });
   if (!r.ok) throw new Error(`own.json: HTTP ${r.status}`);
   const about = (await r.json()) as OwnSite;
   const others = [...(record ? [fromBefore(record, cache)] : []), fromSite(site, new Set(about.open), get)];
-  const finish = async ({ said, own }: Gathered, asked: boolean): Promise<OwnFiles> => {
+  const finish = async ({ said, own, bundles }: Gathered, asked: boolean): Promise<OwnFiles> => {
     const without = said.maps.map((m) => m.name);
     if (said.notKept === undefined) {
-      const text = JSON.stringify({ format: 1, wanted, manifest: own.manifest, without } satisfies OwnRecord);
+      const text = JSON.stringify({ format: 1, wanted, manifest: own.manifest, bundles, without } satisfies OwnRecord);
       await cache.put(RECORD, new Blob([text])).catch((e) => { said.notKept = String(e); });
     }
-    return { own, keep, asked, news: record ? without.filter((m) => !record.without.includes(m)) : [] };
+    return { own, keep: [...keep, ...inCache({ manifest: own.manifest, bundles })], asked, news: record ? without.filter((m) => !record.without.includes(m)) : [] };
   };
 
   let said: Said | undefined;
   if (record && !again) {
-    const made = await gather(want, others, cache, host.progress);
+    const made = await gather(want, others, record.bundles, cache, host.progress);
     if (made.said.needed.length === 0) return finish(made, false);
     said = { why: 'This page has been updated and needs files it did not need before. Please choose the folder again.', needed: [], maps: [], others: [] };
   }
   for (;;) {
     const chosen = await host.choose(about, said);
     try {
-      const made = await gather(want, [fromFolder(findGame(await piecesOf(chosen), want)), ...others], cache, host.progress);
+      const made = await gather(want, [fromFolder(findGame(await piecesOf(chosen), want)), ...others], record?.bundles ?? [], cache, host.progress);
       said = made.said;
       if (said.needed.length > 0) continue;
       const files = await finish(made, true);

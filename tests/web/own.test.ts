@@ -10,7 +10,7 @@ import { join, dirname } from 'node:path';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { buildAssets } from '../../web/tools/pack.ts';
 import type { Manifest } from '../../web/tools/pack.ts';
-import { MemoryAssetCache, lazyFetcher, loadAssets, namedBy } from '../../web/worker/assets.ts';
+import { MemoryAssetCache, lazyFetcher, loadAssets } from '../../web/worker/assets.ts';
 import { RECORD, keptForOwn, ownFiles } from '../../web/worker/own.ts';
 import type { Chosen, Said } from '../../web/worker/own.ts';
 import { writeZip } from '../../web/worker/zip.ts';
@@ -100,8 +100,12 @@ test('the game starts from a whole folder, and the next visit asks for nothing',
   assert.deepEqual(first.files, GAME);
   assert.equal(first.shown, undefined);
   assert.equal(first.part, 1);
-  // Under the hashes the packs have on the site
-  assert.deepEqual([...v.cache.items.keys()].sort(), [RECORD, ...namedBy(v.manifest())].sort());
+  // The packs under the hashes they have on the site, and the on-demand files in one bundle
+  const { packs, lazy } = v.manifest();
+  const names = new Set([RECORD, ...packs.map((p) => p.sha256)]);
+  const bundles = [...v.cache.items].filter(([k]) => !names.has(k));
+  assert.equal(v.cache.items.size, names.size + 1);
+  assert.equal(bundles[0][1].size, lazy.reduce((n, f) => n + f.size, 0));
   assert.deepEqual(v.requests, ['manifest.json', 'own.json']);
   v.requests.length = 0;
   const next = await v.play([]);
@@ -159,6 +163,10 @@ test('the project\'s own newer files come from the site, and an update asks for 
   const v = visit(site, open);
   assert.deepEqual((await v.play([folder(GAME)])).files, site);
 
+  const written: string[] = [];
+  const { put } = v.cache;
+  v.cache.put = async function (sha, data) { written.push(sha); return put.call(this, sha, data); };
+
   // New texts and a new map on the site: nothing is asked, and the player hears of the map
   const updated = { ...site, [texts]: 'newest texts', 'Maps/m3/m3.dat': 'map three' };
   open[texts] = 'newest texts';
@@ -167,6 +175,7 @@ test('the project\'s own newer files come from the site, and an update asks for 
   assert.deepEqual(after.files, without(updated, 'Maps/m3/m3.dat'));
   assert.deepEqual(after.news, ['Maps/m3']);
   assert.equal(after.asked, false);
+  assert.ok(written.length > 1 && written.every((k) => k === RECORD || v.manifest().packs.some((p) => p.sha256 === k)), 'on-demand files stay in the bundle they are in');
   assert.deepEqual((await v.play([])).news, []);
 
   // A file of the game itself is another one now
@@ -184,6 +193,36 @@ test('a browser that keeps nothing still plays, and says so', async () => {
   assert.deepEqual(files, GAME);
   assert.equal(shown!.notKept, 'no room');
   assert.equal(v.cache.items.size, 0);
+});
+
+test('bundles hold so many files or bytes each, and one that is not kept leaves the rest', async () => {
+  const many: Files = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`data/sfx/speech.eng/s/${i}.wav`, `voice ${i}`]));
+  const site = { ...GAME, ...many, 'Music/long.ogg': 'x'.repeat(9 << 20) };
+  const packs = manifestOf(site).packs.length;
+  let room = packs + 2; // all packs and two bundles
+  class Small extends MemoryAssetCache { async put(sha: string, data: Blob | Uint8Array): Promise<void> { if (room-- <= 0) throw new Error('no room'); return super.put(sha, data); } }
+  const v = visit(site, {}, new Small());
+  const first = await v.play([folder(site)]);
+  assert.deepEqual(first.files, site);
+  assert.equal(first.shown!.notKept, 'no room');
+  assert.equal(first.own.manifest.packs.length, packs);
+  assert.equal(v.cache.items.size, packs + 2);
+
+  // From a zip file there are no handles to play the rest from
+  room = packs + 2;
+  const zipped = visit(site, {}, new Small());
+  const zip = await writeZip(Object.entries(site).map(([path, text]) => ({ path, data: new TextEncoder().encode(text) })));
+  const second = await zipped.play([[{ path: 'k.zip', file: zip }]]);
+  assert.equal(Object.keys(second.files).length + second.shown!.others.length, Object.keys(site).length);
+  assert.ok(second.shown!.others.length > 0 && second.shown!.others.every((o) => o.why === 'not kept'));
+
+  room = 100;
+  const whole = visit(site, {}, new Small());
+  assert.deepEqual((await whole.play([folder(site)])).files, site);
+  assert.deepEqual((await whole.play([])).files, site);
+  const sizes = [...whole.cache.items].slice(packs, -1).map(([, b]) => b.size);
+  assert.equal(sizes.length, 5, 'the few before the long one, that one alone, and the voices in three');
+  assert.equal(sizes.filter((s) => s > 8 << 20).length, 1);
 });
 
 test('files the ordinary way has brought do not pass for the player\'s own, and each way keeps the other\'s', async () => {
