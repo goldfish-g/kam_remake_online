@@ -13,12 +13,11 @@
 //             there, and comes back when this one is in its place
 //   --update  code (the page's code and the module rewritten, their contents the same), text (one
 //             text file of the pack "core" changed) or map (one multiplayer map changed); default all
-import { createServer, connect } from 'node:net';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, utimesSync, writeFileSync, readdirSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { LAUNCH, engines, load, serve, sleep } from './lib.mjs';
+import { LAUNCH, engines, line, load, serve, sleep } from './lib.mjs';
 
 const SITE = '/w/site';
 const args = process.argv.slice(2);
@@ -47,30 +46,8 @@ const partFor = (path) => {
   return 'page';
 };
 
-/** A line of `mbit` Mbit/s and 30 ms each way between browser and server, shared by all connections. */
-function line(port, to) {
-  const perMs = (mbit * 1e6) / 8 / 1000;
-  let free = 0; // when the line has sent what it was given
-  return createServer((browser) => {
-    const server = connect(to, '127.0.0.1');
-    browser.setNoDelay(true);
-    for (const s of [browser, server]) s.on('error', () => { browser.destroy(); server.destroy(); });
-    browser.on('data', (d) => setTimeout(() => server.write(d), 30));
-    browser.on('end', () => server.end());
-    browser.on('close', () => server.destroy()); // called off: nothing more of it takes up the line
-    server.on('data', (d) => {
-      if (browser.destroyed) return;
-      free = Math.max(free, performance.now()) + d.length / perMs;
-      // What is on its way at most: a quarter of a second of the line
-      if (free - performance.now() > 250) { server.pause(); setTimeout(() => server.resume(), free - performance.now() - 200); }
-      setTimeout(() => browser.write(d), free - performance.now() + 30);
-    });
-    server.on('end', () => setTimeout(() => browser.end(), Math.max(0, free - performance.now()) + 60));
-  }).listen(port, '127.0.0.1');
-}
-
 let server = await serve(8080, old ? '/with' : SITE);
-if (mbit) line(8081, 8080);
+if (mbit) line(mbit, 8081, 8080);
 const address = `http://${secure ? '127.0.0.1' : 'kmr-server'}:${mbit ? 8081 : 8080}/`;
 nameParts();
 
@@ -100,7 +77,11 @@ function show(what, seconds) {
 
 // Rewrites part of the site as an update would
 function update(what) {
-  const put = (file, data) => { writeFileSync(file, data); if (existsSync(`${file}.gz`)) writeFileSync(`${file}.gz`, gzipSync(data)); };
+  const put = (file, data) => {
+    writeFileSync(file, data);
+    if (existsSync(`${file}.gz`)) writeFileSync(`${file}.gz`, gzipSync(data));
+    if (existsSync(`${file}.br`)) writeFileSync(`${file}.br`, brotliCompressSync(data));
+  };
   if (what === 'code') {
     const now = new Date();
     for (const dir of ['', 'worker', 'wasi'])
@@ -119,6 +100,7 @@ function update(what) {
   pack.sha256 = sha(data);
   writeFileSync(join(SITE, 'assets', pack.sha256), data);
   writeFileSync(join(SITE, 'assets', `${pack.sha256}.gz`), gzipSync(data));
+  writeFileSync(join(SITE, 'assets', `${pack.sha256}.br`), brotliCompressSync(data));
   put(join(SITE, 'manifest.json'), JSON.stringify(m));
   nameParts();
   console.log(`(changed: ${file.path}, ${file.size} bytes, in the pack ${id})`);
@@ -174,6 +156,7 @@ for (const name of browsers) {
   await visit(old ? 'the site before' : 'first visit', () => page.goto(address));
   if (old) {
     server.stop();
+    await sleep(500);
     server = await serve(8080, SITE);
     await visit('this one after it', () => page.reload());
     await page.mouse.click(512, 354);
@@ -185,6 +168,7 @@ for (const name of browsers) {
     await visit('once more', () => page.reload());
     await context.close();
     server.stop();
+    await sleep(500);
     server = await serve(8080, '/with');
     continue;
   }

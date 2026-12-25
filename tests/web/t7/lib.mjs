@@ -3,6 +3,7 @@
 // game's counters send (web/shell/stats.ts), and the browsers.
 import { spawn, execFileSync } from 'node:child_process';
 import { readdir, readFile, mkdir } from 'node:fs/promises';
+import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
 
@@ -30,6 +31,31 @@ export async function serve(port = 8080, site = '/w/site') {
     await sleep(100);
   }
   return { log, requests, stop: () => server.kill() };
+}
+
+/** A line of `mbit` Mbit/s and 30 ms each way between browser and server, shared by all connections. */
+export function line(mbit, port, to) {
+  const perMs = (mbit * 1e6) / 8 / 1000;
+  let free = 0; // when the line has sent what it was given
+  return createServer((browser) => {
+    const server = connect(to, '127.0.0.1');
+    // Timers may swap places when they end in the same millisecond; what they send must not
+    const there = [], back = [];
+    browser.setNoDelay(true);
+    for (const s of [browser, server]) s.on('error', () => { browser.destroy(); server.destroy(); });
+    browser.on('data', (d) => { there.push(d); setTimeout(() => server.write(there.shift()), 30); });
+    browser.on('end', () => server.end());
+    browser.on('close', () => server.destroy()); // called off: nothing more of it takes up the line
+    server.on('data', (d) => {
+      if (browser.destroyed) return;
+      free = Math.max(free, performance.now()) + d.length / perMs;
+      // What is on its way at most: a quarter of a second of the line
+      if (free - performance.now() > 250) { server.pause(); setTimeout(() => server.resume(), free - performance.now() - 200); }
+      back.push(d);
+      setTimeout(() => browser.write(back.shift()), free - performance.now() + 30);
+    });
+    server.on('end', () => setTimeout(() => browser.end(), Math.max(0, free - performance.now()) + 60));
+  }).listen(port, '127.0.0.1');
 }
 
 /** The reports visits have sent, by name. */

@@ -56,6 +56,7 @@ export class LaterPacks {
   private host: LaterHost;
   private list = new Map<string, Waiting>(); // by hash, in the order they are fetched
   private under: { sha: string; abort: AbortController } | undefined;
+  private spare: ArrayBuffer | undefined; // what the last pack was loaded into
   private total = 0;
   private here = 0;
 
@@ -76,15 +77,28 @@ export class LaterPacks {
   /** How many are still to come by themselves. */
   get left(): number { return [...this.list.values()].filter(comes).length; }
 
+  // Where the pack is loaded into. One place serves all of them, one after another: what is thrown away
+  // is cleared by the browser much later, and all packs together are some 200 MB
+  private place(w: Waiting): Uint8Array {
+    if (!w.data) {
+      const fits = this.spare && this.spare.byteLength >= w.pack.size;
+      w.data = fits ? new Uint8Array(this.spare!, 0, w.pack.size) : new Uint8Array(w.pack.size);
+      if (fits) this.spare = undefined;
+    }
+    return w.data;
+  }
+
   private url(pack: ManifestPack): URL { return new URL(`assets/${pack.sha256}`, this.site); }
 
   // Its files can be read from now on. Once the browser has stored it, they are read from there
   private async arrived({ pack, files }: Waiting, data: Uint8Array): Promise<void> {
     this.list.delete(pack.sha256);
-    placeIn(pack, new Blob([data as Uint8Array<ArrayBuffer>]), files);
+    const blob = new Blob([data as Uint8Array<ArrayBuffer>]); // a copy
+    if (data.buffer.byteLength > (this.spare?.byteLength ?? 0)) this.spare = data.buffer as ArrayBuffer;
+    placeIn(pack, blob, files);
     if (pack.later !== 'asked') this.host.progress?.(this.here += sentSize(pack), this.total);
     try {
-      await this.cache.put(pack.sha256, data);
+      await this.cache.put(pack.sha256, blob);
       const kept = await this.cache.get(pack.sha256);
       if (kept?.size === pack.size) placeIn(pack, kept, files);
     } catch (e) {
@@ -100,7 +114,7 @@ export class LaterPacks {
     if (this.under?.sha === sha) this.under.abort.abort();
     const { size } = w.pack;
     const url = this.url(w.pack).href;
-    const data = w.data ??= new Uint8Array(size);
+    const data = this.place(w);
     const had = inParts(w) ? w.arrived : 0;
     try {
       for (let failures = 0; failures < 3;) {
@@ -108,16 +122,18 @@ export class LaterPacks {
         const parts = inParts(w);
         const from = parts ? w.arrived : 0;
         const end = parts ? Math.min(from + PIECE, size) : size;
-        this.host.waiting?.(w.pack, parts ? size - from : sentSize(w.pack));
-        const got = this.host.now(url, parts ? { from, end } : undefined);
-        if (got?.length === size) data.set(got); // the whole, whether asked for or not
-        else if (parts && got?.length === end - from) {
-          data.set(got, from);
-          w.arrived = end;
-          if (end < size) continue;
-        } else {
-          failures++;
-          continue;
+        if (from < size) { // otherwise all is here, and was being checked
+          this.host.waiting?.(w.pack, parts ? size - from : sentSize(w.pack));
+          const got = this.host.now(url, parts ? { from, end } : undefined);
+          if (got?.length === size) data.set(got); // the whole, whether asked for or not
+          else if (parts && got?.length === end - from) {
+            data.set(got, from);
+            w.arrived = end;
+            if (end < size) continue;
+          } else {
+            failures++;
+            continue;
+          }
         }
         if (sha256(data) !== sha) {
           w.arrived = 0;
@@ -144,7 +160,7 @@ export class LaterPacks {
       const { pack } = w;
       const abort = new AbortController();
       this.under = { sha: pack.sha256, abort };
-      const data = w.data ??= new Uint8Array(pack.size);
+      const data = this.place(w);
       const parts = inParts(w);
       if (!parts) w.arrived = 0;
       const from = w.arrived;

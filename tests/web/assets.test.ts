@@ -287,6 +287,26 @@ test('a pack that gzip does not shrink comes in pieces, also from a server that 
   }
 });
 
+test('a pack the game needs while it is being checked is not fetched again', async () => {
+  const f = fixture();
+  try {
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    let read: string | undefined;
+    let open = () => {};
+    const v = await f.visit(new MemoryAssetCache(), {}, { progress: () => { open(); open = () => {}; } });
+    open = () => { read = v.read('data/Sprites/Units_a.rxx'); };
+    f.requests.length = 0;
+    await v.later.run();
+    assert.equal(read, 'units alpha');
+    assert.deepEqual(f.requests, packs.filter((p) => p.later).map(asset));
+    // All packs come through one place in memory, one after another: none is mixed up with the next
+    for (const [path, content] of [['data/Sprites/Units_a.rxx', 'units alpha'], ['Maps/m1/m1.map', 'map one terrain'], ['MapsMP/x/x.dat', 'mp dat'], ['Campaigns/C/images.rxx', 'the map of the campaign']])
+      assert.equal(v.read(path), content);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('a later pack that is damaged or missing on the server does not keep the others from coming', async () => {
   const f = fixture();
   try {
