@@ -1,0 +1,309 @@
+Calls of the game's functions go straight to the function on WebAssembly (web port, work package
+P6.13, Docs/WebPort/trials/heavy-scripts.md; owner's decision of 2026-12-25)
+
+The way a call takes since patch 0004 makes a list, a record for each argument and a description
+for Free Pascal's function call manager, which was a third of every tick of the heaviest map.
+DirectCallMethod reads the arguments from the script's stack and calls the function through a
+typed pointer, with the values that way would pass. Texts, lists, points, records, sets and open
+arrays are included; calls with decimal arguments and other rare ones are left to the old way.
+The other builds are not changed: the native one is the reference the results are compared with.
+
+--- a/Source/uPSRuntime.pas
++++ b/Source/uPSRuntime.pas
+@@ -10555,6 +10555,286 @@ begin
+   list.free;
+ end;
+ 
++{$IFDEF CPUWASM32}
++// KaM Remake web port (Docs/WebPort/trials/heavy-scripts.md): calls of the game's functions go
++// straight to the function. The general way (InvokeCall.inc) makes a list and a record for every
++// argument and leaves the call to Free Pascal's function call manager; in the heaviest map that is
++// a third of every tick. Here the arguments are read from the script's stack and passed as that
++// way would pass them: numbers, enumerations, booleans and small sets by value; texts and lists as
++// the pointer they are; records, large sets and var parameters by address. Results that do not fit
++// a number come back through a hidden pointer after Self, into a buffer, and are copied into
++// the script's variable afterwards, as there: an argument may be that same variable.
++// Anything else (decimal arguments, variants, more than DIRECT_MAX arguments) is left alone
++const
++  DIRECT_MAX = 8;
++type
++  TPSDirectArgs = array [0..DIRECT_MAX - 1] of Integer;
++  TPSDirectP0 = procedure(S: Pointer);
++  TPSDirectP1 = procedure(S: Pointer; A: Integer);
++  TPSDirectP2 = procedure(S: Pointer; A, B: Integer);
++  TPSDirectP3 = procedure(S: Pointer; A, B, C: Integer);
++  TPSDirectP4 = procedure(S: Pointer; A, B, C, D: Integer);
++  TPSDirectP5 = procedure(S: Pointer; A, B, C, D, E: Integer);
++  TPSDirectP6 = procedure(S: Pointer; A, B, C, D, E, F: Integer);
++  TPSDirectP7 = procedure(S: Pointer; A, B, C, D, E, F, G: Integer);
++  TPSDirectP8 = procedure(S: Pointer; A, B, C, D, E, F, G, H: Integer);
++  TPSDirectF0 = function(S: Pointer): Integer;
++  TPSDirectF1 = function(S: Pointer; A: Integer): Integer;
++  TPSDirectF2 = function(S: Pointer; A, B: Integer): Integer;
++  TPSDirectF3 = function(S: Pointer; A, B, C: Integer): Integer;
++  TPSDirectF4 = function(S: Pointer; A, B, C, D: Integer): Integer;
++  TPSDirectF5 = function(S: Pointer; A, B, C, D, E: Integer): Integer;
++  TPSDirectF6 = function(S: Pointer; A, B, C, D, E, F: Integer): Integer;
++  TPSDirectF7 = function(S: Pointer; A, B, C, D, E, F, G: Integer): Integer;
++  TPSDirectF8 = function(S: Pointer; A, B, C, D, E, F, G, H: Integer): Integer;
++  TPSDirectS0 = function(S: Pointer): Single;
++  TPSDirectS1 = function(S: Pointer; A: Integer): Single;
++  TPSDirectS2 = function(S: Pointer; A, B: Integer): Single;
++
++procedure DirectProc(F, S: Pointer; N: Integer; const A: TPSDirectArgs);
++begin
++  case N of
++    0: TPSDirectP0(F)(S);
++    1: TPSDirectP1(F)(S, A[0]);
++    2: TPSDirectP2(F)(S, A[0], A[1]);
++    3: TPSDirectP3(F)(S, A[0], A[1], A[2]);
++    4: TPSDirectP4(F)(S, A[0], A[1], A[2], A[3]);
++    5: TPSDirectP5(F)(S, A[0], A[1], A[2], A[3], A[4]);
++    6: TPSDirectP6(F)(S, A[0], A[1], A[2], A[3], A[4], A[5]);
++    7: TPSDirectP7(F)(S, A[0], A[1], A[2], A[3], A[4], A[5], A[6]);
++  else TPSDirectP8(F)(S, A[0], A[1], A[2], A[3], A[4], A[5], A[6], A[7]);
++  end;
++end;
++
++function DirectFunc(F, S: Pointer; N: Integer; const A: TPSDirectArgs): Integer;
++begin
++  case N of
++    0: Result := TPSDirectF0(F)(S);
++    1: Result := TPSDirectF1(F)(S, A[0]);
++    2: Result := TPSDirectF2(F)(S, A[0], A[1]);
++    3: Result := TPSDirectF3(F)(S, A[0], A[1], A[2]);
++    4: Result := TPSDirectF4(F)(S, A[0], A[1], A[2], A[3]);
++    5: Result := TPSDirectF5(F)(S, A[0], A[1], A[2], A[3], A[4]);
++    6: Result := TPSDirectF6(F)(S, A[0], A[1], A[2], A[3], A[4], A[5]);
++    7: Result := TPSDirectF7(F)(S, A[0], A[1], A[2], A[3], A[4], A[5], A[6]);
++  else Result := TPSDirectF8(F)(S, A[0], A[1], A[2], A[3], A[4], A[5], A[6], A[7]);
++  end;
++end;
++
++type
++  TPSDirectResult = (drNone, drNumber, drSingle, drHidden);
++
++// The call itself, and what came back into the script's variable
++procedure DirectCall(F, S: Pointer; N: Integer; const A: TPSDirectArgs; Way: TPSDirectResult; T: TPSTypeRec; Dta: Pointer);
++var
++  Res: Integer;
++begin
++  case Way of
++    drNumber:
++      begin
++        Res := DirectFunc(F, S, N, A);
++        case T.FBaseType of
++          btU8, btS8:   PByte(Dta)^ := Byte(Res);
++          btU16, btS16: PWord(Dta)^ := Word(Res);
++          btU32, btS32: PInteger(Dta)^ := Res;
++        else Move(Res, Dta^, TPSTypeRec_Set(T).aByteSize);
++        end;
++      end;
++    drSingle:
++      case N of
++        0: PSingle(Dta)^ := TPSDirectS0(F)(S);
++        1: PSingle(Dta)^ := TPSDirectS1(F)(S, A[0]);
++      else PSingle(Dta)^ := TPSDirectS2(F)(S, A[0], A[1]);
++      end;
++  else
++    DirectProc(F, S, N, A);
++  end;
++end;
++
++// The same where something has to be released afterwards: a result through the hidden pointer, and
++// the copy an open array is passed as
++procedure DirectCallManaged(Caller: TPSExec; F, S: Pointer; N: Integer; var A: TPSDirectArgs; Way: TPSDirectResult;
++  T: TPSTypeRec; Dta: Pointer; Open: POpenArray);
++var
++  Buf: array [0..8] of Int64; // for records of up to 64 bytes and their padding
++begin
++  FillChar(Buf, SizeOf(Buf), 0);
++  if Way = drHidden then
++  begin
++    A[0] := Integer(@Buf);
++    if T.FBaseType = btRecord then // what the function leaves unset stays as it is
++      CopyArrayContents(@Buf, Dta, 1, T);
++  end;
++  try
++    DirectCall(F, S, N, A, Way, T, Dta);
++    if Way = drHidden then
++      case T.FBaseType of
++        btString:        tbtString(Dta^) := tbtString(Pointer(@Buf)^);
++        btUnicodeString: tbtUnicodeString(Dta^) := tbtUnicodeString(Pointer(@Buf)^);
++        btSet:           Move(Buf, Dta^, TPSTypeRec_Set(T).aByteSize);
++      else CopyArrayContents(Dta, @Buf, 1, T); // list, record
++      end;
++  finally
++    if Way = drHidden then
++      case T.FBaseType of
++        btString:        tbtString(Pointer(@Buf)^) := '';
++        btUnicodeString: tbtUnicodeString(Pointer(@Buf)^) := '';
++        btArray:         FinalizeArray(@Buf, PSDynArrayResultType(T), 1);
++        btRecord:        FinalizeVariant(@Buf, T);
++      end;
++    if Open <> nil then
++      DestroyOpenArray(Caller, Open);
++  end;
++end;
++
++// False: not a call this is made for. Nothing has been done, and the general way takes it
++function DirectCallMethod(Caller: TPSExec; p: TPSExternalProcRec; Stack: TPSStack): Boolean;
++var
++  Decl: PAnsiChar; // calling convention, whether there is a result, and for each parameter if it is var
++  Count, I, N, Pos, OpenAt: Integer;
++  V: PIFVariant;
++  Slf, Dta, ResDta: Pointer;
++  T, ResType: TPSTypeRec;
++  Way: TPSDirectResult;
++  A: TPSDirectArgs;
++  OpenVar: TPSVariantIFC;
++  Open: POpenArray;
++begin
++  Result := False;
++  Count := Length(p.FDecl) - 2;
++  if (Count < 0) or (p.FExt2 <> nil) then Exit;
++  Decl := PAnsiChar(p.FDecl);
++  if TPSCallingConvention(Decl[0]) <> cdRegister then Exit;
++
++  // On the stack from the top: the result, Self, the parameters from the first to the last
++  Pos := Integer(Stack.Count) - 1;
++  if Pos < Count then Exit;
++  N := 0;
++  Way := drNone;
++  ResType := nil;
++  ResDta := nil;
++  if Decl[1] <> #0 then
++  begin
++    V := Stack.Data^[Pos];
++    if V = nil then Exit;
++    ResType := V.FType;
++    ResDta := @PPSVariantData(V).Data;
++    if ResType.FBaseType = btPointer then
++    begin
++      ResType := PPSVariantPointer(V).DestType;
++      ResDta := PPSVariantPointer(V).DataDest;
++    end;
++    if (ResType = nil) or (ResDta = nil) then Exit;
++    case ResType.FBaseType of
++      btU8, btS8, btU16, btS16, btU32, btS32:
++        Way := drNumber;
++      btSingle:
++        Way := drSingle;
++      btSet:
++        if TPSTypeRec_Set(ResType).aByteSize <= 4 then
++          Way := drNumber
++        else
++          Way := drHidden;
++      btString, btUnicodeString:
++        Way := drHidden;
++      btArray:
++        if PSDynArrayResultType(ResType) <> nil then
++          Way := drHidden
++        else
++          Exit;
++      btRecord:
++        // One field of these sizes comes back by value; the general way refuses that
++        if (ResType.RealSize > 64) or ((TPSTypeRec_Record(ResType).FieldTypes.Count = 1) and (ResType.RealSize in [1, 2, 4, 8])) then
++          Exit
++        else
++          Way := drHidden;
++    else
++      Exit;
++    end;
++    if Way = drHidden then
++      N := 1;
++    Dec(Pos);
++    if Pos < Count then Exit;
++  end;
++
++  V := Stack.Data^[Pos];
++  if (V = nil) or (V.FType.FBaseType <> btClass) then Exit;
++  Slf := PPSVariantClass(V).Data;
++  if Slf = nil then Exit;
++
++  OpenAt := -1;
++  for I := 0 to Count - 1 do
++  begin
++    Dec(Pos);
++    V := Stack.Data^[Pos];
++    if (V = nil) or (N >= DIRECT_MAX) then Exit;
++    T := V.FType;
++    Dta := @PPSVariantData(V).Data;
++    if T.FBaseType = btPointer then
++    begin
++      T := PPSVariantPointer(V).DestType;
++      Dta := PPSVariantPointer(V).DataDest;
++    end;
++    if (T = nil) or (Dta = nil) then Exit;
++    if Decl[2 + I] <> #0 then
++      case T.FBaseType of
++        btU8, btS8, btU16, btS16, btU32, btS32, btSingle, btDouble, btExtended, btString, btUnicodeString,
++        btSet, btArray, btStaticArray, btRecord:
++          A[N] := Integer(Dta);
++      else
++        Exit;
++      end
++    else
++      case T.FBaseType of
++        btU8, btS8:   A[N] := PByte(Dta)^;
++        btU16, btS16: A[N] := PWord(Dta)^;
++        btU32, btS32, btString, btUnicodeString:
++                      A[N] := PInteger(Dta)^;
++        btRecord, btStaticArray:
++                      A[N] := Integer(Dta);
++        btSet:
++          case TPSTypeRec_Set(T).aByteSize of
++            1:    A[N] := PByte(Dta)^;
++            2:    A[N] := PWord(Dta)^;
++            3, 4: A[N] := PInteger(Dta)^;
++          else    A[N] := Integer(Dta);
++          end;
++        btArray:
++          if Copy(T.ExportName, 1, 10) = '!OPENARRAY' then
++          begin
++            // Its data and its high bound
++            if (OpenAt >= 0) or (N + 1 >= DIRECT_MAX) then Exit;
++            OpenAt := N;
++            OpenVar.Dta := Dta;
++            OpenVar.aType := T;
++            OpenVar.VarParam := False;
++            Inc(N);
++          end
++          else
++            A[N] := PInteger(Dta)^;
++      else
++        Exit;
++      end;
++    Inc(N);
++  end;
++  if (Way = drSingle) and (N > 2) then Exit;
++
++  Open := nil;
++  if OpenAt >= 0 then
++  begin
++    Open := CreateOpenArray(False, Caller, @OpenVar);
++    if Open = nil then Exit;
++    A[OpenAt] := Integer(Open^.Data);
++    A[OpenAt + 1] := Open^.ItemCount - 1;
++  end;
++  if (Way = drHidden) or (Open <> nil) then
++    DirectCallManaged(Caller, p.FExt1, Slf, N, A, Way, ResType, ResDta, Open)
++  else
++    DirectCall(p.FExt1, Slf, N, A, Way, ResType, ResDta);
++  Result := True;
++end;
++{$ENDIF}
++
+ function ClassCallProcMethod(Caller: TPSExec; p: TPSExternalProcRec; Global, Stack: TPSStack): Boolean;
+ var
+   i: Integer;
+@@ -10566,6 +10846,9 @@ var
+   cc: TPSCallingConvention;
+   s: tbtString;
+ begin
++  {$IFDEF CPUWASM32}
++  if DirectCallMethod(Caller, p, Stack) then Exit(True);
++  {$ENDIF}
+   s := p.Decl;
+   if length(S) < 2 then
+   begin
