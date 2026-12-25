@@ -3,7 +3,7 @@
 # can open a window, draw and be captured with no screen and no GPU, and xdotool to drive it.
 #
 #   tar -c docker/sdl/Dockerfile | docker build -f docker/sdl/Dockerfile -t kmr-sdl:r2 -
-ARG TOOLCHAIN=kmr-toolchain:fpc-37918075-r4
+ARG TOOLCHAIN=kmr-toolchain:fpc-37918075-r5
 FROM ${TOOLCHAIN}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libsdl2-dev libgl1 libgl1-mesa-dri libglx-mesa0 \

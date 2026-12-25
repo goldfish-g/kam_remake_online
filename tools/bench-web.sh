@@ -19,7 +19,7 @@
 # docker cp, so no host path reaches the Docker daemon.
 set -eu
 cd "$(dirname "$0")/.."
-IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 NAME=kmr-bench-web
 
 if [ "${1:-}" = --inside ]; then

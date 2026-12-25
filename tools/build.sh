@@ -15,7 +15,7 @@ set -eu
 cd "$(dirname "$0")/.."
 FLAVOUR=${1:?usage: tools/build.sh <flavour> [compiler options]}
 shift
-IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 REAL_GL=
 OUTTAR=$(mktemp)
 trap 'rm -f "$OUTTAR" "$OUTTAR.rc"' EXIT

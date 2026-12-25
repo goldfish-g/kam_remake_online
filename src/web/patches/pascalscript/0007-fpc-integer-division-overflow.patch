@@ -1,0 +1,107 @@
+Integer divisions without a result raise an exception instead of trapping on WebAssembly
+
+Patch 0006 checks for a divisor of zero in the interpreter. Two cases were left, found with
+made-up scripts (tools/scripts.sh, Docs/WebPort/trials/heavy-scripts.md):
+- the compiler divides constants while it compiles: "5 div 0" in a map script is an error of that
+  script on the PC, but ended the whole program on WebAssembly;
+- the smallest number DIV -1 also trapped, and MOD -1 gave 0, where x86 raises an exception.
+Under Free Pascal both are now checked before dividing and raise what Delphi raises on Windows.
+
+--- a/Source/uPSCompiler.pas	2026-12-25 03:01:47.964494311 +0000
++++ b/Source/uPSCompiler.pas	2026-12-25 03:01:48.011592118 +0000
+@@ -3230,11 +3230,45 @@
+ var
+   b: Boolean;
+ 
++{$IFDEF FPC}
++  // Divisions of constants that the x86 processor refuses with an exception, reported below as an
++  // error in the script, trap on WebAssembly. Checked before dividing (web port, trial heavy-scripts)
++  procedure CheckIntDivision;
++  var
++    ok: Boolean;
++  begin
++    ok := True;
++    case var1^.FType.BaseType of
++      btU8, btU16, btU32:
++        if GetUint(Var2, ok) = 0 then
++          raise EDivByZero.Create('Division by zero');
++      btS8, btS16, btS32:
++        case Getint(Var2, ok) of
++          0:  raise EDivByZero.Create('Division by zero');
++          -1: if (var1^.FType.BaseType = btS32) and (var1^.ts32 = Low(var1^.ts32)) then
++                raise EIntOverflow.Create('Integer overflow');
++        end;
++      {$IFNDEF PS_NOINT64}
++      btS64:
++        case GetInt64(Var2, ok) of
++          0:  raise EDivByZero.Create('Division by zero');
++          -1: if var1^.ts64 = Low(var1^.ts64) then
++                raise EIntOverflow.Create('Integer overflow');
++        end;
++      {$ENDIF}
++    end;
++  end;
++{$ENDIF}
++
+ begin
+   Result := True;
+   try
+     if (IsRealType(var2.FType.BaseType) and IsIntType(var1.FType.BaseType)) then
+       ConvertToFloat(Self, FUseUsedTypes, var1, var2^.FType);
++    {$IFDEF FPC}
++    if Cmd in [{$IFNDEF PS_DELPHIDIV}otDiv, {$ENDIF}otIntDiv, otMod] then
++      CheckIntDivision;
++    {$ENDIF}
+     case Cmd of
+       otAdd:
+         begin { + }
+--- a/Source/uPSRuntime.pas	2026-12-25 03:01:47.977494337 +0000
++++ b/Source/uPSRuntime.pas	2026-12-25 03:01:48.001589738 +0000
+@@ -5426,6 +5426,29 @@
+     {$ENDIF}
+   end;
+ end;
++
++// The smallest number divided by -1 has no result either: a trap or, for MOD, a silent 0 on
++// WebAssembly, where the x86 processor raises EIntOverflow (web port, trial heavy-scripts)
++function PSIntDivisionOverflows(aDividend: Pointer; aDividendType: TPSTypeRec; aDivisor: Pointer; aDivisorType: TPSTypeRec): Boolean;
++begin
++  Result := False;
++  case aDividendType.BaseType of
++    btS32:  if tbts32(aDividend^) <> Low(tbts32) then Exit;
++    {$IFNDEF PS_NOINT64}
++    btS64:  if tbts64(aDividend^) <> Low(tbts64) then Exit;
++    {$ENDIF}
++    else    Exit;
++  end;
++  case aDivisorType.BaseType of
++    btS8:   Result := tbts8(aDivisor^) = -1;
++    btS16:  Result := tbts16(aDivisor^) = -1;
++    btS32:  Result := tbts32(aDivisor^) = -1;
++    btU32:  Result := (aDividendType.BaseType = btS32) and (tbtu32(aDivisor^) = High(tbtu32));
++    {$IFNDEF PS_NOINT64}
++    btS64:  Result := (aDividendType.BaseType = btS64) and (tbts64(aDivisor^) = -1);
++    {$ENDIF}
++  end;
++end;
+ {$ENDIF}
+ 
+ function TPSExec.DoCalc(var1, Var2: Pointer; var1Type, var2type: TPSTypeRec; CalcType: Cardinal): Boolean;
+@@ -5976,6 +5999,8 @@
+           {$IFDEF FPC}
+           if PSIntDivisorIsZero(var1Type, Var2, var2type) then
+             raise EDivByZero.Create('Division by zero');
++          if PSIntDivisionOverflows(var1, var1Type, Var2, var2type) then
++            raise EIntOverflow.Create('Integer overflow');
+           {$ENDIF}
+           case var1Type.BaseType of
+             btU8: tbtU8(var1^) := tbtU8(var1^) div PSGetUInt(Var2, var2type);
+@@ -6152,6 +6177,8 @@
+           {$IFDEF FPC}
+           if PSIntDivisorIsZero(var1Type, Var2, var2type) then
+             raise EDivByZero.Create('Division by zero');
++          if PSIntDivisionOverflows(var1, var1Type, Var2, var2type) then
++            raise EIntOverflow.Create('Integer overflow');
+           {$ENDIF}
+           case var1Type.BaseType of
+             btU8: tbtU8(var1^) := tbtU8(var1^) mod PSGetUInt(Var2, var2type);

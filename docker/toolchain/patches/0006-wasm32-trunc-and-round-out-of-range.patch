@@ -1,0 +1,150 @@
+Trunc and Round of a number that does not fit ended the program on wasm32 (compiler/wasm32/nwasminl.pas):
+infinity, NaN and anything from 2^63 up trap in i64.trunc_f64_s. On x86, with the floating-point
+exceptions masked as the game has them, they give low(int64) and the program goes on. The switch
+-CTsaturatingfloattoint avoids the trap but gives high(int64) or 0. The compiler now writes a
+conversion that gives what x86 gives; the internal assembler learns "select" for it. Found with
+tools/scriptapi.sh (WRONG=1): a map script calling Utils.CeilTo(5, 0) ended the game in the browser.
+
+--- a/compiler/wasm32/aasmcpu.pas
++++ b/compiler/wasm32/aasmcpu.pas
+@@ -955,6 +955,11 @@
+             end;
+           a_drop:
+             PopVal;
++          a_select:
++            begin
++              PopVal(wbt_i32);
++              PushVal(PopVal(PopVal()));
++            end;
+           a_unreachable:
+             Unreachable;
+           a_i32_load,
+@@ -2222,6 +2227,7 @@
+           a_nop,
+           a_return,
+           a_drop,
++          a_select,
+           a_i32_eqz,
+           a_i32_eq,
+           a_i32_ne,
+@@ -2881,6 +2887,8 @@
+             WriteByte($0F);
+           a_drop:
+             WriteByte($1A);
++          a_select:
++            WriteByte($1B);
+           a_memory_size:
+             begin
+               WriteByte($3F);
+--- a/compiler/wasm32/nwasminl.pas
++++ b/compiler/wasm32/nwasminl.pas
+@@ -45,6 +45,7 @@
+         procedure second_sqrt_real;override;
+         procedure second_trunc_real;override;
+         procedure second_round_real;override;
++        procedure second_real_to_int64(aRound: boolean);
+         procedure second_high; override;
+         procedure second_popcnt;override;
+         procedure second_memory_size;
+@@ -195,65 +196,63 @@
+       end;
+ 
+ 
+-    procedure twasminlinenode.second_trunc_real;
++    { Trunc and Round of a value that does not fit an int64, or of NaN: the plain
++      WebAssembly instructions trap, which ends the program, and the saturating ones give
++      other values than x86, which gives low(int64) for all of them. This gives what x86 gives. }
++    procedure twasminlinenode.second_real_to_int64(aRound: boolean);
+       begin
+         secondpass(left);
+         hlcg.location_force_fpureg(current_asmdata.CurrAsmList,left.location,left.resultdef,true);
+ 
+         thlcgwasm(hlcg).a_load_loc_stack(current_asmdata.CurrAsmList,left.resultdef,left.location);
+-
+         case left.location.size of
+           OS_F32:
+-            if ts_wasm_saturating_float_to_int in current_settings.targetswitches then
+-              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_sat_f32_s))
+-            else
+-              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_f32_s));
++            begin
++              if aRound then
++                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_f32_nearest));
++              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_sat_f32_s));
++            end;
+           OS_F64:
+-            if ts_wasm_saturating_float_to_int in current_settings.targetswitches then
+-              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_sat_f64_s))
+-            else
+-              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_f64_s));
++            begin
++              if aRound then
++                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_f64_nearest));
++              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_sat_f64_s));
++            end;
+           else
+             internalerror(2021092904);
+         end;
+ 
++        { value < 2^63 ? converted : low(int64); false for NaN. What is below -2^63 is low(int64) already }
++        thlcgwasm(hlcg).a_load_const_stack(current_asmdata.CurrAsmList,s64inttype,low(int64),R_INTREGISTER);
++        thlcgwasm(hlcg).a_load_loc_stack(current_asmdata.CurrAsmList,left.resultdef,left.location);
++        if left.location.size=OS_F32 then
++          current_asmdata.CurrAsmList.Concat(taicpu.op_single(a_f32_const,9223372036854775808.0))
++        else
++          current_asmdata.CurrAsmList.Concat(taicpu.op_double(a_f64_const,9223372036854775808.0));
++        thlcgwasm(hlcg).incstack(current_asmdata.CurrAsmList,1);
++        if left.location.size=OS_F32 then
++          current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_f32_lt))
++        else
++          current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_f64_lt));
++        thlcgwasm(hlcg).decstack(current_asmdata.CurrAsmList,1);
++        current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_select));
++        thlcgwasm(hlcg).decstack(current_asmdata.CurrAsmList,2);
++
+         location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+         location.register:=hlcg.getregisterfordef(current_asmdata.CurrAsmList,resultdef);
+         thlcgwasm(hlcg).a_load_stack_loc(current_asmdata.CurrAsmList,resultdef,location);
+       end;
+ 
+ 
+-    procedure twasminlinenode.second_round_real;
++    procedure twasminlinenode.second_trunc_real;
+       begin
+-        secondpass(left);
+-        hlcg.location_force_fpureg(current_asmdata.CurrAsmList,left.location,left.resultdef,true);
+-
+-        thlcgwasm(hlcg).a_load_loc_stack(current_asmdata.CurrAsmList,left.resultdef,left.location);
++        second_real_to_int64(false);
++      end;
+ 
+-        case left.location.size of
+-          OS_F32:
+-            begin
+-              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_f32_nearest));
+-              if ts_wasm_saturating_float_to_int in current_settings.targetswitches then
+-                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_sat_f32_s))
+-              else
+-                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_f32_s));
+-            end;
+-          OS_F64:
+-            begin
+-              current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_f64_nearest));
+-              if ts_wasm_saturating_float_to_int in current_settings.targetswitches then
+-                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_sat_f64_s))
+-              else
+-                current_asmdata.CurrAsmList.Concat(taicpu.op_none(a_i64_trunc_f64_s));
+-            end
+-          else
+-            internalerror(2021092905);
+-        end;
+ 
+-        location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+-        location.register:=hlcg.getregisterfordef(current_asmdata.CurrAsmList,resultdef);
+-        thlcgwasm(hlcg).a_load_stack_loc(current_asmdata.CurrAsmList,resultdef,location);
++    procedure twasminlinenode.second_round_real;
++      begin
++        second_real_to_int64(true);
+       end;
+ 
+ 

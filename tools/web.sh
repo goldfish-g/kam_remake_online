@@ -38,7 +38,7 @@
 # for the server, MEM_LIMIT (default 6g) for the browsers.
 set -eu
 cd "$(dirname "$0")/.."
-IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 BROWSERS_IMAGE=${BROWSERS_IMAGE:-kmr-browsers:latest}
 NAME=kmr-web
 

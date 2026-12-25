@@ -7,8 +7,9 @@
 # A mission is a .dat file with a .script of the same name beside it; the other .script files are
 # includes. Each one plays TICKS ticks (default 6000) with a check line every EVERY (default 500);
 # multiplayer maps (MapsMP) play with Advanced AI on every free location, as a skirmish. JOBS
-# (default 6) missions run at once. The optional filter is an extended regular expression the
-# mission's path must match.
+# (default 4) missions run at once. The optional filter is an extended regular expression the
+# mission's path must match. The container gives way to others when the processors are short
+# (CPU_SHARES, default 256; Docker's own default is 1024).
 #
 # Per mission, in <out dir>/runs/<mission path>/: check logs, game logs and standard error of both
 # targets. <out dir>/corpus.tsv has one line per mission:
@@ -92,7 +93,7 @@ OUT=${3:?usage: NATIVE=<dir> WASM=<dir> tools/corpus.sh <game folder> <maps repo
 FILTER=${4:-}
 : "${NATIVE:?set NATIVE to the folder holding the native HeadlessSim}"
 : "${WASM:?set WASM to the folder holding HeadlessSim.wasm}"
-IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 mkdir -p "$OUT"
 NAME=kmr-corpus
 docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -110,7 +111,7 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
   tar -c -C "$GAME" --transform 's,^,g/,' data/Sprites/Tileset.rxx
   tar -c -C "$MAPS" --transform 's,^,g/,' --exclude=.git --exclude='*.mi' --exclude='*.png' --exclude='*.jpg' \
     --exclude='*.ogg' --exclude='*.wav' --exclude='*.bmp' --exclude='*.rxx' .
-} | docker run --name "$NAME" -i --network none --memory "${MEM_LIMIT:-8g}" --memory-swap "${MEM_LIMIT:-8g}" -e TICKS="${TICKS:-6000}" -e EVERY="${EVERY:-500}" -e JOBS="${JOBS:-4}" \
+} | docker run --name "$NAME" -i --network none --memory "${MEM_LIMIT:-8g}" --memory-swap "${MEM_LIMIT:-8g}" --cpu-shares "${CPU_SHARES:-256}" -e TICKS="${TICKS:-6000}" -e EVERY="${EVERY:-500}" -e JOBS="${JOBS:-4}" \
       -e LIMIT="${LIMIT:-900}" -e FILTER="$FILTER" "$IMAGE" \
       sh -c 'mkdir -p /w /g && cd /w && tar -x --ignore-zeros && mv g/* /g/ && sh tools/corpus.sh --inside' || true
 docker cp "$NAME:/out/." "$OUT/"

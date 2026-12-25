@@ -3677,7 +3677,7 @@ begin
     if aHouseID > 0 then
     begin
       H := fIDCache.GetHouse(aHouseID);
-      if H.HasWorker then
+      if (H <> nil) and H.HasWorker then
         Result := TKMUnit(H.Worker).UID;
     end
     else

@@ -33,7 +33,7 @@ Three changes, one after the other, in a copy of the source that is not in this 
 
 Compiling with `-O3` adds nothing to that.
 
-Other scripts, today against the trial build. The three made-up ones are in `tests/fixtures/heavy-scripts`; they ran on the map Border Rivers.
+Other scripts, today against the trial build. The three made-up ones are `calls`, `calc` and `text` in `tests/scripts`; they ran on the map Border Rivers.
 
 | Script | Today | Trial |
 |---|---|---|
@@ -75,9 +75,13 @@ The direct calls and the short path would go into the browser build only. The na
 
 1. All 411 scripted missions of the public maps repository, 6,000 ticks each, native against WebAssembly (`tools/corpus.sh`).
 2. The six fixtures for a full hour, and the replay of the official PC game of T5.
-3. The generated test of every script function (T4), with the direct calls.
-4. The three made-up scripts, extended to every instruction the short path knows, wrong indexes and other errors included.
+3. Every script function, once with sensible arguments and seven times with arguments that make no sense (`tools/scriptapi.sh`, T4).
+4. Made-up scripts (`tools/scripts.sh`): the three above, one that makes every kind of error inside and outside of `try`, one that must not compile, and 60 random ones. Each logs what it computes, and its variables are part of the compared saves.
 5. The short speed test on the phone.
+
+Points 1 to 4 are ready (2026-12-25). Tried first on today's build, they found four faults that had nothing to do with speed, two of which ended the game in the browser ([T4.md](T4.md), findings 9 to 12). Three are fixed; the fourth is how the script engine works, on the PC too, and stays.
+
+**The index has been through them already**, in a copy outside this repository, against the native build without it: 410 of the 411 missions are identical (the 411th is T4's finding 7), and so are the six fixtures over a full hour, all script functions and all 65 made-up scripts. It is not part of the game yet: it belongs to the proposal.
 
 ## How heavy a script may be
 
@@ -92,4 +96,4 @@ The phone may lower its clock further when there is less to do, which would eat 
 
 ## How to rerun
 
-The heavy save is made as described in T7 f. A made-up script needs a folder in `MapsMP` with its name, holding the script and the `.dat`, `.map` and `.txt` of a map without a script, renamed to match. Profile: `node --cpu-prof web/wasi/node-run.ts ... HeadlessSim.wasm -- --save <name> --ticks 600`; the shares are the samples below `PlayGameTick`, grouped by the innermost of these functions on the stack.
+The heavy save is made as described in T7 f. The made-up scripts: `NATIVE=<dir> WASM=<dir> TIMING=1 tools/scripts.sh <game folder> <out dir> calls calc text` prints the mean tick of both builds. The path of any other `.script` file can stand in place of a name. Profile: `node --cpu-prof web/wasi/node-run.ts ... HeadlessSim.wasm -- --save <name> --ticks 600`; the shares are the samples below `PlayGameTick`, grouped by the innermost of these functions on the stack.

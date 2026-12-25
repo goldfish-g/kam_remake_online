@@ -1,0 +1,14 @@
+// Must not compile, with the same message in every build: the compiler divides constants itself
+// (tools/scripts.sh; Docs/WebPort/trials/heavy-scripts.md)
+var
+  gI: Integer;
+
+procedure OnMissionStart;
+begin
+  gI := 5 div 0;
+end;
+
+procedure OnTick;
+begin
+  gI := gI + 1;
+end;

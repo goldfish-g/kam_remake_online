@@ -8,7 +8,7 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T1 Language and runtime smoke test | Passed: Node; Edge and Firefox by hand; Chromium, Firefox and WebKit headless | [T1.md](T1.md) |
 | T2 Free Pascal headless simulation | **Passed** 2026-12-19: six fixtures (original missions, AI skirmishes, scripted maps) repeat exactly natively, and WebAssembly matches native on all six, save streams byte for byte; saves load across builds. Official saves load and continue, and an official replay plays to its end (2026-12-08). Multiplayer saves and replays of the official build load and play in step too (2026-12-19) | [T2.md](T2.md) |
 | T3 The simulation on WebAssembly | **Passed** 2026-12-19 on the reference phone (Galaxy Z Fold7, Chrome): the same game as native; criterion set by the owner, parity with the PC game. Replaying the PC's own hour of the heaviest fixture, the phone took 1.35 times as long per tick as the official build | [T3.md](T3.md) |
-| T4 Scripts on WebAssembly | **Passed** 2026-12-20: 410 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly (the 411th differs through the native build's case-sensitive file names), and all 493 script functions give the same results | [T4.md](T4.md) |
+| T4 Scripts on WebAssembly | **Passed** 2026-12-20: 410 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly (the 411th differs through the native build's case-sensitive file names), and all 493 script functions give the same results. Widened 2026-12-25 to senseless arguments and made-up scripts, which found and fixed three more faults | [T4.md](T4.md) |
 | T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
 | T6 GL compatibility layer, native | **Passed** 2026-12-20: drawn through the layer on OpenGL 3.3 core, every one of the twelve scenes matches the legacy OpenGL 1.x renderer in at least 99.98 per cent of its pixels (two identical to the pixel); heaviest scene 252 draw calls and 1.5 ms of layer time per frame | [T6.md](T6.md) |
 | T7 Browser vertical slice | Started 2026-12-24, measured to 2026-12-25: hidden tab, keys, sound, storage, on-demand files, load time and memory passed in Chromium and Firefox. Open: the frame rate on the owner's PC and phone, and the play-through by hand | [T7.md](T7.md) |
@@ -46,6 +46,9 @@ WASM=<dir> tools/bench-web.sh start <game folder>    # T3: the speed test page f
 NATIVE=<dir> WASM=<dir> tools/corpus.sh <game folder> <maps repository> <out dir>
                                                      # T4: every scripted mission of the public maps repository
 NATIVE=<dir> WASM=<dir> tools/scriptapi.sh <game folder> <out dir>   # T4: every script function once
+                                                     # WRONG=1: with arguments that make no sense
+NATIVE=<dir> WASM=<dir> tools/scripts.sh <game folder> <out dir> [script...]
+                                                     # P6.13: made-up scripts, 60 of them random
 tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
                                                      # replays; see T5.md for driving it and comparing
 KEEP=<dir> tools/build.sh sdl-legacy                 # P3: the game on the native SDL host, legacy renderer

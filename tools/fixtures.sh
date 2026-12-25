@@ -70,7 +70,7 @@ shift 2
 ONLY="$*"
 : "${NATIVE:?set NATIVE to the folder holding the native HeadlessSim}"
 : "${WASM:?set WASM to the folder holding HeadlessSim.wasm}"
-IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r4}
+IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 TICKS=${TICKS:-36000}
 EVERY=${EVERY:-1000}
 GAME=$(cd "$GAME" && pwd)

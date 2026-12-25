@@ -1,0 +1,145 @@
+// Made-up script: everything that can go wrong, inside and outside of try, and the code around it.
+// Played natively and as WebAssembly, every line it logs must be the same
+type
+  TRec = record A: Integer; B: Byte; S: AnsiString; end;
+var
+  Fixed: array[0..7] of Integer; Small: array[1..5] of Byte; Grid: array[0..3] of array[0..3] of Integer;
+  Lst: array of Integer; Rec, Rec2: TRec; Sum, Zero, Trace: Integer; Txt: AnsiString; By: Byte; Wo: Word; Si: SmallInt; Ca: Cardinal;
+
+procedure Say(aName: AnsiString; aValue: Integer);
+begin
+  Actions.Log('ERR ' + aName + ' ' + IntToStr(aValue));
+end;
+
+function Pick(aIndex: Integer): Integer;
+begin
+  Result := Fixed[aIndex]; // fails for 8 and up
+end;
+
+function Deep(aLevel: Integer): Integer;
+begin
+  if aLevel = 0 then Result := Fixed[Zero + 9] else Result := Deep(aLevel - 1) + 1;
+end;
+
+function Grow: Integer;
+begin
+  SetLength(Lst, 20); Result := 99;
+end;
+
+function Leaves(aHow: Integer): Integer;
+var i: Integer;
+begin
+  Result := 0;
+  for i := 1 to 5 do
+  try
+    if i = aHow then Continue;
+    if i = aHow + 1 then Break;
+    if aHow = 9 then begin Result := Result + 1000; Exit; end;
+    Result := Result + i;
+  finally
+    Result := Result + 100;
+  end;
+end;
+
+procedure ByVar(var aValue: Integer; var aByte: Byte; aCopy: TRec);
+begin
+  aValue := aValue + 1; aByte := aByte + 1; aCopy.A := 99;
+end;
+
+procedure Indexes;
+var i: Integer; s: AnsiString;
+begin
+  i := 8;
+  try Sum := Fixed[i]; Say('fixed read', Sum); except Say('fixed read failed', i); end;
+  try Fixed[i] := 1; Say('fixed write', 0); except Say('fixed write failed', i); end;
+  i := -1;
+  try Sum := Fixed[i]; Say('fixed read', Sum); except Say('fixed read failed', i); end;
+  i := 0;
+  try Small[i] := 1; Say('small write', 0); except Say('small write failed', i); end;
+  i := 4;
+  try Grid[1][i] := 1; Say('grid write', 0); except Say('grid write failed', i); end;
+  try Grid[i][1] := 1; Say('grid write', 0); except Say('grid write failed', i); end;
+  SetLength(Lst, 3);
+  try Lst[i] := 1; Say('list write', 0); except Say('list write failed', i); end;
+  i := 2;
+  try Lst[i] := 5; Say('list write', Lst[i]); except Say('list write failed', i); end;
+  SetLength(Lst, 0);
+  i := 0;
+  try Sum := Lst[i]; Say('empty list read', Sum); except Say('empty list read failed', i); end;
+  s := 'abc'; i := 3;
+  try if s[i] = 'c' then Say('text read', i); except Say('text read failed', i); end;
+end;
+
+procedure Numbers;
+begin
+  try Sum := 7 div Zero; Say('div', Sum); except Say('div failed', 0); end;
+  try Sum := 7 mod Zero; Say('mod', Sum); except Say('mod failed', 0); end;
+  // the smallest number divided by -1 has no result either
+  Sum := -2147483647; Sum := Sum - 1;
+  try Say('least div', Sum div (Zero - 1)); except Say('least div failed', 0); end;
+  try Say('least mod', Sum mod (Zero - 1)); except Say('least mod failed', 0); end;
+  try Sum := StrToInt('12x'); Say('number', Sum); except Say('number failed', 0); end;
+  Sum := 2147483647; Sum := Sum + 1; Say('wrap up', Sum);
+  Sum := Sum - 1; Say('wrap down', Sum);
+  Sum := 1103515245; Sum := Sum * 12345; Say('wrap product', Sum);
+  By := 255; By := By + 1; Say('byte', By); By := By - 1; Say('byte', By); By := 300 + Zero; Say('byte', By); By := -1 + Zero; Say('byte', By);
+  Wo := 65535; Wo := Wo + 2; Say('word', Wo); Si := 32767; Si := Si + 1; Say('smallint', Si); Sum := Si; Say('smallint', Sum);
+  Ca := 0; Ca := Ca - 1; if Ca > 5 then Say('cardinal', 1) else Say('cardinal', 0); Sum := Ca; Say('cardinal', Sum);
+  if Sum < By then Say('compare', 1) else Say('compare', 0);
+  if Si < Wo then Say('compare', 1) else Say('compare', 0);
+  Say('minus', (-7) div 2); Say('minus', (-7) mod 2); Say('minus', 7 div (-2)); Say('shift', (-16) shr 2); Say('shift', 1 shl 31); Say('not', not 5);
+  Say('bits', (12 and 10) + (12 or 3) * 100 + (12 xor 10) * 10000);
+end;
+
+procedure Calls;
+var a: array of Integer; i: Integer; b: Byte;
+begin
+  try Sum := Pick(3) + Pick(8); Say('inner', Sum); except Say('inner failed', Trace); end;
+  try Sum := 1 + Deep(40); Say('deep', Sum); except Say('deep failed', Trace); end;
+  for i := 1 to 5 do Say('leaves', Leaves(i));
+  Say('leaves', Leaves(9));
+  Rec.A := 1; Rec.S := 'x'; By := 255; ByVar(Rec.A, By, Rec); Say('by var', Rec.A * 1000 + By);
+  Fixed[7] := 6; ByVar(Fixed[7], Small[5], Rec); Say('by var', Fixed[7] * 1000 + Small[5]);
+  Rec2 := Rec; Rec2.S := Rec2.S + 'y'; Rec2.A := 50; Say('record', Rec.A + Length(Rec.S) + Rec2.A + Length(Rec2.S));
+  SetLength(a, 4); a[3] := 9; Lst := a; a[3] := 1; Say('shared list', Lst[3]);
+  // where to write is settled before the call: the value goes to the old memory, which only a holds by then
+  SetLength(Lst, 5); Lst[2] := 7; a := Lst; Lst[2] := Grow; Say('replaced list', Lst[2]); Say('old memory', a[2]);
+  try
+    try
+      Trace := 1; Sum := Fixed[Zero + 8]; Trace := 2;
+    finally
+      Trace := Trace + 10;
+    end;
+  except
+    Say('finally', Trace);
+  end;
+  // units, houses and players that do not exist
+  Say('unit', States.UnitType(-1)); Say('unit', States.UnitType(0)); Say('unit', States.UnitType(999999)); Say('unit', States.UnitPositionX(999999));
+  Say('house', States.HouseType(-1)); Say('house', States.HouseType(999999)); Say('group', States.GroupType(999999));
+  Say('player', States.StatUnitCount(77)); Say('player', Length(States.PlayerGetAllUnits(200))); Say('place', States.UnitAt(-5, 9999));
+  if States.UnitDead(999999) then Say('dead', 1) else Say('dead', 0);
+  Actions.UnitKill(999999, True); Actions.HouseDestroy(-7, False); Actions.GroupOrderHalt(0);
+  b := 250; Say('player', Length(States.PlayerColorFlag(b)));
+end;
+
+procedure OnMissionStart;
+begin
+  Actions.LogLinesMaxCnt(100000);
+  Indexes; Numbers; Calls;
+end;
+
+// The tick ends in the middle in turns, for a different reason each time
+procedure OnTick;
+var i: Integer; Held: AnsiString;
+begin
+  Held := 'held ' + IntToStr(States.GameTime); Trace := Trace + 1;
+  for i := 0 to 3 do Grid[i][3 - i] := Grid[i][3 - i] + i;
+  case States.GameTime mod 6 of
+    0: Sum := Fixed[Trace * 0 + 8];
+    1: Sum := 5 div Zero;
+    2: Sum := Deep(20);
+    3: Txt := Held + IntToStr(StrToInt('no number'));
+    4: Lst[100 + Zero] := 1;
+  end;
+  Txt := Held; Trace := Trace + 100; // only every sixth tick gets here
+end;
