@@ -5,7 +5,7 @@
 // which costs time, so its numbers do not count.
 //
 // Usage: bench.mjs [options, as ?bench takes them, joined by commas] [browser ...]
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { LAUNCH, OUT, engines, load, reports, serve } from './lib.mjs';
 
 const [options = 'dry,quick', ...names] = process.argv.slice(2);
@@ -42,9 +42,11 @@ for (const name of names.length ? names : ['chromium', 'firefox']) {
   await writeFile(`${OUT}/${name}-bench.log`, log.join('\n') + '\n');
   const report = (await reports()).find((r) => !known.has(r.session));
   console.log(`\n${name} (${options}); load before ${before}; after ${await load()}`);
+  // A container with a limit on processors stands still for a moment when it has used them up
+  console.log(`  ${(await readFile('/sys/fs/cgroup/cpu.stat', 'utf8').catch(() => '')).split('\n').filter((l) => /throttled/.test(l)).join(', ')}`);
   if (!report?.bench) { console.log(`  no result: ${log.slice(-3).join(' | ')}`); continue; }
   console.log(`  ${report.renderer}; game memory ${report.memoryMB} MB, textures ${report.texturesMB} MB; save loaded in ${report.bench.loadMs} ms${report.bench.failed ? `; FAILED ${report.bench.failed}` : ''}`);
   for (const r of report.bench.results)
-    console.log(`  ${r.name.padEnd(17)} ${String(r.fps).padStart(6)} fps  interval p50 ${r.interval.p50} p95 ${r.interval.p95} p99 ${r.interval.p99} max ${r.interval.max}  over 50 ms: ${r.over50ms}  work avg ${r.work.avg} p95 ${r.work.p95} max ${r.work.max}  step avg ${r.step.avg} p95 ${r.step.p95} (${r.step.ticks} ticks)  rest avg ${r.rest.avg}  calls ${r.drawCalls}  saves ${r.saves.map((s) => `${s.workMs}/${s.intervalMs}`).join(' ') || '-'}`);
+    console.log(`  ${r.name.padEnd(20)} ${String(r.fps).padStart(6)} fps  interval p50 ${r.interval.p50} p95 ${r.interval.p95} p99 ${r.interval.p99} max ${r.interval.max}  over 50 ms: ${r.over50ms}  work avg ${r.work.avg} p95 ${r.work.p95} max ${r.work.max}  step avg ${r.step.avg} p95 ${r.step.p95} (${r.step.ticks} ticks)  rest avg ${r.rest.avg}  busy ${Math.round(100 * r.busy)}% (${Math.round(100 * r.spun)}% kept awake)  calls ${r.drawCalls}  saves ${r.saves.map((s) => `${s.workMs}/${s.intervalMs}`).join(' ') || '-'}`);
 }
 server.stop();

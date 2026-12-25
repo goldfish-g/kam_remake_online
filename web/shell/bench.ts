@@ -3,13 +3,16 @@
 // only presses the button. The saved game is on test sites alone (tools/web.sh bench), and what
 // the test writes is kept apart from the player's own saves (worker.ts, prepareBench).
 //
-// ?bench=short is a run of its own, about two minutes: an ordinary mission two hours in, then the
-// heavy game's town twice, as it is and with the processor kept busy between frames. A phone lowers
-// its processor's clock while the game mostly waits, and the difference shows how much that costs.
+// ?bench=short is a run of its own, about three minutes: the heavy game's town again and again, as it
+// is and in each way that might make it smooth on a phone. A phone lowers its processor's clock while
+// the game mostly waits, and then takes 28 ms for a step instead of 5: longer than a picture is shown.
+// Tried are pictures drawn two and three ahead (web/worker/ahead.ts), a processor kept busy for a
+// moment before each step, both together, and, to compare, kept busy all the time.
 //
 // ?bench=auto starts without the button, quick measures for a shorter time, dry leaves the draw
-// calls out (the game's own work, without a graphics card), hold only loads the game and leaves it
-// running (item a, a hidden page); several are joined by commas.
+// calls out (the game's own work, without a graphics card), slow makes every step take 28 ms as on the
+// phone, hold only loads the game and leaves it running (item a, a hidden page); several are joined by
+// commas.
 import type { SegmentSummary } from '../worker/stats.ts';
 import type { StatsReport } from './stats.ts';
 
@@ -19,6 +22,8 @@ export interface BenchHost {
   send(event: unknown): void;
   /** The size the game draws at; undefined: the window's own. */
   size(fixed?: { width: number; height: number }): { width: number; height: number };
+  /** Pictures the game draws before their time, besides the next one. */
+  ahead(spare: number): void;
   report: StatsReport;
   options: Set<string>;
   /** Called on the button: sound and full screen need the player's input. */
@@ -27,8 +32,18 @@ export interface BenchHost {
 
 const FULL_HD = { width: 1920, height: 1080 };
 const TOWN = '125 91';
-// The ordinary mission: a computer player's town
-const MISSION = { save: 'Long mission', view: 'hand 1' };
+// What ?bench=short measures: pictures ahead, milliseconds of waking before a step
+const TRIES: { name: string; text: string; seconds: number; ahead?: number; wake?: number; busy?: boolean }[] = [
+  { name: 'town', text: 'As it is', seconds: 18 },
+  { name: 'town-ahead-2', text: 'Two pictures ahead', seconds: 18, ahead: 2 },
+  { name: 'town-wake-20', text: 'Woken shortly before', seconds: 16, wake: 20 },
+  { name: 'town-ahead-3', text: 'Three pictures ahead', seconds: 16, ahead: 3 },
+  { name: 'town-wake-40', text: 'Woken long before', seconds: 16, wake: 40 },
+  { name: 'town-ahead-2-wake-20', text: 'Two ahead and woken', seconds: 16, ahead: 2, wake: 20 },
+  { name: 'town-busy', text: 'Kept busy', seconds: 15, busy: true },
+  // The phone is warm by now
+  { name: 'town-again', text: 'As it is, again', seconds: 16 },
+];
 const KEY = { left: 37, up: 38, right: 39, down: 40, speed3: 117 };
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -87,7 +102,7 @@ export async function runBench(host: BenchHost): Promise<void> {
   const short = options.has('short');
   if (!options.has('auto')) {
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
-    say(`Keep this page in front for ${short ? 'two' : 'three'} minutes, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
+    say(`Keep this page in front for three minutes, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
     const button = document.createElement('button');
     button.textContent = 'Start';
     body.append(button);
@@ -105,22 +120,15 @@ export async function runBench(host: BenchHost): Promise<void> {
     for (const key of [KEY.right, KEY.down, KEY.left, KEY.up]) await held(key, ms * pace);
   };
   const shortRun = async (): Promise<number> => {
-    const loadMs = await scene(`load "${MISSION.save}"`);
-    host.size(FULL_HD);
-    await scene(`reveal; ${MISSION.view}; zoom 1`);
-    await measure('mission-town', 'an ordinary mission, a town', () => wait(20000 * pace));
-    await measure('mission-scrolling', 'an ordinary mission, moving over the map', () => moveAround(5000));
-    host.size();
-    await scene(`${MISSION.view}; zoom 1`);
-    await measure('mission-own-size', 'an ordinary mission, the size of this window', () => wait(15000 * pace));
-    progress.textContent = 'Speed test: loading';
-    await scene('load "Speed test"');
+    const loadMs = await scene('load "Speed test"');
     host.size(FULL_HD);
     await scene(`reveal; view ${TOWN}; zoom 1`);
-    await measure('town', 'a large battle', () => wait(20000 * pace));
-    worker.postMessage({ type: 'busy', on: true });
-    await measure('town-busy', 'a large battle, the processor kept busy', () => wait(20000 * pace));
-    worker.postMessage({ type: 'busy', on: false });
+    for (const [i, t] of TRIES.entries()) {
+      host.ahead(t.ahead ?? 0);
+      worker.postMessage({ type: 'wake', ms: t.wake ?? 0 });
+      worker.postMessage({ type: 'busy', on: !!t.busy });
+      await measure(t.name, `${i + 1} of ${TRIES.length}`, () => wait(t.seconds * 1000 * pace));
+    }
     return loadMs;
   };
   const fullRun = async (): Promise<number | undefined> => {
@@ -157,9 +165,7 @@ export async function runBench(host: BenchHost): Promise<void> {
     const named: Record<string, string> = {
       town: 'A town, close up', scrolling: 'Moving over the map', 'whole-map': 'As much of the map as fits',
       'own-size': `The size of this window (${own.width} x ${own.height})`, fast: 'Three times the speed',
-      'mission-town': 'Ordinary mission, a town', 'mission-scrolling': 'Ordinary mission, moving over the map',
-      'mission-own-size': `Ordinary mission, the size of this window (${own.width} x ${own.height})`,
-      'town-busy': 'A town, close up, the processor kept busy',
+      ...(short ? Object.fromEntries(TRIES.map((t) => [t.name, t.text])) : {}),
     };
     document.body.append(box);
     const list = document.createElement('ul');
