@@ -14,28 +14,28 @@
 //                                               adds a folder's files to a site, as on-demand files
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, constants, gzipSync, inflateSync } from 'node:zlib';
 
 // The packs, in the order they are fetched. The menu needs the first four: texts and definitions,
-// fonts, the pictures and sounds of the menu itself, and the list of campaigns. Of the later ones, a
-// first mission needs `units` and, for a tutorial, `maps`; then come the campaigns, the original two
-// first (campaign/<name>, one each), and the multiplayer maps (maps-mp/<number>). The game reads only
+// fonts, the pictures and sounds of the menu itself, and the list of campaigns. The later ones come
+// in the order a new player is likely to want them: `units` for any mission, `tutorials`, the original
+// two campaigns (campaign/<name>, one each), single `maps`, the sounds of battles won and lost, the
+// other campaigns, and the multiplayer maps (maps-mp/<number>). The game reads only
 // the beginning of a font, a fifteenth of it, unless the language needs Asian characters; the rest,
 // `fonts-rest`, is fetched when the game asks for it, not before
 const START = ['text', 'fonts', 'menu', 'campaigns'];
-const LATER = ['units', 'maps', 'sounds'];
+const LATER = ['units', 'tutorials', 'campaign/the shattered kingdom', 'campaign/the peasants rebellion', 'maps', 'sounds'];
 const ASKED = ['fonts-rest'];
-const FIRST_CAMPAIGNS = ['campaign/the shattered kingdom', 'campaign/the peasants rebellion'];
 /** Multiplayer maps are spread over so many packs, by name, so that a new map changes one of them. */
 const MP_PACKS = 12;
 /** A pack's name, or `lazy` or `skip`. */
 export type Group = string;
 
 const rank = (id: string): number => {
-  const all = [...START, ...LATER, ...ASKED, ...FIRST_CAMPAIGNS];
+  const all = [...START, ...LATER, ...ASKED];
   return all.includes(id.toLowerCase()) ? all.indexOf(id.toLowerCase()) : id.startsWith('campaign/') ? all.length : all.length + 1;
 };
 const inOrder = (a: string, b: string): number => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
@@ -48,8 +48,9 @@ const mpPack = (map: string): string => {
 
 /** A file, or a part of one: the `size` bytes from `at` on, of a file of `of` bytes. */
 export interface ManifestFile { path: string; offset: number; size: number; sha256: string; part?: { at: number; of: number } }
-/** `later`: true: fetched after the start; 'asked': only when the game opens a file of it. */
-export interface ManifestPack { id: string; sha256: string; size: number; files: ManifestFile[]; later?: true | 'asked' }
+/** `sent`: its size on the way to the browser, compressed with gzip, where that is less.
+ *  `later`: true: fetched after the start; 'asked': only when the game opens a file of it. */
+export interface ManifestPack { id: string; sha256: string; size: number; sent?: number; files: ManifestFile[]; later?: true | 'asked' }
 export interface LazyFile { path: string; size: number; sha256: string }
 export interface Manifest { format: 1; gameRevision: string; packs: ManifestPack[]; lazy: LazyFile[] }
 
@@ -87,7 +88,7 @@ export function classify(path: string): { group: Group; why?: string } {
       return { group: p.startsWith('sounds/ui/') ? 'menu' : 'sounds' };
     case 'maps':
     case 'tutorials':
-      return { group: MISSION.has(ext) ? 'maps' : 'lazy' };
+      return { group: MISSION.has(ext) ? top : 'lazy' };
     case 'mapsmp':
       return { group: MISSION.has(ext) ? mpPack(p.split('/')[1]) : 'lazy' };
     case 'campaigns':
@@ -144,8 +145,9 @@ export interface Report {
   skipped: Record<string, { files: number; bytes: number }>;
 }
 
-/** Writes manifest.json and assets/ into `site` from the game folder `game`. */
-export function buildAssets(game: string, site: string, gameRevision: string): { manifest: Manifest; report: Report } {
+/** Writes manifest.json and assets/ into `site` from the game folder `game`. What the site `before` had
+ *  is not compressed again. */
+export function buildAssets(game: string, site: string, gameRevision: string, before = ''): { manifest: Manifest; report: Report } {
   const assets = join(site, 'assets');
   mkdirSync(assets, { recursive: true });
   const report: Report = { groups: {}, skipped: {} };
@@ -162,7 +164,11 @@ export function buildAssets(game: string, site: string, gameRevision: string): {
     const file = join(assets, sha);
     writeFileSync(file, data);
     let sent = data.length;
-    if (!COMPRESSED.has(ext)) {
+    const kept = join(before, 'assets', sha);
+    if (before && existsSync(kept) && (ext !== 'pack' || existsSync(`${kept}.br`))) {
+      for (const end of ['.gz', '.br']) if (existsSync(kept + end)) copyFileSync(kept + end, file + end);
+      if (existsSync(`${kept}.gz`)) sent = statSync(`${kept}.gz`).size;
+    } else if (!COMPRESSED.has(ext)) {
       const gz = gzipSync(data, { level: 9 });
       if (gz.length < data.length * 0.9) {
         writeFileSync(`${file}.gz`, gz);
@@ -214,7 +220,7 @@ export function buildAssets(game: string, site: string, gameRevision: string): {
     });
     const sha = hash(bytes);
     const sent = put(sha, bytes, 'pack');
-    packs.push({ id, sha256: sha, size, files, ...(START.includes(id) ? {} : { later: ASKED.includes(id) ? 'asked' : true }) });
+    packs.push({ id, sha256: sha, size, ...(sent < size ? { sent } : {}), files, ...(START.includes(id) ? {} : { later: ASKED.includes(id) ? 'asked' : true }) });
     report.groups[id] = { files: files.length, bytes: size, gzBytes: sent };
   }
 
@@ -269,12 +275,12 @@ if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--ad
   const added = addFiles(folder, site, at).lazy.filter((f) => f.path.startsWith(`${at}/`));
   for (const f of added) console.log(`added ${f.path} (${MB(f.size)})`);
 } else if (import.meta.url === `file://${process.argv[1]}`) {
-  const [game, site, revision] = process.argv.slice(2);
+  const [game, site, revision, before] = process.argv.slice(2);
   if (!game || !site || !revision || !existsSync(game)) {
-    console.error('usage: node pack.ts <game folder> <site folder> <game revision>');
+    console.error('usage: node pack.ts <game folder> <site folder> <game revision> [<site folder before>]');
     process.exit(2);
   }
-  const { report } = buildAssets(game, site, revision);
+  const { report } = buildAssets(game, site, revision, before);
   for (const [id, g] of Object.entries(report.groups))
     console.log(`${id.padEnd(10)} ${String(g.files).padStart(6)} files  ${MB(g.bytes).padStart(9)}  sent ${MB(g.gzBytes)}`);
   for (const [why, s] of Object.entries(report.skipped))

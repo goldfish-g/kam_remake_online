@@ -5,7 +5,8 @@
 #   WEB=<dir> tools/web.sh site <game folder> <site dir>
 #                                                       builds the site into <site dir>, an empty one;
 #                                                       BEFORE=<site dir> names the site it replaces,
-#                                                       so that players keep what has not changed
+#                                                       so that players keep what has not changed; what
+#                                                       it has compressed is then taken from there
 #   WEB=<dir> tools/web.sh code <site dir>              puts new scripts and module into a site
 #                                                       built before, keeping its game files
 #   tools/web.sh bench <saved game folder> <site dir>   puts a saved game of the speed test into a
@@ -72,7 +73,7 @@ if [ "${1:-}" = --site ]; then
   # The game's files, unpacked under /kmr in the browser (DESIGN.md 6.1, 7); not for "code"
   if [ -d g ]; then
     revision=$(sed -n 's/.*=\([0-9]*\).*/\1/p' KM_Revision.inc)
-    node --no-warnings web/tools/pack.ts g site "r$revision" >&2
+    node --no-warnings web/tools/pack.ts g site "r$revision" $(ls -d before 2>/dev/null) >&2
     du -sh site site/assets >&2
   fi
   exit 0
@@ -97,7 +98,10 @@ build_site() {
     # Not sent, as the pack tool leaves them out anyway: prebuilt atlases, map caches
     (cd "$game" && tar -c --transform 's,^,g/,' --exclude='*.rxa' --exclude='*.mi' \
       data Sounds Maps MapsMP Campaigns Tutorials Music)
-    [ ! -f "$before/manifest.json" ] || tar -c -C "$before" --transform 's,^,site/,' manifest.json $(cd "$before" && ls earlier.json 2>/dev/null)
+    [ ! -f "$before/manifest.json" ] || {
+      tar -c -C "$before" --transform 's,^,site/,' manifest.json $(cd "$before" && ls earlier.json 2>/dev/null)
+      tar -c -C "$before" --transform 's,^,before/,' assets
+    }
   } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C / w/site'
 }
@@ -212,5 +216,5 @@ case "${1:-}" in
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     exit $rc ;;
   *)
-    sed -n '2,40p' "$0" >&2; exit 2 ;;
+    sed -n '2,42p' "$0" >&2; exit 2 ;;
 esac

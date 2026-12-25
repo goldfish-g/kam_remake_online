@@ -49,7 +49,7 @@ test('the pack tool sorts files as DESIGN.md 7.2 says', () => {
   assert.equal(g('Sounds/Misc/Victory.wav'), 'sounds');
   assert.equal(g('Maps/tsk01/tsk01.dat'), 'maps');
   assert.equal(g('Maps/tsk01/tsk01.mi'), 'skip');
-  assert.equal(g('Tutorials/Town Tutorial/Town Tutorial.script'), 'maps');
+  assert.equal(g('Tutorials/Town Tutorial/Town Tutorial.script'), 'tutorials');
   assert.match(g('MapsMP/Canyon/Canyon.eng.libx'), /^maps-mp\/\d\d$/);
   assert.equal(g('MapsMP/Canyon/Canyon.eng.libx'), g('MapsMP/CANYON/canyon.map'));
   assert.equal(g('MapsMP/Canyon/Canyon.tiles'), 'lazy');
@@ -89,16 +89,17 @@ function fixture() {
   };
   for (const [path, content] of Object.entries(files)) write(path, content);
   const requests: string[] = [];
-  const fetchStub = (async (url: URL) => {
+  const fetchStub = (async (url: URL, init?: RequestInit) => {
     const rel = decodeURIComponent(url.pathname.replace(/^\/site\//, ''));
-    requests.push(rel);
+    const from = Number(/^bytes=(\d+)-$/.exec(new Headers(init?.headers).get('range') ?? '')?.[1] ?? 0);
+    requests.push(from > 0 ? `${rel} from ${from}` : rel);
     const file = join(site, rel);
-    return existsSync(file) ? new Response(readFileSync(file)) : new Response('', { status: 404 });
+    return existsSync(file) ? new Response(readFileSync(file).subarray(from), { status: from > 0 ? 206 : 200 }) : new Response('', { status: 404 });
   }) as unknown as typeof fetch;
-  const syncStub = (url: string) => {
+  const syncStub = (url: string, from?: number) => {
     const file = join(site, decodeURIComponent(new URL(url).pathname.replace(/^\/site\//, '')));
-    requests.push(`sync ${file.slice(site.length + 1)}`);
-    return existsSync(file) ? new Uint8Array(readFileSync(file)) : undefined;
+    requests.push(`sync ${file.slice(site.length + 1)}${from === undefined ? '' : ` from ${from}`}`);
+    return existsSync(file) ? new Uint8Array(readFileSync(file).subarray(from ?? 0)) : undefined;
   };
   const siteUrl = new URL('http://test/site/');
   /** A visit to the site as it is now: the file system once the game could start, reading from it as a worker does. */
@@ -193,6 +194,111 @@ test('a file the game opens before its pack has come brings the pack at once, an
     await run;
     assert.deepEqual(f.requests.slice(2), [asset(packOf(packs, 'maps')), asset(packOf(packs, 'campaign/'))]);
     assert.ok(packs.every((p) => cache.items.has(p.sha256)));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a download that broke off goes on from where it was, also when the game cannot wait for it', async () => {
+  const f = fixture();
+  try {
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const units = packOf(packs, 'units');
+    const maps = packOf(packs, 'maps');
+    // The first four bytes come, and then no more: the connection breaks, or stalls until it is called off
+    const beginning = async (url: URL, signal: AbortSignal | undefined) => {
+      const whole = new Uint8Array(await (await f.fetchStub(url)).arrayBuffer());
+      return new Response(new ReadableStream({
+        start(c) {
+          c.enqueue(whole.slice(0, 4));
+          if (signal) signal.addEventListener('abort', () => c.error(new Error('called off')));
+        },
+        pull(c) { if (!signal) c.error(new TypeError('the connection broke')); },
+      }));
+    };
+    let answers = 0;
+    let missing: number | undefined;
+    const slept: number[] = [];
+    const v = await f.visit(new MemoryAssetCache(), {}, {
+      sleep: async (ms) => { slept.push(ms); }, waiting: (p, n) => { missing = p ? n : missing; },
+      fetch: (async (url: URL, init?: RequestInit) => (answers++ < 2 ? beginning(url, answers === 2 ? init!.signal! : undefined) : f.fetchStub(url, init))) as unknown as typeof fetch,
+    });
+    f.requests.length = 0;
+    // Broken: goes on. The stub's second answer is again a beginning, though the rest was asked for: it
+    // starts over with that. Then the game opens the file
+    const run = v.later.run();
+    while (answers < 2) await new Promise((ok) => { setTimeout(ok, 1); });
+    await new Promise((ok) => { setTimeout(ok, 5); });
+    assert.equal(v.read('data/Sprites/Units_a.rxx'), 'units alpha');
+    assert.deepEqual(f.requests, [asset(units), asset(units), `sync ${asset(units)} from 4`]);
+    assert.equal(missing, units.size - 4);
+    assert.deepEqual(slept, [4000]);
+    await run;
+    assert.equal(f.requests[3], asset(maps));
+
+    // In the background alone, and with a beginning that is wrong
+    for (const damaged of [false, true]) {
+      answers = 0;
+      const w = await f.visit(new MemoryAssetCache(), {}, {
+        fetch: (async (url: URL, init?: RequestInit) => {
+          if (answers++ > 0) return f.fetchStub(url, init);
+          return damaged ? new Response(new ReadableStream({ start(c) { c.enqueue(text('what')); }, pull(c) { c.error(new TypeError('the connection broke')); } })) : beginning(url, undefined);
+        }) as unknown as typeof fetch,
+      });
+      f.requests.length = 0;
+      await w.later.run();
+      const other = packs.filter((p) => p.later && p !== units).map(asset);
+      assert.deepEqual(f.requests, damaged ? [`${asset(units)} from 4`, asset(units), ...other] : [asset(units), `${asset(units)} from 4`, ...other]);
+      assert.equal(w.read('data/Sprites/Units_a.rxx'), 'units alpha');
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a pack that gzip shrinks a lot is fetched again whole, not its rest, which would come uncompressed', async () => {
+  const f = fixture();
+  try {
+    f.write('Maps/m1/m1.map', 'map one terrain '.repeat(4000));
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const maps = packOf(packs, 'maps');
+    assert.ok(maps.sent! < 2000 && maps.size > 64000);
+    assert.equal(packOf(packs, 'units').sent, undefined);
+    let first = true;
+    const v = await f.visit(new MemoryAssetCache(), {}, {
+      fetch: (async (url: URL, init?: RequestInit) => {
+        if (!first || !url.href.endsWith(maps.sha256)) return f.fetchStub(url, init);
+        first = false;
+        return new Response(new ReadableStream({ start(c) { c.enqueue(text('map one dat')); }, pull(c) { c.error(new TypeError('the connection broke')); } }));
+      }) as unknown as typeof fetch,
+    });
+    f.requests.length = 0;
+    await v.later.run();
+    assert.ok(f.requests.includes(asset(maps)));
+    assert.ok(!f.requests.some((r) => r.includes(' from ')));
+    assert.equal(v.read('Maps/m1/m1.dat'), 'map one dat');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a site built after another takes what is compressed from there', () => {
+  const f = fixture();
+  try {
+    f.write('Maps/m1/m1.map', 'map one terrain '.repeat(4000));
+    f.write('MapsMP/x/x.tiles', 'tiles '.repeat(1000));
+    const first = buildAssets(f.game, f.site, 'r1').manifest;
+    const maps = packOf(first.packs, 'maps');
+    const tiles = first.lazy.find((l) => l.path.endsWith('.tiles'))!;
+    // Marked, to know them again
+    for (const name of [`${maps.sha256}.gz`, `${maps.sha256}.br`, `${tiles.sha256}.gz`]) writeFileSync(join(f.site, 'assets', name), `kept ${name}`);
+    f.write('MapsMP/x/x.dat', 'mp dat, changed '.repeat(1000));
+    const next = join(f.root, 'next');
+    const now = buildAssets(f.game, next, 'r2', f.site).manifest;
+    for (const name of [`${maps.sha256}.gz`, `${maps.sha256}.br`, `${tiles.sha256}.gz`]) assert.equal(readFileSync(join(next, 'assets', name), 'utf8'), `kept ${name}`);
+    const mp = packOf(now.packs, 'maps-mp');
+    assert.ok(existsSync(join(next, 'assets', `${mp.sha256}.br`)));
+    assert.ok(!existsSync(join(next, 'assets', packOf(first.packs, 'maps-mp').sha256)));
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

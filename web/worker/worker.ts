@@ -519,7 +519,7 @@ async function start(m: StartMessage): Promise<void> {
         shown = percent;
       },
       // The page shows it although this thread stands still: messages leave as they are posted
-      waiting: (pack) => post('waiting', pack ? { name: contentsOf(pack), size: pack.size } : {}),
+      waiting: (pack, size) => post('waiting', pack ? { name: contentsOf(pack), size } : {}),
     },
   });
   later = assets.later;
@@ -594,7 +594,7 @@ async function start(m: StartMessage): Promise<void> {
 // What a pack holds, in words for the player who waits for it
 function contentsOf({ id }: ManifestPack): string {
   if (id.startsWith('campaign/')) return id.slice('campaign/'.length);
-  return id.startsWith('maps') ? 'maps' : 'game files';
+  return id.startsWith('maps') ? 'maps' : id === 'tutorials' ? 'the tutorials' : 'game files';
 }
 
 self.onmessage = (ev: MessageEvent) => {

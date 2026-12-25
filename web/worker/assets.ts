@@ -15,7 +15,7 @@
 import { sha256, sha256Gently } from '../wasi/sha256.ts';
 import type { MemFS, OnDemand, VFile } from '../wasi/vfs.ts';
 import type { Earlier, Manifest, ManifestPack } from '../tools/pack.ts';
-import { LaterPacks } from './later.ts';
+import { LaterPacks, sentSize } from './later.ts';
 import type { LaterHost } from './later.ts';
 
 /** Where the cache says which file is in which of its packs; everything else in it is named by a hash. */
@@ -171,7 +171,7 @@ export async function loadAssets(fs: MemFS, prefix: string, site: URL, cache: As
   }
 
   const now = lacking().filter((p) => !waits(p));
-  const toFetch = now.reduce((n, p) => n + p.size, 0);
+  const toFetch = now.reduce((n, p) => n + sentSize(p), 0);
   let fetched = 0;
   const keeping: Promise<void>[] = [];
   for (const pack of now) {
@@ -179,7 +179,7 @@ export async function loadAssets(fs: MemFS, prefix: string, site: URL, cache: As
     const r = await get(new URL(`assets/${pack.sha256}`, site), { cache: 'no-store' });
     if (!r.ok) throw new Error(`game files (${pack.id}): HTTP ${r.status}`);
     const n = await readBody(r, data, 0, (bytes) => {
-      fetched += bytes;
+      fetched += bytes * (sentSize(pack) / pack.size);
       status(`Downloading game files: ${Math.floor((100 * fetched) / Math.max(toFetch, 1))}%`);
     });
     if (n !== pack.size) throw new Error(`game files (${pack.id}): ${n} bytes arrived of ${pack.size}`);
@@ -227,14 +227,16 @@ export async function loadAssets(fs: MemFS, prefix: string, site: URL, cache: As
   return result;
 }
 
-/** A synchronous GET; undefined when it fails. XMLHttpRequest, which workers may use synchronously. */
-export function syncGet(url: string): Uint8Array | undefined {
+/** A synchronous GET, of what follows the first `from` bytes if given; undefined when it fails.
+ *  XMLHttpRequest, which workers may use synchronously. */
+export function syncGet(url: string, from?: number): Uint8Array | undefined {
   try {
     const xhr = new XMLHttpRequest();
     xhr.open('GET', url, false);
+    if (from) xhr.setRequestHeader('range', `bytes=${from}-`);
     xhr.responseType = 'arraybuffer';
     xhr.send();
-    return xhr.status === 200 ? new Uint8Array(xhr.response as ArrayBuffer) : undefined;
+    return xhr.status === (from ? 206 : 200) ? new Uint8Array(xhr.response as ArrayBuffer) : undefined;
   } catch {
     return undefined;
   }
