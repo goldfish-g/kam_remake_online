@@ -1,0 +1,94 @@
+// Made-up script: a list is resized while a value is on its way into it (List[i] := Add(...), where
+// Add makes room in the same list). Where the value goes is settled before the call, so it lands in
+// the list's old memory, and what is there by then depends on the build: natively and as WebAssembly
+// this need not be the same (T4.md, finding 12). Two WebAssembly builds must agree:
+// tools/scripts.sh with NATIVE set to the older of them. Not among the default scripts
+var
+  Lst, Held: array of Integer; Points: array of TKMPoint; Grid: array of array of Integer; Keep: array[0..15] of AnsiString; Sum, Events: Integer;
+
+procedure Say(aName: AnsiString; aValue: Integer);
+begin
+  Actions.Log('RND ' + aName + ' ' + IntToStr(aValue));
+end;
+
+procedure SayAll(aName: AnsiString);
+var i: Integer; s: AnsiString;
+begin
+  s := '';
+  for i := 0 to Length(Lst) - 1 do s := s + IntToStr(Lst[i]) + ',';
+  Actions.Log('RND ' + aName + ' ' + s);
+end;
+
+function Add(aValue: Integer): Integer;
+begin
+  SetLength(Lst, Length(Lst) + 1); Result := aValue;
+end;
+
+function AddMany(aCount, aValue: Integer): Integer;
+begin
+  SetLength(Lst, Length(Lst) + aCount); Result := aValue;
+end;
+
+function Cut(aValue: Integer): Integer;
+begin
+  SetLength(Lst, 1); Result := aValue;
+end;
+
+// Calls of the game between the resizing and the value. None may keep memory: it could be the list's old
+// memory, and the value would then go over what is in it, or not, by the order everything was taken in
+function AddAsking(aValue: Integer): Integer;
+var s: AnsiString; p: TKMPoint; a: TIntegerArray;
+begin
+  s := States.HouseTypeName(aValue mod 20); SetLength(Lst, Length(Lst) + 5); s := s + States.PlayerName(1); p := States.UnitPosition(States.UnitAt(20, 20)); a := States.PlayerGetAllHouses(1);
+  Result := aValue + Length(a) + Utils.SumI([1, 2, 3]) + States.StatUnitCount(1) + Length(s) + p.X;
+end;
+
+// A game function here (Result := Utils.KMPoint(...)) would write its result over whatever took that memory;
+// before the direct calls that was the list of its own arguments, and the game broke
+function AddPoint(aX: Integer): TKMPoint;
+begin
+  SetLength(Points, Length(Points) + 1); Result.X := aX; Result.Y := aX + 1;
+end;
+
+function AddRow(aValue: Integer): Integer;
+begin
+  SetLength(Grid, Length(Grid) + 3); SetLength(Grid[0], Length(Grid[0]) + 2); Result := aValue;
+end;
+
+// The game itself calls this in the middle of the two Actions calls at the end of Round
+procedure OnHouseBuilt(aHouse: Integer);
+begin
+  Events := Events + 1; SetLength(Lst, Length(Lst) + 3); Keep[Events mod 16] := Utils.UpperCase('built');
+end;
+
+procedure OnHousePlanPlaced(aHand, aX, aY, aType: Integer);
+begin
+  Events := Events + 1; SetLength(Lst, Length(Lst) + 3); Keep[Events mod 16] := Utils.UpperCase('plan') + IntToStr(aX);
+end;
+
+procedure Round(aSize: Integer);
+var i: Integer;
+begin
+  SetLength(Lst, aSize); for i := 0 to aSize - 1 do Lst[i] := i;
+  Lst[aSize div 2] := Add(1000 + aSize); SayAll('one more'); Lst[aSize - 1] := AddMany(aSize, 2000 + aSize); SayAll('twice as many'); Lst[0] := AddMany(200, 3000 + aSize); SayAll('many more');
+  Lst[Length(Lst) - 1] := Cut(4000 + aSize); SayAll('fewer'); SetLength(Lst, aSize); SayAll('back'); Lst[aSize div 3] := AddAsking(aSize); SayAll('asking');
+  Held := Lst; Lst[0] := Add(5000 + aSize); SayAll('held'); Say('old memory', Held[0]); SetLength(Held, 0);
+  Lst[0] := Lst[0] + Add(1) + Add(2); Lst[Add(1)] := Add(3); SayAll('nested'); Sum := Add(4) + Lst[Length(Lst) - 1]; Say('sum', Sum);
+  Lst[0] := Actions.GiveHouse(1, 11, 30 + aSize, 40); SayAll('from the game'); if Actions.PlanAddHouse(1, 11, 30 + aSize, 50) then Lst[1] := Events; SayAll('from the game');
+end;
+
+procedure OnMissionStart;
+var i: Integer;
+begin
+  Actions.LogLinesMaxCnt(100000);
+  for i := 1 to 24 do Round(i);
+  SetLength(Points, 2); for i := 1 to 40 do Points[i div 2] := AddPoint(i); for i := 0 to Length(Points) - 1 do Say('points', Points[i].X * 100 + Points[i].Y);
+  SetLength(Grid, 1); SetLength(Grid[0], 1); for i := 1 to 20 do Grid[0][0] := AddRow(i); for i := 0 to Length(Grid[0]) - 1 do Say('grid', Grid[0][i]);
+end;
+
+procedure OnTick;
+var i: Integer;
+begin
+  Round(1 + States.GameTime mod 24);
+  for i := 0 to 15 do Actions.Log('RND kept ' + Keep[i]);
+end;

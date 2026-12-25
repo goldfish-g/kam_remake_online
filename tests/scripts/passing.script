@@ -1,0 +1,173 @@
+// Made-up script: values handed to the game's functions and back in every way there is, the unusual
+// ones above all: the result goes where an argument comes from, into a field, an element or a
+// parameter; texts, lists, points, records and sets both ways; var parameters; open arrays.
+// Played natively and as WebAssembly, every line it logs must be the same
+type
+  TIn = record P: TKMPoint; S: string; H: TKMHouseTypeSet; L: TIntegerArray; F: Single; B: Byte; end;
+  TOut = record N: Integer; I: TIn; T: array[0..2] of TKMPoint; end;
+var
+  Num: Integer; By: Byte; Sh: ShortInt; Wo: Word; Si: SmallInt; Ca: Cardinal; Yes: Boolean; Sg, Sg2: Single; Txt: string; Old, Ans: AnsiString; Uni: UnicodeString;
+  Lst, Same: TIntegerArray; Txts, SameTxts: TAnsiStringArray; Rec, Rec2: TOut; Recs: array of TOut; Fixed: array[0..5] of Integer; Bytes: array[1..4] of Byte;
+  Names: array[0..3] of string; Pts: array of TKMPoint; Units, Houses, Groups: TIntegerArray; Def: TKMDefencePositionInfo; Att: TKMAIAttackInfo;
+  Hs: TKMHouseTypeSet; Us: TKMUnitTypeSet; Ws: TKMWareTypeSet; Gs: TKMGroupTypeSet; Ds: TKMMissionDifficultySet; Bs: TByteSet; Tiles: array of TKMTerrainTileBrief;
+
+procedure Say(aName: string; aValue: Integer);
+begin
+  Actions.Log('RND ' + aName + ' ' + IntToStr(aValue));
+end;
+
+procedure SayS(aName, aValue: string);
+begin
+  Actions.Log('RND ' + aName + ' "' + aValue + '"');
+end;
+
+procedure SayL(aName: string; aList: TIntegerArray);
+var i: Integer; s: string;
+begin
+  s := '';
+  for i := 0 to Length(aList) - 1 do s := s + IntToStr(aList[i]) + ',';
+  SayS(aName + ' of ' + IntToStr(Length(aList)), s);
+end;
+
+procedure SayF(aName: string; aValue: Single);
+begin
+  SayS(aName, Utils.FormatFloat('0.00000', aValue));
+end;
+
+// Parameters by value and by reference, handed on
+function Through(aText: string; var aRef: string; aNum: Integer; var aNumRef: Integer): string;
+begin
+  aText := Utils.UpperCase(aText); aRef := Utils.CopyString(aRef, 2, aNum); aNum := Utils.MaxI(aNum, aNumRef); aNumRef := Utils.MinI(aNumRef, aNum - 1);
+  Utils.InsertString(aText, aRef, 2); Utils.DeleteString(aText, 1, 1);
+  Result := aText; Result := Utils.LowerCase(Result) + aRef;
+end;
+
+function PointOf(aPoint: TKMPoint; var aRef: TKMPoint): TKMPoint;
+begin
+  aRef := Utils.KMPoint(aRef.Y, aRef.X); aPoint := Utils.KMPoint(aPoint.X + 1, aRef.X); Result := aPoint; Result := Utils.KMPoint(Result.Y, Result.X);
+end;
+
+function ListOf(aList: TIntegerArray; var aRef: TIntegerArray): TIntegerArray;
+begin
+  aList := Utils.ArrayRemoveIndexI(0, aList); aRef := Utils.ArrayRemoveIndexI(1, aRef); Result := aRef; Result := Utils.ArrayRemoveIndexI(0, Result);
+end;
+
+procedure Numbers;
+var i: Integer; b: Byte;
+begin
+  Num := 5; Num := Utils.MaxI(Num, Num + 1); Num := Utils.MaxI(Num, Num); Say('own argument', Num);
+  By := Utils.MaxI(300, 1); Say('byte', By); By := Utils.MinI(-1, 1); Say('byte', By); Sh := Utils.MaxI(200, 1); Say('shortint', Sh); Sh := Utils.MinI(-3, 1); Say('shortint', Sh);
+  Wo := Utils.MaxI(70000, 1); Say('word', Wo); Wo := Utils.MinI(-2, 1); Say('word', Wo); Si := Utils.MaxI(40000, 1); Say('smallint', Si); Si := Utils.MinI(-40000, 1); Say('smallint', Si);
+  Ca := Utils.TimeToTick(100, 59, 59); Num := Ca; Say('cardinal', Num); Ca := Utils.TimeToTick(-1, 0, 0); Num := Ca; Say('cardinal', Num);
+  Say('narrow', Utils.MaxI(By, Sh)); Say('narrow', Utils.MaxI(Wo, Si)); Say('narrow', Utils.MinI(Sh, Si)); Say('narrow', Utils.MinI(Ca, 7));
+  Yes := Utils.InRangeI(3, 1, 5); if Yes then Say('yes', 1); Yes := not Utils.InAreaI(3, 9, 1, 1, 5, 5); if Yes then Say('yes', 2);
+  Say('seven', Ord(Utils.InAreaI(1, 2, 0, 0, 4, 4))); Say('nested', Utils.MaxI(Utils.MinI(9, 8), Utils.EnsureRangeI(Utils.MaxI(1, 77), 0, Utils.MinI(50, 60))));
+  for i := 0 to 5 do Fixed[i] := Utils.IfThenI(i mod 2 = 0, i * 3, -i);
+  for i := 1 to 4 do Bytes[i] := Utils.MaxI(Fixed[i], 250 + i);
+  Fixed[2] := Utils.MaxI(Fixed[2], Fixed[4]); Fixed[Fixed[1] + 1] := Utils.MinI(Fixed[1], Fixed[3]); Fixed[5] := Bytes[2]; Bytes[1] := Utils.MinI(Bytes[2], Bytes[3]);
+  for i := 0 to 5 do Say('fixed', Fixed[i]); for i := 1 to 4 do Say('bytes', Bytes[i]);
+  b := 200; b := Utils.MaxI(b, 255) + 1; Say('local byte', b);
+  Sg := States.StatArmyPower(1); SayF('single', Sg); Sg := Utils.ColorBrightness('80FF40'); SayF('single', Sg); Rec.I.F := Utils.ColorBrightness('102030'); SayF('single field', Rec.I.F);
+  Sg2 := Utils.MaxS(Sg, Rec.I.F); SayF('single', Sg2); Sg2 := Utils.AbsS(-Sg2); SayF('single', Sg2); Sg2 := Utils.Sqr(Utils.Power(2, 0.5)); SayF('double', Sg2);
+  Say('rounded', Utils.RoundTo(17.4, 5) + 100 * Utils.CeilTo(17.4, 5) + 10000 * Utils.FloorTo(17.4, 5));
+  for i := 1 to 5 do begin SayF('random', States.KaMRandom); Say('random', States.KaMRandomI(1000)); Say('random', Utils.RandomRangeI(-5, i)); end;
+end;
+
+procedure Texts;
+var i: Integer; s: string;
+begin
+  Txt := 'Some text'; Old := Txt; Txt := Utils.CopyString(Txt, 2, 4); SayS('own argument', Txt); SayS('the old one', Old);
+  Txt := Utils.StringReplace(Txt, 'm', Txt, True, False); SayS('own argument', Txt); Txt := Utils.CopyString(Txt, 99, 1); SayS('empty', Txt); Txt := Utils.UpperCase(Txt); SayS('empty', Txt); Say('empty', Length(Txt));
+  Txt := '  both  '; SayS('trim', Utils.Trim(Txt) + '|' + Utils.TrimLeft(Txt) + '|' + Utils.TrimRight(Txt));
+  Txt := 'abcdef'; Old := Txt; Utils.DeleteString(Txt, 2, 2); SayS('delete', Txt + Old); Utils.InsertString(Txt, Txt, 2); SayS('insert itself', Txt + Old);
+  Names[0] := 'Zero'; Names[1] := Utils.LowerCase(Names[0]); Names[0] := Utils.UpperCase(Names[1]); Names[2] := Utils.IfThen(Names[0] = Names[1], Names[0], Names[1]); Utils.InsertString(Names[2], Names[2], 3);
+  for i := 0 to 3 do SayS('names', Names[i]);
+  s := 'abcde'; i := 3; SayS('through', Through(s, s, i, i)); SayS('through', s); Say('through', i); Rec.I.S := 'fieldtext'; Rec.N := 6; SayS('through', Through(Rec.I.S, Rec.I.S, Rec.N, Rec.N)); SayS('through', Rec.I.S); Say('through', Rec.N);
+  Uni := States.MissionAuthor; SayS('unicode', Uni); Uni := States.MissionVersion; SayS('unicode', Uni); SayS('unicode', States.MissionAuthor + '.' + States.MissionVersion);
+  SayS('names', States.PlayerName(1) + States.PlayerColorText(1) + States.PlayerColorFlag(2) + States.HouseTypeName(3) + States.HouseTypeNameEx(htInn) + States.UnitTypeName(5) + States.UnitTypeNameEx(utSerf));
+  SayS('format', Utils.Format('%d %s %.3f %d', [Num, Txt, Sg, 7])); SayS('format', Utils.Format('none', [])); SayS('time', Utils.TimeToString(123456)); SayS('colour', Utils.RGBDecToBGRHex(300 - 45, 16, By)); SayS('colour', Utils.RGBToBGRHex('102030'));
+  Ans := Utils.UpperCase(Txt); Old := Ans; Ans := Utils.CopyString(Ans, 1, 3) + Old; SayS('ansi', Ans + Utils.LowerCase(Ans) + Utils.IfThen(True, Ans, Old)); Ans := Utils.IfThen(False, Ans, Old); SayS('ansi', Ans); Say('ansi', Utils.Pos(Ans, Old));
+  Say('compare', Utils.CompareString('a', 'b')); Say('compare', Utils.CompareText('A', 'a')); Say('compare', Utils.Pos('cd', 'abcd'));
+end;
+
+procedure Lists;
+var a: TIntegerArray; i: Integer;
+begin
+  SetLength(Lst, 5); for i := 0 to 4 do Lst[i] := i * i; Same := Lst;
+  Lst := Utils.ArrayRemoveIndexI(1, Lst); SayL('own argument', Lst); SayL('the old one', Same); Lst[0] := 50; SayL('changed', Lst); SayL('not changed', Same);
+  Lst := Utils.ArrayRemoveIndexI(99, Lst); SayL('no such index', Lst); Lst[1] := 51; SayL('changed', Lst); SayL('not changed', Same); SetLength(a, 1); a := Utils.ArrayRemoveIndexI(0, a); SayL('emptied', a); a := Utils.ArrayRemoveIndexI(0, a); SayL('empty', a);
+  a := Same; SayL('through', ListOf(a, a)); SayL('through', a); SayL('through', Same); Rec.I.L := Same; SayL('through', ListOf(Rec.I.L, Rec.I.L)); SayL('through', Rec.I.L); SayL('through', Same); Rec2 := Rec; Rec.I.L := Utils.ArrayRemoveIndexI(0, Rec.I.L); SayL('field', Rec.I.L); SayL('copied field', Rec2.I.L);
+  SetLength(Txts, 3); Txts[0] := 'a'; Txts[1] := Utils.UpperCase('b'); Txts[2] := 'c'; SameTxts := Txts; Txts := Utils.ArrayRemoveIndexS(0, Txts); for i := 0 to Length(Txts) - 1 do SayS('texts', Txts[i]); for i := 0 to 2 do SayS('same texts', SameTxts[i]);
+  Txts[1] := Utils.CopyString(Txts[0] + Txts[1], 1, 9); SayS('texts', Txts[1]);
+  // open arrays: a list, a fixed one, one written out
+  Say('sum', Utils.SumI(Same)); Say('sum', Utils.SumI([1, Num, 3])); Say('sum', Utils.SumI(Fixed)); Say('sum', Utils.SumI([])); Say('most', Utils.MaxInArrayI(Lst)); Say('least', Utils.MinInArrayI([4, -4, 2])); SayF('sum', Utils.SumS([1.5, 2.25])); SayF('most', Utils.MaxInArrayS([1.5, 2.25, Sg]));
+  if Utils.ArrayHasElementI(4, Same) then Say('has', 1); if Utils.ArrayHasElement('C', ['a', 'C', Txt]) then Say('has', 2); if Utils.ArrayHasElementB(True, [False, False]) then Say('has', 3); if Utils.ArrayHasElementS(1.5, [0, 1.5]) then Say('has', 4);
+  Say('count', Utils.ArrayElementCount('b', ['b', 'b', 'c'])); Say('count', Utils.ArrayElementCountI(1, [1, 1, 1, 2])); Say('count', Utils.ArrayElementCountB(False, [False, True])); if States.MapTileHasOnlyTerrainKinds(20, 20, [tkGrass, tkMoss]) then Say('kinds', 1) else Say('kinds', 0);
+  Lst[0] := Utils.SumI(Lst); Lst[Length(Lst) - 1] := Utils.MaxInArrayI(Lst); SayL('from itself', Lst);
+end;
+
+procedure PointsAndRecords;
+var i: Integer; p: TKMPoint;
+begin
+  p := Utils.KMPoint(3, 4); p := Utils.KMPoint(p.Y, p.X); Say('own argument', p.X * 100 + p.Y); p.X := Utils.MaxI(p.Y, 9); Say('field', p.X * 100 + p.Y); Rec.I.P := PointOf(p, p); Say('through', p.X * 100 + p.Y); Say('through', Rec.I.P.X * 100 + Rec.I.P.Y);
+  Rec.T[1] := Utils.KMPoint(7, 8); Rec.T[2] := Utils.KMPoint(Rec.T[1].Y, Rec.T[1].X); Rec.T[0].Y := Utils.MaxI(Rec.T[2].X, Rec.T[2].Y); for i := 0 to 2 do Say('in a record', Rec.T[i].X * 100 + Rec.T[i].Y);
+  SetLength(Pts, 4); for i := 0 to 3 do Pts[i] := Utils.KMPoint(i, i * 2); Pts[1] := PointOf(Pts[3], Pts[2]); for i := 0 to 3 do Say('in a list', Pts[i].X * 100 + Pts[i].Y);
+  SetLength(Recs, 3); for i := 0 to 2 do begin Recs[i].I.S := Utils.UpperCase('rec') + IntToStr(i); Recs[i].I.L := Utils.ArrayRemoveIndexI(i, Same); Recs[i].T[i] := Utils.KMPoint(i, 5); end;
+  Recs[0] := Recs[2]; Recs[2].I.S := Utils.LowerCase(Recs[0].I.S); Recs[2].I.L[0] := 1000; for i := 0 to 2 do begin SayS('records', Recs[i].I.S); SayL('records', Recs[i].I.L); Say('records', Recs[i].T[i].Y); end;
+  Units := States.PlayerGetAllUnits(1); Houses := States.PlayerGetAllHouses(1); Groups := States.PlayerGetAllGroups(1); Say('units', Length(Units)); SayL('houses', Houses); SayL('groups', Groups);
+  for i := 0 to Length(Units) - 1 do if i mod 7 = 0 then begin p := States.UnitPosition(Units[i]); Say('unit at', p.X * 1000 + p.Y); Units[i] := States.UnitAt(p.X, p.Y); Say('unit', Units[i]); Say('unit', States.UnitType(Units[i]) * 100 + States.UnitDirection(Units[i])); end;
+  for i := 0 to Length(Houses) - 1 do begin p := States.HousePosition(Houses[i]); Say('house at', p.X * 1000 + p.Y); p := States.HouseFlagPoint(Houses[i]); Say('flag at', p.X * 1000 + p.Y); p.X := p.X + 1; Actions.HouseFlagPointSet(Houses[i], p); SayL('inside', States.HouseGetAllUnitsIn(Houses[i])); end;
+  p := States.AIStartPosition(1); Say('start', p.X * 1000 + p.Y);
+  Say('plan', Actions.AIDefencePositionAdd(1, 30, 31, 2, 1, 12, 0)); Say('plan', States.StatAIDefencePositionsCount(1));
+  Num := -1; i := -1; By := 77; Bytes[2] := 77; Bytes[4] := 88; Fixed[1] := -1;
+  Def := States.AIDefencePositionGetByIndex(1, 0); Say('plan', Def.X * 1000 + Def.Y); Say('plan', Def.Radius * 1000 + Ord(Def.Dir) * 100 + Ord(Def.GroupType) * 10 + Ord(Def.PositionType)); Def.X := 40; Def.Y := 41; Def.Radius := 9; Say('plan added', Actions.AIDefencePositionAddEx(1, 0, Def)); Say('plan', Def.X * 1000 + Def.Y);
+  Def := States.AIDefencePositionGetByIndex(1, 1); Say('plan', Def.X * 1000 + Def.Y); Def := States.AIDefencePositionGetByIndex(1, 999); Say('no plan', Def.X * 1000 + Def.Y); States.AIDefencePositionGet(1, 0, Num, i, By, Fixed[1], Bytes[4]); Say('by var', Num * 1000 + i); Say('by var', By * 1000 + Fixed[1]); Say('by var', Bytes[4]);
+  States.AIDefencePositionGet(1, 1, Fixed[2], Rec.N, Bytes[2], Fixed[3], Bytes[4]); Say('by var', Fixed[2] * 1000 + Rec.N); Say('by var', Bytes[2] * 1000 + Fixed[3]); Say('by var', Bytes[1] * 1000000 + Bytes[3] * 1000 + Bytes[4]);
+  Att.AttackType := aatRepeating; Att.Delay := 100; Att.TotalMen := 7; Att.Target := attCustomPosition; Att.CustomPosition := Utils.KMPoint(50, 51); Say('attack', Actions.AIAttackAddEx(1, Att)); Say('attack', Att.CustomPosition.X * 1000 + Att.CustomPosition.Y);
+end;
+
+procedure Sets;
+begin
+  Hs := [htInn, htSchool, htStore]; Actions.AAIAttackHouseTypesSet(1, Hs); Hs := []; Hs := States.AAIAttackHouseTypesGet(1); if htInn in Hs then Say('in', 1); if htSchool in Hs then Say('in', 2); if htFarm in Hs then Say('in', 3); if htStore in Hs then Say('in', 4);
+  Actions.AAIAttackHouseTypesSet(1, [htWoodcutters, htVineyard]); Rec.N := 123; Rec.I.H := States.AAIAttackHouseTypesGet(1); if htWoodcutters in Rec.I.H then Say('in', 5); if htInn in Rec.I.H then Say('in', 6); Say('next to it', Rec.N); SayL('next to it', Rec.I.L);
+  Say('houses', States.StatHouseMultipleTypesCountEx(1, [htStore, htSchool, htInn, htBarracks])); Hs := [htStore]; Say('houses', States.StatHouseMultipleTypesCountEx(1, Hs)); Bs := [11, 13, 27, 200]; Say('houses', States.StatHouseMultipleTypesCount(1, Bs)); Say('houses', States.StatHouseMultipleTypesCount(1, []));
+  Us := [utSerf, utBuilder, utDuck]; Say('units', States.StatUnitMultipleTypesCountEx(1, Us)); Say('units', States.StatUnitMultipleTypesCountEx(1, [utRecruit, utBuilder])); Say('units', States.StatUnitMultipleTypesCount(1, [0, 9, 13])); Say('killed', States.StatUnitKilledMultipleTypesCountEx(1, Us)); Say('lost', States.StatUnitLostMultipleTypesCountEx(1, Us));
+  Ws := [wtTrunk, wtStone, wtFish]; Say('wares', States.StatResourceProducedMultipleTypesCountEx(1, Ws)); Say('wares', States.StatResourceProducedMultipleTypesCount(1, [0, 1, 27]));
+  Gs := [gtMelee, gtRanged]; Say('closest', States.ClosestGroupMultipleTypesEx(1, 20, 20, Gs)); Say('closest', States.ClosestGroupMultipleTypes(1, 20, 20, [0, 1, 2, 3])); Say('closest', States.ClosestHouseMultipleTypesEx(1, 20, 20, Hs)); Say('closest', States.ClosestHouseMultipleTypes(1, 20, 20, Bs));
+  Say('closest', States.ClosestUnitMultipleTypesEx(1, 20, 20, Us)); Say('closest', States.ClosestUnitMultipleTypes(1, 20, 20, [0, 9]));
+  Ds := States.MissionDifficultyLevels; if mdNormal in Ds then Say('level', 1); if mdHard1 in Ds then Say('level', 2); if Ds = [] then Say('level', 0); Say('level', Ord(States.MissionDifficulty));
+end;
+
+procedure Tiled;
+var i: Integer;
+begin
+  SetLength(Tiles, 2); for i := 0 to 1 do begin Tiles[i].X := 60 + i; Tiles[i].Y := 61; Tiles[i].Height := 33 + i; Tiles[i].UpdateHeight := True; end;
+  if Actions.MapTilesArraySet(Tiles, False, True) then Say('tiles', 1) else Say('tiles', 0); Say('height', States.MapTileHeight(60, 61) * 1000 + States.MapTileHeight(61, 61));
+  SetLength(Txts, 1); Txts[0] := '62,61,,,44,'; if Actions.MapTilesArraySetS(Txts, False, True) then Say('tiles', 1) else Say('tiles', 0); Say('height', States.MapTileHeight(62, 61));
+  Num := 63; if Actions.MapTileHeightSet(Num, Num, 55) then Num := States.MapTileHeight(Num, Num); Say('height', Num); Say('overlay', Ord(States.MapTileOverlay(20, 20)));
+  if States.MapTilePassabilityEx(20, 20, tpWalk) then Say('walk', 1) else Say('walk', 0); if States.PlayerAllianceCheck(1, 1) then Say('ally', 1);
+  Actions.OverlayTextSetFormatted(-1, 'Shown %d %s', [Num, Txt]); Actions.OverlayTextAppend(1, Txt); Actions.OverlayTextSet(-1, '');
+end;
+
+procedure Repeated;
+var i: Integer;
+begin
+  // again and again, for what is released too early, too often or never
+  for i := 1 to 40 do
+  begin
+    Txt := Utils.CopyString(Txt + IntToStr(i), 1, 20); Names[i mod 4] := Utils.UpperCase(Txt); Names[(i + 1) mod 4] := Names[i mod 4]; Lst := Utils.ArrayRemoveIndexI(0, Units); Units := Utils.ArrayRemoveIndexI(Length(Units) - 1, Units); Recs[i mod 3].I.L := Lst; Recs[i mod 3].I.S := Names[(i + 2) mod 4]; Rec := Recs[(i + 1) mod 3]; Rec.I.S := Through(Rec.I.S, Txt, 9, Num);
+  end;
+  SayS('repeated', Txt + Names[0] + Names[1] + Names[2] + Names[3] + Rec.I.S + Recs[0].I.S + Recs[1].I.S + Recs[2].I.S); SayL('repeated', Rec.I.L); Units := States.PlayerGetAllUnits(1);
+end;
+
+procedure OnMissionStart;
+begin
+  Actions.LogLinesMaxCnt(100000);
+  Numbers; Texts; Lists; PointsAndRecords; Sets; Tiled; Repeated;
+end;
+
+procedure OnTick;
+begin
+  if States.GameTime mod 50 = 0 then begin Numbers; Texts; Lists; PointsAndRecords; Sets; end;
+  Repeated;
+end;

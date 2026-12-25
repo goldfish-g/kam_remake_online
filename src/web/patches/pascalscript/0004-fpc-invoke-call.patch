@@ -22,6 +22,9 @@ InvokeCall.inc
    such functions often: Utils.KMPoint, States.AIStartPosition, HousePosition and UnitPosition
    return TKMPoint, States.AIDefencePositionGetByIndex a record, States.AAIAttackHouseTypesGet a
    set. A record of one field of 1, 2, 4 or 8 bytes may come back by value: still not supported.
+ - What a function leaves unset in a record result stays as it is in the script's variable, as on the
+   PC, where the function writes straight into it (States.AIDefencePositionGetByIndex with an index
+   there is none of; trial T4, finding 13).
  - Open-array arguments by value are built with CreateOpenArray and freed with DestroyOpenArray
    after the call, as the native x86 and x64 paths do. For an array of const the script's own
    array is not TVarRec records, so the game raised "Unexpected type" (seen with
@@ -31,7 +34,7 @@ InvokeCall.inc
 
 --- a/Source/InvokeCall.inc
 +++ b/Source/InvokeCall.inc
-@@ -1,3 +1,305 @@
+@@ -1,3 +1,308 @@
 +{$IFDEF FPC}
 +// KaM Remake web port (Docs/WebPort/trials/T2.md): the RTTI call path under Free Pascal, which
 +// the WebAssembly build uses. The Delphi version below does not compile under Free Pascal and
@@ -277,6 +280,9 @@ InvokeCall.inc
 +            if ResType <> nil then
 +            begin
 +              BigBuf := AllocMem(BigSize); // zero-filled
++              // what the function leaves unset stays as it is in the script's variable, as on the PC
++              if res.aType.BaseType = btRecord then
++                CopyArrayContents(BigBuf, res.dta, 1, res.aType);
 +              ResData := BigBuf;
 +            end;
 +          end;
@@ -337,7 +343,7 @@ InvokeCall.inc
  function TPSExec.InnerfuseCall(_Self, Address: Pointer; CallingConv: TPSCallingConvention; Params: TPSList; res: PPSVariantIFC): Boolean;
  var SysCalConv : TCallConv;
      Args: TArray<TValue>;
-@@ -212,3 +514,4 @@
+@@ -212,3 +517,4 @@
  
    Result := True;
  end;
