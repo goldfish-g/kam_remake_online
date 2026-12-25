@@ -1,0 +1,89 @@
+# Smaller downloads (first part of P8.2)
+
+Done on 2026-12-25, out of its turn, because the owner's connection is slow at times. Everything here is built and checked on the build host. It is not on the test server yet: the owner's phone test (G2) has to measure the program it was prepared with.
+
+## What a visit downloads
+
+MB as sent, counted at the server (`tools/web.sh t7 download`). Before: the site of 2026-12-25 on the test server. The times are the bytes at the line's full speed.
+
+| First visit, until the menu | Before | Now |
+|---|---|---|
+| Program | 3.74 | 2.12 |
+| Page and list of files | 0.54 | 0.55 |
+| Game files | 81.2 | 6.65 |
+| **Together** | **85.5** | **9.3** |
+| at 10 Mbit/s | 68 s | 7 s |
+| at 2 Mbit/s | 342 s | 37 s |
+
+| | Before | Now |
+|---|---|---|
+| Music, from the first piece on | 2.3 | 2.3 |
+| Comes while the player is in the menu or plays | nothing | 62.3 |
+| Second visit | 0 | 0 |
+| Update of the program | 3.8 | 2.1 |
+| Site put up again, program unchanged | 3.8 | 0 |
+| Update of one text | 20.6 | 1.2 |
+| Update of one map | 19.5 | 2.1 |
+| Player of the site before, first visit to this one | | 3.5 |
+
+Over HTTPS browsers take brotli as well as gzip: 8.0 MB until the menu (6 s and 32 s), 53 MB afterwards, 0.8 MB for a text and 1.6 MB for a map.
+
+Of the 85.5 MB before, the menu needs 9.3 as cut now, and the first mission 12 more (units and buildings, sounds, the tutorial). Three quarters were not needed for either: the campaigns' missions and pictures, the multiplayer maps, the single maps, and the letters of Asian languages.
+
+Measured through a line of that speed, Chromium and Firefox: the menu is there after 10 to 12 s at 10 Mbit/s and 40 to 42 s at 2. A player who starts the tutorial at once waits another 12 s or 45 to 50 s, with a countdown on the page.
+
+## What was done
+
+1. **The program** goes through `wasm-opt -O3`: 19.0 to 8.2 MB, 3.74 to 2.12 MB as sent (brotli 1.51). Its names, needed only for the trace of a crash, are a file of their own.
+2. **Delivery.** Everything that shrinks is sent compressed. The browser unpacks it as it arrives, without holding both forms. Files that have not changed are recognised by their contents, not by their date.
+3. **Small packs.** Five packs became 38. The menu waits for four. Twenty-seven come one after another while the game runs, those for the tutorials and the first missions first. If the game needs one that is not here yet, it waits for that one, and the page says how much is missing. The last seven hold the letters of Asian languages, 12 MB, and come only when the game asks for them: in one of those languages, or in the credits.
+4. **Updates.** Packs are put together from the packs the player already has, so a new division of the files costs almost nothing.
+5. **Interruptions.** A download that broke off goes on from where it was.
+
+The details are in `../DESIGN.md` 1.5, 6.4 and 7.
+
+## The game computes the same
+
+The headless program built the same way, WebAssembly after `wasm-opt` against native:
+
+| Comparison | Result |
+|---|---|
+| 66 made-up scripts (`tools/scripts.sh`) | the same |
+| Six fixtures, an hour of the game each (`tools/fixtures.sh`) | the same at all 37 points |
+| 411 scripted missions of the public maps repository (`tools/corpus.sh`) | 410 the same; the 411th is the known one (T4) |
+| 493 script functions, and 3,451 calls with senseless arguments (`tools/scriptapi.sh`) | the same |
+
+The first three ran on a build made a few hours before the last changes, the script functions on the current one. The two programs differ in 25 bytes: the constant of the credits' label (below), line numbers and names. The recordings of the official PC game (T5) were not repeated.
+
+## Memory
+
+MB above the empty browser, whole browser, line of 20 Mbit/s (`tools/web.sh t7 memory`):
+
+| | Chromium before | Chromium now | Firefox before | Firefox now |
+|---|---|---|---|---|
+| Peak until the menu, first visit | 480 | 356 to 365 | 709 | 313 |
+| In the menu, while the rest comes | 584 | 624 to 660 | 724 | 800 |
+| Peak in the first mission | 819 | 921 to 989 | | |
+| First mission, settled | 814 | 829 to 837 | 869 | 847 |
+| Second visit, settled | 583 | 443 | 528 | 376 |
+
+The start takes less than before, and so does every later visit. During the first visit the browser holds up to a fifth more for a while, because files arrive while the game runs; it is memory already given back that the browser has not cleared yet. No phone has tried it. That is the thing to watch when this goes live.
+
+## Found on the way
+
+- **The credits showed no names** in the browser, on the live site too: a constant in our stand-in for Windows' units had the wrong sign. Fixed.
+- **The menu stood still for two seconds** some time after the first start, while the game looked through all maps. In the browser it now does this a few milliseconds at a time.
+- **Without a connection** the credits, a campaign's page or a mission could end the game when a file was still missing. The page now says that not everything could be downloaded, a mission that cannot start leads to the game's own error page, and once the connection is back it works.
+- Firefox stands still for 10 s for every picture a check takes while the game waits for a file. Checks that measure time should not take any.
+
+## When it goes live
+
+After the owner's phone test, and when nobody is on the server: site, program and server go up together. Players of the present site download 3.5 MB once.
+
+```
+KEEP=<dir> tools/build.sh web
+BEFORE=<site before> WEB=<dir> tools/web.sh site <game folder> <site>
+SITE=<site> tools/web.sh t7 download <out dir> [--mbit n] [--secure] [--hurry] chromium firefox
+WITH=<site before> SITE=<site> tools/web.sh t7 download <out dir> --old chromium firefox
+SITE=<site> tools/web.sh t7 memory|offline <out dir> chromium firefox
+```

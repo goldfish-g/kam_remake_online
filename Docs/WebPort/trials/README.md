@@ -14,6 +14,7 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T7 Browser vertical slice | Started 2026-12-24, measured to 2026-12-25: hidden tab, keys, sound, storage, on-demand files, load time and memory passed in Chromium and Firefox. Open: the frame rate on the owner's PC and phone, and the play-through by hand | [T7.md](T7.md) |
 | T8 Multiplayer through the relay | Not started | |
 | Heavy scripts (P6.13) | Built 2026-12-25 with the owner's consent: the browser version runs scripts by a faster route with the same results. The big battle's tick went from 16.5 to 6.3 ms on the build host; the phone's test is open | [heavy-scripts.md](heavy-scripts.md) |
+| Smaller downloads (P8.2, first part) | Built and checked 2026-12-25: 9.3 instead of 85.5 MB until the menu, the rest while the game runs; the same game results. Not live before the owner's phone test | [downloads.md](downloads.md) |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 

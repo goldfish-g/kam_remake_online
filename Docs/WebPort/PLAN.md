@@ -168,6 +168,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
 - **Chosen.** A build tool turns a KaM Remake installation into content-addressed packs plus a manifest of paths and hashes. Groups: `core` (definitions, texts, fonts, menu sprites), `game` (unit, house, tree and tile sprites, sound effects), per-locale speech, `maps` (maps, tutorials and campaigns, packed whole because the map scanner checksums every file: F23), music streamed and never preloaded, and only speech and briefing audio fetched on demand. The browser can obtain the same packs from either:
   - (a) a URL, or
   - (b) the player's own KaM Remake installation folder, read in the browser and checked against the published hash manifest.
+- **Cut finer since P8.2** (2026-12-25): 38 packs instead of the first five. The menu waits for four of them, 9 MB with the program; the others come while the game runs (`DESIGN.md` 7.2, `trials/downloads.md`).
 - The public site hosts code and hash manifests only, and uses (b) by default. Source (a) is for development and for any deployment that has permission to host the data.
 - Sprite atlases (`.rxa`) are generated in the browser on first run and cached in the writable overlay.
 - **Why.** The hosting question (R6) becomes a deployment setting, not an architectural fork.

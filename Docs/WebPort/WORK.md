@@ -4,7 +4,7 @@ Companion to `PLAN.md` (decisions, trials, gates) and `DESIGN.md` (specification
 
 Each package says what it **does**, what it **touches**, when it is **done**, and what it **needs** first. "D" and "T" numbers refer to `PLAN.md`; "§" numbers refer to `DESIGN.md`. Nothing here is ordered by calendar: order comes from the "needs" lines and from the gates.
 
-**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25).
+**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25). The first part of P8.2, smaller downloads, was taken out of its turn (2026-12-25).
 
 Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2 WebAssembly simulation and scripting · P3 Platform layer on the native host · P4 GL compatibility layer · P5 Browser host · P6 Single-player completeness · P7 Multiplayer · P8 Hardening and release
 
@@ -472,6 +472,8 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 **P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions. Safari's engine is covered by WebKit on Linux (`tools/browsers.sh`); the owner has no Mac, so a run in Apple's Safari needs a remote-browser service. That run also decides D12's fallback: Safari decodes Ogg Vorbis from version 18.4, but only on macOS 15.4 and iOS 18.4 or later, so Safari 18.4 on an older macOS may lack scripted maps' OGG sounds. If it does, add a small Vorbis decoder for it, as for MP2 (§8.2), or list the gap.
 
 **P8.2 Size and load** — compressed delivery, pack tuning from real measurements, `wasm-opt` in the release build. Measured in T7f: `wasm-opt -O3` halves the module (19.0 to 9.1 MB) and changes the game's speed by nothing that shows.
+- State (2026-12-25): the first part, smaller downloads, is **built and checked, not live yet**; it was taken out of its turn because the owner's connection is slow at times. A first visit downloads 9.3 MB until the menu instead of 85.5, and the rest while the game runs; an update of one text or map 1 to 2 MB instead of 20. Measurements, what was done and what was found: `trials/downloads.md`. How it is built: `DESIGN.md` 1.5, 6.4, 7.
+- Left: put it on the test server after the owner's phone test, because the test has to measure the program it was prepared with; then memory and the first visit on the phone.
 
 **P8.3 Controls on the web** — the default keymap from T7b; fullscreen with keyboard lock where the browser offers it; an install manifest so the game can run in its own window. The first two are done since T7 (DESIGN.md 10); the manifest is left.
 

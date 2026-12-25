@@ -83,7 +83,7 @@ A class is replaced the same way on a smaller scale where its unit must stay as 
 
 - Target `wasm32-wasip1`, exception mode `-CTwasmexceptions` (confirmed by T1). The wrapper `fpc-wasm exnref` in the toolchain image supplies both, with the matching unit path.
 - A `library` compiles to a file with no extension; build scripts rename it to `.wasm`.
-- `wasm-opt -O3` is safe and shrinks modules four to six times (T1h). Its features must be named one by one (`--enable-exception-handling --enable-reference-types --enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue`); `--all-features` produces a module V8 rejects.
+- `wasm-opt -O3` is safe and shrinks modules four to six times (T1h). `tools/build.sh` runs it on every WebAssembly program since P8.2 (`OPT=0` leaves it out): the game's goes from 19.0 to 8.2 MB. The functions' names, which a crash's stack trace needs, go into a file of their own beside it (`kmr.symbols` on the site, section 11). Its features must be named one by one (`--enable-exception-handling --enable-reference-types --enable-bulk-memory --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue`); `--all-features` produces a module V8 rejects.
 - Stack and memory: `-Cs16777216` (16 MiB stack) and `-k--max-memory=2147483648` (a 2 GiB ceiling), set by `tools/build.sh`.
 - Still to settle in T3: optimisation level (builds use `-O1` for now) and DWARF (`-gw`) in development builds.
 
@@ -173,6 +173,7 @@ procedure kmr_dialog_result(aDialog, aAnswer: Integer);
 procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);   // what came into a folder of the game last; its list selects it (6.5)
 procedure kmr_music_ended(aChannel: Integer);
 procedure kmr_fullscreen(aActive: LongBool);   // the page entered or left full screen by itself (P5.8)
+procedure kmr_files_ready;                     // the packs that come after the start are all here (7.2, P8.2)
 
 // beside the game
 function  kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer;   // in a second instance of the module, whose game never starts (6.3, P6.4)
@@ -354,6 +355,8 @@ As built in P5.5 (`web/wasi/persist.ts`, `web/worker/idb.ts`):
 
 Entries marked lazy in the manifest (section 7) appear in directory listings with their size, and are fetched with a synchronous request the first time they are opened (T7e: a synchronous request from a worker works in Chromium, Firefox and WebKit, 2026-12-21: a 555 KB file in about 20 ms from a local server). As built (P5.6): `MemFS.addLazy` lists the file, `path_open` fetches it (`web/worker/assets.ts`, `lazyFetcher`, XMLHttpRequest) and checks its hash before the game reads it, and the bytes are kept in `kmr-assets`, so later visits have them from the start. A file that cannot be fetched fails to open (`EIO`). It is never taken for a deleted one. The mission files of maps and campaigns (`.dat`, `.map`, `.txt`, `.libx`, scripts) are **not** lazy: the map scanner checksums them for every multiplayer map (`src/mission/KM_Maps.pas:375-421`), which would fetch them all anyway. They are 31 MB gzip in the base release. Everything else in map and campaign folders is lazy: briefing audio, videos, script sounds, PDF manuals and data files that scripts load, 305 MB gzip (T0, 2026-12-02). So are speech and the menu videos. Opening a sound has the other sounds of its folder fetched in the background (P6.2, 8.1).
 
+**Files of packs that come later** (P8.2; `web/worker/later.ts`). Most packs arrive while the game runs (7.2). Their files are listed from the beginning with their sizes, so the map lists are complete at once. When the game opens one whose pack is not here, the pack is fetched on the spot by a synchronous request, and the game stands still until it is there. The page shows what it waits for and how much is missing. Once a pack is here, its files stay in the browser's storage, on the disk. Opening one reads it into memory, and closing it gives the memory back (`MemFS.materialize`, `MemFS.closed`). A file that cannot be fetched fails to open, as an on-demand file does, and the page says that not everything could be downloaded.
+
 ### 6.5 Export and import
 
 As built in P6.6. Saves, replays and maps leave the browser as files and come in as files. That is how they move between browsers, devices and web addresses, which each have a storage of their own, and between the browser and the desktop game.
@@ -396,7 +399,13 @@ As built in P6.6. Saves, replays and maps leave the browser as files and come in
 
 A pack is the listed files concatenated. Packs and lazy files are stored and fetched by hash.
 
-As built (P5.6, `web/tools/pack.ts`): the site holds `manifest.json` and `assets/<sha256>` for every pack and on-demand file, with a `.gz` copy beside each one that gzip shrinks by a tenth or more. The manifest for the whole release is 1.5 MB, 440 KB gzip.
+As built (P5.6, P8.2, `web/tools/pack.ts`): the site holds `manifest.json` and `assets/<sha256>` for every pack and on-demand file, with a `.gz` and a `.br` copy beside each one that shrinks by a tenth or more. The manifest for the whole release is 1.5 MB, 450 KB gzip. Since P8.2 a pack may have these fields as well:
+
+- `sent`: its size on the way to the browser, where compression makes it smaller;
+- `later`: `true` for a pack that is fetched after the start, `"asked"` for one that is fetched only when the game opens a file of it;
+- on a file, `part`: it is only a piece of a file, with the place where it begins and the size of the whole. The fonts are cut this way: the game reads the first fifteenth of a font unless it needs Asian letters.
+
+`earlier.json` lists the packs the site had before, so that the page can make new packs from those a player has (7.3).
 
 ### 7.2 Groups
 
@@ -411,28 +420,37 @@ As built (P5.6, `web/tools/pack.ts`): the site holds `manifest.json` and `assets
 
 Sizes and the reasoning are in `trials/T0.md` ("KaM Remake release r16397").
 
-As built (P5.6; `exedir-kmr`, the r16397 release with the repository's `data/`):
+As built. P5.6 made five packs of these groups, and the menu waited for all of them, 81 MB. Since P8.2 there are 38, in the order they are fetched (`exedir-kmr`, the r16397 release with the repository's `data/`; `trials/downloads.md` has the measurements):
 
-| Pack | Files | Size | Sent |
-|---|---|---|---|
-| `core` | 112 | 26.6 MB | 19.2 MB |
-| `game` | 5 | 9.5 MB | 9.5 MB |
-| `maps`: `Maps`, `Tutorials` | 507 | 25.0 MB | 3.9 MB |
-| `maps-mp`: `MapsMP` | 1,494 | 74.9 MB | 17.7 MB |
-| `campaigns`, with `info.cmp` and the campaign `.rxx` packs | 2,206 | 58.9 MB | 27.2 MB |
-| on-demand | 5,468 | 491.6 MB | 378.7 MB, file by file on use |
+| Pack | Packs | Files | Size | Sent (gzip) | Fetched |
+|---|---|---|---|---|---|
+| `text`: texts and definitions | 1 | 34 | 6.2 MB | 0.7 MB | Before the menu |
+| `fonts`: the part the game reads | 1 | 8 | 1.0 MB | 0.6 MB | Before the menu |
+| `menu`: `GUIMain.rxx`, `GUI_a.rxx`, `Tileset.rxx`, `sounds.dat`, `Sounds/UI`, cursors | 1 | 33 | 5.3 MB | 4.7 MB | Before the menu |
+| `campaigns`: names and texts of all campaigns | 1 | 1,664 | 1.6 MB | 0.7 MB | Before the menu |
+| `units`: `Houses_a.rxx`, `Trees_a.rxx`, `Units_a.rxx` | 1 | 3 | 8.7 MB | 8.7 MB | While the game runs, or when it needs them |
+| `tutorials` | 1 | 53 | 0.4 MB | 0.1 MB | The same |
+| `campaign/<name>`: missions and pictures; the two original campaigns come here, the others after `sounds` | 11 | 542 | 60.2 MB | 27.7 MB | The same |
+| `maps`: `Maps` | 1 | 454 | 25.8 MB | 3.9 MB | The same |
+| `sounds`: `Sounds` without `UI` | 1 | 9 | 3.8 MB | 3.3 MB | The same |
+| `maps-mp/00` to `11`: `MapsMP`, spread by name | 12 | 1,494 | 78.6 MB | 18.5 MB | The same |
+| `fonts-rest`: the rest of each font, one pack each, and one with the unused `.fnt` | 7 | 36 | 12.9 MB | 12.4 MB | When the game asks for Asian letters |
+| on-demand | | 5,498 | 491.6 MB | 378.7 MB | File by file on use |
 
-- The `maps` group is three packs, so that a change to one set of maps is fetched without the others.
+- **Why so many.** An update brings only the packs that changed: one text 1.2 MB, one map 2.1 MB, list included. With five packs it was 20 MB for either.
 - `.tiles` files, which map scripts load (`src/scripting/KM_ScriptingActions.pas:4021`), are on-demand like other non-mission files.
-- No `.mi` files are generated at pack time. On its first start the game scans every map and writes the 264 `.mi` files itself (151 KB, within about 3 seconds of the main menu in Chromium and Firefox), and they are kept from then on (6.3). HeadlessSim would save those seconds once per player, at the price of a cache built outside the browser. They come back if the first start on the reference phone is slow.
-- First visit: 81 MB in all (packs 77.5 MB, module 3.7 MB, manifest 0.45 MB).
+- No `.mi` files are generated at pack time. The game writes the 264 `.mi` files itself (151 KB), and they are kept from then on (6.3). It can do so only when all maps are here, which the page tells it (`kmr_files_ready`). In the browser it then looks through them for 4 ms of each of the menu's frames (`TKMMain.CacheMaps`); all at once, the menu stood still for two seconds.
+- First visit: 9.3 MB until the menu, without music (packs 6.65 MB, module 2.1 MB, manifest 0.45 MB), then 62.3 MB while the game runs. With brotli 8.0 and 53 MB.
 
 ### 7.3 Sources
 
 - **URL.** Packs fetched from the asset host, cached in IndexedDB database `kmr-assets` keyed by hash. As built (P5.6, `web/worker/assets.ts`, `web/worker/idb.ts`):
   - Object store `blobs` holds packs and fetched on-demand files as blobs, keyed by SHA-256.
-  - The manifest is revalidated on every visit (`no-cache`, ETag).
-  - Packs bypass the browser's HTTP cache (`no-store`), because this cache keeps them. Each fetched file's hash is checked before it is used or kept: with `crypto.subtle` in secure contexts, otherwise with `web/wasi/sha256.ts`. A damaged pack stops the start with a message asking for a reload.
+  - The manifest is revalidated on every visit (`no-cache`, ETag). So are the page's code and the module. The ETag comes from a file's contents, so a site put up again with the same files costs nothing.
+  - **Compression.** The server sends the `.br` copy to browsers that take it, which they do over HTTPS and from localhost only, and otherwise the `.gz` one. The browser unpacks while the answer arrives.
+  - Packs bypass the browser's HTTP cache (`no-store`), because this cache keeps them. Each fetched file's hash is checked before it is used or kept: with `crypto.subtle` in secure contexts, otherwise with `web/wasi/sha256.ts`. A damaged pack stops the start with a message asking for a reload; a later one is fetched again, and left out for this visit after the third time.
+  - **Later packs** come one at a time (`web/worker/later.ts`). A download that broke off goes on from where it was (`Range`, answered with 206), unless the whole pack compressed is less than what is missing. Packs that compression does not shrink come in pieces of 1 MB from the start, because Chromium keeps loading what the page has called off while the game holds the thread up. All packs are loaded into one shared buffer, because browsers clear thrown-away buffers late. Without a connection the page tries again, less and less often, up to once a minute.
+  - **After an update** new packs are put together from the ones in the cache wherever their files are in those. What is in which pack is written down in the cache (`packs`), and `earlier.json` says it for players who come from a site that did not do so. A player of the site with five packs fetches 3.5 MB, not 72.
   - After a successful load, entries the manifest no longer names are deleted.
   - Without IndexedDB the cache lives in memory, so every visit fetches everything.
   - Measured with the development server (`FLOW=revisit`): a repeat visit transfers no bodies at all, every file answering 304, and has the 195 MB of packs from the cache in 1.2 s (Chromium) and 2.3 s (Firefox).
@@ -440,7 +458,7 @@ As built (P5.6; `exedir-kmr`, the r16397 release with the repository's `data/`):
 - **Local import.** The player selects their KaM Remake installation folder. The page hashes each file the manifest names (paths matched case-insensitively), reports anything missing or different, and stores the files in `kmr-assets`. From then on both sources look identical to the file system. As built (P5.7, `web/worker/own.ts`, `web/shell/own.ts`), reached with `?own` in the address:
   - **What is chosen.** The installation's folder, by the browser's folder window or dragged onto the page, or one `.zip` file of it. The game may lie deeper inside, and there may be more than one: the one that fits best is taken. The original Knights and Merchants, the folder `data` alone, the installer and other files are refused, each with its reason.
   - **What the folder need not have.** 30 of the game's files are texts that this repository tracks and may be newer than the release; at present two are (`data/defines/tiles.json`, `data/text/text.cze.libx`). The site gives these itself, 1.1 MB, in `open/<hash>`, listed in `own.json` with the release the rest is from (`web/tools/open.ts`). None is a file of the original game. Nothing is fetched from `assets/`, which need not exist.
-  - **What is missing or different.** Without any file of the packs `core` and `game` the game does not start; the page says which, and whether it looks like another version. A map or campaign that is not whole is left out, as are single on-demand files, and the page lists them before the game starts.
+  - **What is missing or different.** Without any file of the packs every game needs (`isNeeded` in `web/worker/own.ts`) the game does not start; the page says which, and whether it looks like another version. A map or campaign that is not whole is left out, as are single on-demand files, and the page lists them before the game starts.
   - **Storage.** The packs are put together in the page and kept under the hashes they have on the site, so an ordinary visit finds them too. On-demand files are kept in bundles of up to 150 files or 8 MB, since one write for each of the 5,492 took most of the import. The entry `own` records what there is and where; it is written last, so an interrupted import starts over.
   - **Later visits** ask for nothing. When the site has changed, new packs are made from the old ones and the site's own files, and the folder is asked for only if that is not enough. `?own=again` asks for it anyway.
   - **If the browser refuses to keep the files,** the game runs for this visit from the chosen files, and the page says so.
@@ -610,7 +628,7 @@ Captured on the page's main thread and forwarded to the worker in order.
 ## 11. Diagnostics
 
 - **Log.** `gLog` writes to `/kmr/Logs` as today. Development builds mirror each line to `sys_log`.
-- **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, which names the Pascal functions because the module carries a name section, appends the end of the log, and offers the result as a download.
+- **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, in which it names the Pascal functions from `kmr.symbols`, fetched only then (1.5), appends the end of the log, and offers the result as a download.
 - **Counters.** As built in T7 (`web/worker/stats.ts`, `web/shell/stats.ts`), loaded only when the address asks for them:
   - `?stats` shows a line at the bottom right with the frames of the last second and the longest time between two of them. It also sends a report of the visit to the server the page came from, after three seconds, every fifteen seconds and when the page is hidden: frame times and work per frame, automatic saves, draw calls, game and texture memory, the steps of the start with their times, hidden stretches, and the browser, screen and graphics card. The project's test server keeps the reports (`tools/web.sh reports <dir>`). Any other server refuses the first one, and the page stops sending.
   - `?bench` is the speed test: it loads the heavy saved game that `tools/web.sh bench` puts on a test site, shows it five ways, measures each and sends the result.
@@ -628,4 +646,5 @@ Measured in T1 (`trials/T1.md` has the full table). These are properties of the 
 - **Threads never start.** Creating a thread raises nothing and its `Execute` never runs. The game's background jobs therefore run on the main thread (sections 1.4 and 4).
 - **`Extended` is 64-bit**, as in 64-bit Delphi and unlike 32-bit Delphi and x86-64 Linux.
 - **A single player's automatic save is made one frame after its tick** (section 4), before the next tick. The state saved is the same.
+- **Files may still be on their way** (P8.2, `KMR_BROWSER` only). A campaign's pictures are loaded when it is first shown, not at the start (`TKMCampaign.GetBackGroundPic`), and stay on the graphics card only then. The credits load the one font they need in full (`TKMResFonts.LoadFull`), where the desktop loads all. If the sprites of a mission cannot be downloaded, the game shows its own error page and goes on (`TKMGameApp.LoadGameAssets`). Campaigns are then shown without a picture, and the credits without Asian letters.
 - **Mono OGG sounds have their true length.** The desktop game takes every OGG for stereo (`KM_Sound`, `ov_pcm_total * 4`), so it counts a mono one as playing for twice its length, the second half silent. The web build reads the length from the file.
