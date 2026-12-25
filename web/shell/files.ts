@@ -107,7 +107,7 @@ export class FilesWindow {
     folder.type = 'file';
     folder.hidden = true;
     folder.dataset.for = 'folder';
-    // Phones have no folders to choose from this way
+    // On a phone a player has single files to bring; few phone browsers can choose a folder
     const folders = 'webkitdirectory' in folder && !matchMedia('(pointer: coarse)').matches;
     if (folders) folder.webkitdirectory = true;
     for (const i of [input, folder])
