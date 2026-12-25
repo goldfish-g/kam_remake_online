@@ -51,7 +51,8 @@ async function visit({ browser, context, url = PLAIN, viewport = [1024, 768], to
     page, context, log, tag,
     async open() {
       await page.goto(`${url}/?trace`);
-      if (!await until(() => missing || page.evaluate(() => !document.getElementById('status')), 90000) || missing) throw new Error(`the game did not start: ${missing ?? ""} ${log.slice(-5).join(' | ')}`);
+      // The page may load itself again (leave.mjs)
+      if (!await until(() => missing || page.evaluate(() => !document.getElementById('status')).catch(() => false), 90000) || missing) throw new Error(`the game did not start: ${missing ?? ""} ${log.slice(-5).join(' | ')}`);
       await sleep(700);
     },
     /** A place of the game's menu, by its position on a screen of 1024 x 768. */
@@ -200,8 +201,8 @@ const PARTS = {
     await v.shot('replay-watched');
     // A list stands still, a replay does not
     const frame = await v.page.screenshot();
-    await sleep(1000);
-    check('it is watched', !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)) && Buffer.compare(frame, await v.page.screenshot()) !== 0);
+    const moves = await until(async () => Buffer.compare(frame, await v.page.screenshot()) !== 0, 10000, 1000);
+    check('it is watched', !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)) && moves);
     await v.open();
     await v.menu(512, 474, 1500);
     await v.menu(300, 174);

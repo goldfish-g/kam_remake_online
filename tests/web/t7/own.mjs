@@ -56,14 +56,17 @@ async function visit({ context, url = PLAIN, query = '?own&trace', viewport = [1
     },
     /** Chooses in the browser's file window; resolves when the page has something to say, or starts. */
     async choose(label, path) {
+      const before = await v.text();
       const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 60000 }), v.press(label)]);
       await chooser.setFiles(path);
-      await page.locator('.own progress').waitFor({ timeout: 60000 });
+      // A folder that is refused at once shows its progress for a moment only
+      await until(async () => (await page.locator('.own progress').count()) > 0 || (await page.locator('.question').count()) === 0
+        || (await page.locator('.question > div').innerText({ timeout: 1000 }).catch(() => before)) !== before, 60000, 50);
       await until(async () => (await page.locator('.own progress').count()) === 0, 300000, 100);
       return (await page.locator('.question').count()) > 0 ? v.text() : '';
     },
     async started(what) {
-      const ok = await until(() => page.evaluate(() => !document.getElementById('status')), 120000, 100);
+      const ok = await until(() => page.evaluate(() => !document.getElementById('status')).catch(() => false), 120000, 100);
       await sleep(1500);
       return check(what, ok && !log.some((l) => /could not run|PAGE ERROR/.test(l)), ok ? `${((Date.now() - at) / 1000).toFixed(1)} s after opening the page` : `${log.slice(-4).join(' | ')}; memory ${memory()}; ${server.requests.join(' ')}; ${server.log.join(' ')}`);
     },
