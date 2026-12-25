@@ -1,0 +1,489 @@
+A short path for the common instructions of a script on WebAssembly (web port, work package P6.13,
+Docs/WebPort/trials/heavy-scripts.md; owner's decision of 2026-12-25)
+
+RunScript goes through code for every type there is for each instruction, with temporaries and
+error handling that plain whole numbers never need. FastRun does the common instructions on them
+(assign, compare, add, jump, call, push, pop) one after the other and stops in front of the first
+that is anything else or would fail; RunScript does that one as before, errors included.
+The other builds are not changed: the native one is the reference the results are compared with.
+
+--- a/Source/uPSRuntime.pas
++++ b/Source/uPSRuntime.pas
+@@ -611,6 +611,15 @@ type
+     function DoMinus(Dta: Pointer; aType: TPSTypeRec): Boolean;
+     function DoIntegerNot(Dta: Pointer; aType: TPSTypeRec): Boolean;
+     procedure RegisterStandardProcs;
++    {$IFDEF CPUWASM32}
++    function FastOperand(APos: Cardinal): Pointer;
++    function FastRun: Boolean;
++    procedure CallRaised;
++  private
++    FPointerType: TPSTypeRec;
++    FOpType: TPSTypeRec;
++    FOpEnd: Cardinal;
++    {$ENDIF}
+   Protected
+ 
+     FReturnAddressType: TPSTypeRec;
+@@ -2060,6 +2069,7 @@ var
+   Proc: TPSResourceFreeProc;
+   pp: TPSExceptionHandler;
+ begin
++  {$IFDEF CPUWASM32}FPointerType := nil;{$ENDIF}
+   for i := Longint(FExceptionStack.Count) -1 downto 0 do
+   begin
+     pp := FExceptionStack.Data^[i];
+@@ -7750,6 +7760,431 @@ begin
+ end;
+ {$ENDIF}
+ 
++{$IFDEF CPUWASM32}
++// KaM Remake web port (Docs/WebPort/trials/heavy-scripts.md): a short path for the instructions that
++// make up most of a script, as long as they work on plain whole numbers. It stops in front of the
++// first instruction that is anything else, or that would fail, and RunScript carries on from there as
++// ever; so there is one place for errors, and it is the old one
++
++// What RunScript does with an exception out of a called function
++procedure TPSExec.CallRaised;
++var
++  Tmp: TObject;
++begin
++  Tmp := AcquireExceptionObject;
++  if Tmp <> nil then
++  begin
++    if Tmp is EPSException then
++    begin
++      ExceptionProc(EPSException(tmp).ProcNo, EPSException(tmp).ProcPos, erCustomError, tbtString(EPSException(tmp).Message), nil);
++      Exit;
++    end;
++    if (Tmp is EDivByZero) or (Tmp is EZeroDivide) then
++    begin
++      CMD_Err3(erDivideByZero, tbtString(Exception(Tmp).Message), Tmp);
++      Exit;
++    end;
++    if Tmp is EMathError then
++    begin
++      CMD_Err3(erMathError, tbtString(Exception(Tmp).Message), Tmp);
++      Exit;
++    end;
++  end;
++  if (Tmp <> nil) and (Tmp is Exception) then
++    CMD_Err3(erException, tbtString(Exception(Tmp).Message), Tmp)
++  else
++    CMD_Err3(erException, '', Tmp);
++end;
++
++{$PUSH}{$OPTIMIZATION REGVAR}{$OPTIMIZATION PEEPHOLE}
++type
++  TPSListAccess = class(TPSList);
++
++// The operand at APos as a pointer to its value, its type in FOpType and the position after it
++// in FOpEnd. nil: anything out of the ordinary, which the general code deals with
++function TPSExec.FastOperand(APos: Cardinal): Pointer;
++var
++  D: PByte;
++  Param, Idx: Cardinal;
++  Tmp: PIfVariant;
++  T: TPSTypeRec;
++  Stk: TPSStack;
++  P: Pointer;
++  Kind: Byte;
++begin
++  Result := nil;
++  if APos + 9 >= FDataLength then Exit;
++  D := @FData^[APos];
++  Param := unaligned(PCardinal(D + 1)^);
++  Kind := D^;
++  if Kind = 1 then
++  begin
++    if Param >= Cardinal(FTypes.Count) then Exit;
++    T := FTypes.Data^[Param];
++    case T.FBaseType of
++      btU32, btS32: FOpEnd := APos + 9;
++      btU16, btS16: FOpEnd := APos + 7;
++      btU8, btS8:   FOpEnd := APos + 6;
++    else
++      Exit;
++    end;
++    FOpType := T;
++    Exit(D + 5);
++  end;
++  if (Kind <> 0) and (Kind <> 2) and (Kind <> 3) then Exit;
++  Stk := FStack;
++  if Param < PSAddrNegativeStackStart then
++  begin
++    if Param >= Cardinal(FGlobalVars.FCount) then Exit;
++    Tmp := FGlobalVars.FData^[Param];
++  end
++  else
++  begin
++    Param := Cardinal(Longint(-PSAddrStackStart) + Longint(FCurrStackBase) + Longint(Param));
++    if Param >= Cardinal(Stk.FCount) then Exit;
++    Tmp := Stk.FData^[Param];
++  end;
++  T := Tmp.FType;
++  P := @PPSVariantData(Tmp).Data;
++  if T.FBaseType = btPointer then
++  begin
++    T := PPSVariantPointer(Tmp).DestType;
++    P := PPSVariantPointer(Tmp).DataDest;
++    if P = nil then Exit;
++  end;
++  if Kind = 0 then
++  begin
++    FOpType := T;
++    FOpEnd := APos + 5;
++    Exit(P);
++  end;
++  // Kind 2: field of a record, or element by a number in the code; 3: element by a variable
++  Idx := unaligned(PCardinal(D + 5)^);
++  if Kind = 3 then
++  begin
++    if Idx < PSAddrNegativeStackStart then
++    begin
++      if Idx >= Cardinal(FGlobalVars.FCount) then Exit;
++      Tmp := FGlobalVars.FData^[Idx];
++    end
++    else
++    begin
++      Idx := Cardinal(Longint(-PSAddrStackStart) + Longint(FCurrStackBase) + Longint(Idx));
++      if Idx >= Cardinal(Stk.FCount) then Exit;
++      Tmp := Stk.FData^[Idx];
++    end;
++    if (Tmp.FType.FBaseType <> btS32) and (Tmp.FType.FBaseType <> btU32) then Exit;
++    Idx := PPSVariantU32(Tmp).Data;
++  end
++  else
++  if T.FBaseType = btRecord then
++  begin
++    if Idx >= Cardinal(TPSTypeRec_Record(T).FFieldTypes.Count) then Exit;
++    P := Pointer(IPointer(P) + IPointer(TPSTypeRec_Record(T).RealFieldOffsets[Idx]));
++    T := TPSTypeRec_Record(T).FieldTypes[Idx];
++    if T.FBaseType = btPointer then Exit;
++    FOpType := T;
++    FOpEnd := APos + 9;
++    Exit(P);
++  end;
++  if T.FBaseType = btStaticArray then
++  begin
++    if Idx >= Cardinal(TPSTypeRec_StaticArray(T).Size) then Exit;
++  end
++  else
++  begin
++    if T.FBaseType <> btArray then Exit;
++    P := Pointer(P^);
++    if (P = nil) or (Idx >= Cardinal(PDynArrayRec(PAnsiChar(P) - SizeOf(TDynArrayRecHeader))^.header.high + 1)) then Exit;
++  end;
++  T := TPSTypeRec_Array(T).FArrayType;
++  if T.FBaseType = btPointer then Exit;
++  FOpType := T;
++  FOpEnd := APos + 9;
++  Result := Pointer(IPointer(P) + Idx * T.FRealSize);
++end;
++
++function FastInt(P: Pointer; BT: TPSBaseType; out V: Longint): Boolean; {$IFNDEF NOFASTINL}inline;{$ENDIF}
++begin
++  Result := True;
++  case BT of
++    btS32, btU32: V := unaligned(PLongint(P)^);
++    btU8:         V := PByte(P)^;
++    btS8:         V := PShortInt(P)^;
++    btU16:        V := unaligned(PWord(P)^);
++    btS16:        V := unaligned(PSmallInt(P)^);
++  else
++    V := 0;
++    Result := False;
++  end;
++end;
++
++// Runs the common instructions on plain numbers one after the other. Stops in front of the first
++// one that is not, or that would fail, and leaves that one to RunScript.
++// False: a called function did not succeed, as RunScript's Break
++function TPSExec.FastRun: Boolean;
++var
++  D: PByteArray;
++  Len, Pos, Next, Prm: Cardinal;
++  Stk: TPSStack;
++  Cmd, Calc: Byte;
++  T, T1, T2, T3: TPSTypeRec;
++  P1, P2, P3: Pointer;
++  V, W, Size: Longint;
++  B: Boolean;
++  Item: PIFVariant;
++  U: PIFProcRec;
++begin
++  Result := True;
++  Stk := FStack;
++  D := FData;
++  Len := FDataLength;
++  Pos := FCurrentPosition;
++  if Len < 16 then Exit;
++  Len := Len - 9; // room for the longest plain instruction part read directly here
++  while Pos < Len do
++  begin
++    Cmd := D^[Pos];
++    case Cmd of
++      CM_PO:
++        begin
++          if Stk.FCount = 0 then Break;
++          Item := Stk.FData^[Stk.FCount - 1];
++          if Item = nil then Break;
++          case Item.FType.FBaseType of
++            btU8, btS8, btU16, btS16, btU32, btS32: ;
++            btPointer:
++              if PPSVariantPointer(Item).FreeIt then Break;
++          else
++            Break;
++          end;
++          Dec(Stk.FCount);
++          Stk.FLength := IPointer(Item) - IPointer(Stk.FDataPtr);
++          Inc(Pos);
++        end;
++      Cm_Pt:
++        begin
++          Prm := unaligned(PCardinal(@D^[Pos + 1])^);
++          if Prm >= Cardinal(FTypes.Count) then Break;
++          T := FTypes.Data^[Prm];
++          Size := Stk.FLength + Longint((T.FRealSize + 7) and not 3);
++          if (Size > Stk.FCapacity) or (Stk.FCount >= TPSListAccess(TPSList(Stk)).FCapacity) then Break;
++          Item := Pointer(IPointer(Stk.FDataPtr) + IPointer(Stk.FLength));
++          case T.FBaseType of
++            btU8, btS8:   PPSVariantU8(Item).Data := 0;
++            btU16, btS16: PPSVariantU16(Item).Data := 0;
++            btU32, btS32: PPSVariantU32(Item).Data := 0;
++            btPointer:
++              begin
++                PPSVariantPointer(Item).DataDest := nil;
++                PPSVariantPointer(Item).DestType := nil;
++                PPSVariantPointer(Item).FreeIt := False;
++              end;
++          else
++            Break;
++          end;
++          Item.FType := T;
++          Stk.FData^[Stk.FCount] := Item;
++          Inc(Stk.FCount);
++          Stk.FLength := Size;
++          Inc(Pos, 5);
++        end;
++      CM_A:
++        begin
++          P1 := FastOperand(Pos + 1);
++          if P1 = nil then Break;
++          T1 := FOpType;
++          P2 := FastOperand(FOpEnd);
++          if P2 = nil then Break;
++          if not FastInt(P2, FOpType.FBaseType, V) then Break;
++          case T1.FBaseType of
++            btU32, btS32: PLongint(P1)^ := V;
++            btU8, btS8:   PByte(P1)^ := Byte(V);
++            btU16, btS16: PWord(P1)^ := Word(V);
++          else
++            Break;
++          end;
++          Pos := FOpEnd;
++        end;
++      CM_C:
++        begin
++          Prm := unaligned(PCardinal(@D^[Pos + 1])^);
++          if Prm >= Cardinal(FProcs.Count) then Break;
++          U := FProcs.Data^[Prm];
++          FCurrentPosition := Pos + 5;
++          if U.ClassType = TPSExternalProcRec then
++          begin
++            if not TPSExternalProcRec(U).FProcPtr(Self, TPSExternalProcRec(U), FGlobalVars, Stk) then
++            begin
++              if ExEx = erNoError then
++                CMD_Err(erCouldNotCallProc);
++              Exit(False);
++            end;
++            if FStatus <> isRunning then Exit;
++          end
++          else
++          begin
++            Item := Stk.PushType(FReturnAddressType);
++            PPSVariantReturnAddress(Item).Addr.ProcNo := FCurrProc;
++            PPSVariantReturnAddress(Item).Addr.Position := FCurrentPosition;
++            PPSVariantReturnAddress(Item).Addr.StackBase := FCurrStackBase;
++            FCurrStackBase := Stk.Count - 1;
++            FCurrProc := TPSInternalProcRec(U);
++            FData := FCurrProc.Data;
++            FDataLength := FCurrProc.Length;
++            FCurrentPosition := 0;
++          end;
++          // the called function may have run other parts of the script
++          D := FData;
++          Len := FDataLength;
++          Pos := FCurrentPosition;
++          if Len < 16 then Exit;
++          Len := Len - 9;
++        end;
++      CM_PV:
++        begin
++          P1 := FastOperand(Pos + 1);
++          if P1 = nil then Break;
++          T1 := FOpType;
++          if T1.FBaseType = btPointer then Break;
++          if D^[Pos + 1] = 1 then Break;
++          if FPointerType = nil then FPointerType := FindType2(btPointer);
++          Size := Stk.FLength + SizeOf(TPSVariantPointer);
++          if (Size > Stk.FCapacity) or (Stk.FCount >= TPSListAccess(TPSList(Stk)).FCapacity) then Break;
++          Item := Pointer(IPointer(Stk.FDataPtr) + IPointer(Stk.FLength));
++          Item.FType := FPointerType;
++          PPSVariantPointer(Item).DataDest := P1;
++          PPSVariantPointer(Item).DestType := T1;
++          PPSVariantPointer(Item).FreeIt := False;
++          Stk.FData^[Stk.FCount] := Item;
++          Inc(Stk.FCount);
++          Stk.FLength := Size;
++          Pos := FOpEnd;
++        end;
++      CM_CO:
++        begin
++          Calc := D^[Pos + 1];
++          P3 := FastOperand(Pos + 2);
++          if (P3 = nil) or (D^[Pos + 2] = 1) then Break;
++          T3 := FOpType;
++          P1 := FastOperand(FOpEnd);
++          if P1 = nil then Break;
++          T1 := FOpType;
++          P2 := FastOperand(FOpEnd);
++          if P2 = nil then Break;
++          T2 := FOpType;
++          if not ((T1.FBaseType = btS32) or ((T1.FBaseType = btU8) and (T2.FBaseType = btU8))) then Break;
++          FastInt(P1, T1.FBaseType, V);
++          if not FastInt(P2, T2.FBaseType, W) then Break;
++          case Calc of
++            0: B := V >= W;
++            1: B := V <= W;
++            2: B := V > W;
++            3: B := V < W;
++            4: B := V <> W;
++            5: B := V = W;
++          else
++            Break;
++          end;
++          case T3.FBaseType of
++            btU8, btS8:   PByte(P3)^ := Ord(B);
++            btU16, btS16: PWord(P3)^ := Ord(B);
++            btU32, btS32: PLongint(P3)^ := Ord(B);
++          else
++            Break;
++          end;
++          Pos := FOpEnd;
++        end;
++      cm_sp:
++        begin
++          // both operands as they are: a pointer is copied, not followed
++          if D^[Pos + 1] <> 0 then Break;
++          Prm := unaligned(PCardinal(@D^[Pos + 2])^);
++          if Prm < PSAddrNegativeStackStart then Break;
++          Prm := Cardinal(Longint(-PSAddrStackStart) + Longint(FCurrStackBase) + Longint(Prm));
++          if Prm >= Cardinal(Stk.FCount) then Break;
++          Item := Stk.FData^[Prm];
++          if Item.FType.FBaseType <> btPointer then Break;
++          Next := D^[Pos + 6];
++          if (Next <> 0) and (Next <> 2) and (Next <> 3) then Break;
++          P1 := FastOperand(Pos + 6); // following a pointer that is a plain variable gives what it holds
++          if P1 = nil then Break;
++          PPSVariantPointer(Item).DataDest := P1;
++          PPSVariantPointer(Item).DestType := FOpType;
++          Pos := FOpEnd;
++        end;
++      CM_CA:
++        begin
++          Calc := D^[Pos + 1];
++          P1 := FastOperand(Pos + 2);
++          if (P1 = nil) or (D^[Pos + 2] = 1) then Break;
++          T1 := FOpType;
++          P2 := FastOperand(FOpEnd);
++          if P2 = nil then Break;
++          if not FastInt(P2, FOpType.FBaseType, W) then Break;
++          if (T1.FBaseType = btS32) or (T1.FBaseType = btU32) then
++            case Calc of
++              0: Inc(PLongint(P1)^, W);
++              1: Dec(PLongint(P1)^, W);
++              2: PLongint(P1)^ := PLongint(P1)^ * W;
++            else
++              Break;
++            end
++          else
++          if (T1.FBaseType = btU8) and (FOpType.FBaseType = btU8) then
++            case Calc of
++              7: PByte(P1)^ := PByte(P1)^ and W;
++              8: PByte(P1)^ := PByte(P1)^ or W;
++            else
++              Break;
++            end
++          else
++            Break;
++          Pos := FOpEnd;
++        end;
++      cm_sf:
++        begin
++          P1 := FastOperand(Pos + 1);
++          if P1 = nil then Break;
++          if not FastInt(P1, FOpType.FBaseType, V) then Break;
++          FJumpFlag := (V <> 0) xor (D^[FOpEnd] <> 0);
++          Pos := FOpEnd + 1;
++        end;
++      cm_fg:
++        if FJumpFlag then
++          Pos := Pos + 5 + unaligned(PCardinal(@D^[Pos + 1])^)
++        else
++          Inc(Pos, 5);
++      Cm_G:
++        Pos := Pos + 5 + unaligned(PCardinal(@D^[Pos + 1])^);
++      Cm_CNG, Cm_CG:
++        begin
++          Prm := unaligned(PCardinal(@D^[Pos + 1])^);
++          P1 := FastOperand(Pos + 5);
++          if P1 = nil then Break;
++          if not FastInt(P1, FOpType.FBaseType, V) then Break;
++          Pos := FOpEnd;
++          if (V <> 0) = (Cmd = Cm_CG) then
++            Pos := Pos + Prm;
++        end;
++      cm_inc, cm_dec:
++        begin
++          P1 := FastOperand(Pos + 1);
++          if (P1 = nil) or (D^[Pos + 1] = 1) then Break;
++          if (FOpType.FBaseType <> btS32) and (FOpType.FBaseType <> btU32) then Break;
++          if Cmd = cm_inc then Inc(PLongint(P1)^) else Dec(PLongint(P1)^);
++          Pos := FOpEnd;
++        end;
++    else
++      Break;
++    end;
++  end;
++  FCurrentPosition := Pos;
++end;
++{$POP}
++
++{$ENDIF}
++
+ function TPSExec.RunScript: Boolean;
+ var
+   CalcType: Cardinal;
+@@ -7816,7 +8251,20 @@ begin
+ //    Cmd := InvalidVal;
+     while FStatus = isRunning do
+     begin
+-      if @CallRunLine <> nil then CallRunLine(Self);
++      if @CallRunLine <> nil then CallRunLine(Self)
++      {$IFDEF CPUWASM32}
++      else
++      begin
++        try
++          btemp := FastRun;
++        except
++          CallRaised;
++          Break;
++        end;
++        if not btemp then Break;
++        if FStatus <> isRunning then Continue;
++      end
++      {$ENDIF};
+       if FCurrentPosition >= FDataLength then
+       begin
+         CMD_Err(erOutOfRange); // Error
