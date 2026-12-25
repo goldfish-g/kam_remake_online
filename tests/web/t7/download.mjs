@@ -141,7 +141,8 @@ for (const name of browsers) {
     for (let next = 0; !runs && Date.now() - menu < 600000;) {
       const text = await page.evaluate(() => document.getElementById('waiting')?.textContent ?? '');
       if (text) {
-        if (!said.has(text)) { said.set(text, Date.now()); await page.screenshot({ path: `/out/${name}-waiting-${said.size}.png` }); }
+        // One picture: Firefox needs 10 s for it while the game stands still, and the download waits with it
+        if (!said.has(text)) { said.set(text, Date.now()); if (said.size === 2) await page.screenshot({ path: `/out/${name}-waiting.png` }); }
       } else if (clicks < 2 && Date.now() > next) { await page.mouse.click(512, 354); clicks++; next = Date.now() + 2000; }
       await sleep(100);
     }

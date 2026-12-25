@@ -39,7 +39,7 @@ function showWaiting(name?: string, size = 0): void {
   clearTimeout(waitingTimer);
   if (name === undefined) waiting.textContent = '';
   else waitingTimer = window.setTimeout(() => {
-    waiting.textContent = `Downloading ${name}: ${(size / 1e6).toFixed(1)} MB to go. Then the game goes on by itself.`;
+    waiting.textContent = `Downloading ${name}: ${Math.max(0.1, size / 1e6).toFixed(1)} MB to go. Then the game goes on by itself.`;
   }, waiting.textContent ? 0 : 300);
 }
 
