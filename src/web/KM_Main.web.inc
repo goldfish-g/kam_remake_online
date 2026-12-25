@@ -45,6 +45,9 @@ type
     fFPSString: String;
     fStopRequested: Boolean;
     fMapCacheUpdater: TTMapsCacheUpdater;
+    {$IFDEF KMR_BROWSER}
+    fFilesReady: Boolean; // every map has arrived and is still to be looked through (Frame)
+    {$ENDIF}
 
     // Frame loop (DESIGN.md 4), in the game's own milliseconds (TimeGet)
     fTickSchedule: Cardinal;
@@ -70,6 +73,9 @@ type
     function Start: Boolean; overload;
     function Start(aWidth, aHeight: Integer): Boolean; overload;
     procedure Frame(aNowMs: Double; aVisible: Boolean);
+    {$IFDEF KMR_BROWSER}
+    procedure FilesReady;
+    {$ENDIF}
     procedure CloseQuery(var aCanClose: Boolean);
     procedure Stop(Sender: TObject);
     property StopRequested: Boolean read fStopRequested;
@@ -236,8 +242,11 @@ begin
 
   gSystem := TKMSystem.Create(0);
 
-  // Update map cache files (*.mi), as the desktop does; the job runs from the frame loop
+  {$IFNDEF KMR_BROWSER}
+  // Update map cache files (*.mi), as the desktop does; the job runs from the frame loop.
+  // In the browser most maps are still to arrive (FilesReady)
   fMapCacheUpdater := TTMapsCacheUpdater.Create([mkSP, mkMP, mkDL]);
+  {$ENDIF}
 
   Resize(aWidth, aHeight);
 
@@ -298,6 +307,15 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// The page has all of the game's files (kmr_files_ready)
+procedure TKMMain.FilesReady;
+begin
+  fFilesReady := True;
+end;
+{$ENDIF}
+
+
 // One host frame (DESIGN.md 4). The desktop's DoIdle runs continuously and does either a tick or
 // a UI update and render; a host calls once per display frame, so each call does both, with
 // the same schedule arithmetic. A due tick goes through TKMGame.UpdateGame, which itself plays
@@ -341,6 +359,14 @@ begin
   end;
 
   // 4. The jobs the desktop runs on threads (map, save and campaign scans)
+  {$IFDEF KMR_BROWSER}
+  // Looking through all maps for the first time takes a second or more, which no game must stand still for
+  if fFilesReady and (gGame = nil) then
+  begin
+    fFilesReady := False;
+    fMapCacheUpdater := TTMapsCacheUpdater.Create([mkSP, mkMP, mkDL]);
+  end;
+  {$ENDIF}
   TKMInlineThread.RunPending;
 
   // 5. Idle state and render, on the render schedule, as the desktop's DoRender: UpdateStateIdle

@@ -53,6 +53,9 @@ procedure kmr_music_ended(aStream: Integer);
 // Something the player chose came into the game's folders (sys_request_import, or files dropped on
 // the page): aFolder is a KMR_FOLDER_ constant, aName (UTF-8) the save or map to show in its list
 procedure kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer);
+// Every file of the game is here: at the start the page has only what the menu needs, and lists the
+// others, which arrive while the game runs (web/worker/later.ts). Called once
+procedure kmr_files_ready;
 
 // What sys_compress_later asks for, called in a second instance of the module, whose game never
 // starts: the end of a saved game's file, compressed as the game would have (TKMemoryStream).
@@ -519,6 +522,13 @@ begin
   except
     on E: Exception do Crash(E);
   end;
+end;
+
+
+procedure kmr_files_ready;
+begin
+  if not Ready then Exit;
+  {$IFDEF KMR_BROWSER}gMain.FilesReady;{$ENDIF}
 end;
 
 

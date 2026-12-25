@@ -124,6 +124,10 @@ type
 
     // Saved in .rxx
     fBackGroundPic: TKMPic;
+    {$IFDEF KMR_BROWSER}
+    fSpritesLoaded: Boolean;
+    function GetBackGroundPic: TKMPic;
+    {$ENDIF}
 
     procedure LoadFromPath(const aPath: UnicodeString);
     procedure LoadSprites;
@@ -133,7 +137,7 @@ type
     destructor Destroy; override;
 
     property Path: UnicodeString read fPath;
-    property BackGroundPic: TKMPic read fBackGroundPic write fBackGroundPic;
+    property BackGroundPic: TKMPic read {$IFDEF KMR_BROWSER}GetBackGroundPic{$ELSE}fBackGroundPic{$ENDIF} write fBackGroundPic;
 
     property Spec: TKMCampaignSpec read GetSpec;
     property SavedData: TKMCampaignSavedData read fSavedData;
@@ -962,6 +966,21 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// The browser loads a campaign's pictures when it is first shown. Those of all campaigns are a fifth
+// of what a first visit would download before the menu, and would stay on the graphics card for good
+function TKMCampaign.GetBackGroundPic: TKMPic;
+begin
+  if not fSpritesLoaded then
+  begin
+    fSpritesLoaded := True;
+    LoadSprites;
+  end;
+  Result := fBackGroundPic;
+end;
+{$ENDIF}
+
+
 procedure TKMCampaign.LoadFromPath(const aPath: UnicodeString);
 var
   t1, t2, t3: Int64;
@@ -1140,9 +1159,11 @@ begin
       FindClose(searchRec);
     end;
 
+    {$IFNDEF KMR_BROWSER} // There each campaign loads its own when it is shown (GetBackGroundPic)
     // Load sprites afterwards, to make load faster
     for I := 0 to campaigns.Count - 1 do
       campaigns[I].LoadSprites;
+    {$ENDIF}
   finally
     campaigns.Free;
     if not Terminated and Assigned(fOnComplete) then
