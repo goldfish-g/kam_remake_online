@@ -2736,8 +2736,11 @@ end;
 procedure TKMGamePlayInterface.SetScriptedOverlay(const aText: UnicodeString; const aSettings: TKMOverlayTextSettings);
 begin
   Label_ScriptedOverlay.Caption   := aText;
-  Label_ScriptedOverlay.WordWrap  := aSettings.WordWrap;
-  Label_ScriptedOverlay.Font      := aSettings.Font;
+  // Each of these lays the whole text out again, and scripts may set the text many times in a tick
+  if Label_ScriptedOverlay.WordWrap <> aSettings.WordWrap then
+    Label_ScriptedOverlay.WordWrap := aSettings.WordWrap;
+  if Label_ScriptedOverlay.Font <> aSettings.Font then
+    Label_ScriptedOverlay.Font := aSettings.Font;
 
   UpdateOverlayControls;
 end;

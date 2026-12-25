@@ -332,11 +332,14 @@ end;
 // - aTagSym says which tags should be replaced ($ for missions, % for game texts)
 function TKMTextLibraryMulti.DoParseTextMarkup(const aText: UnicodeString; aTagSym: Char): UnicodeString;
 var
-  I, ID, last: Integer;
+  I, ID, last, start: Integer;
 begin
   Assert((aTagSym = '$') or (aTagSym = '%'));
 
+  // Text between the tags is copied in one piece: scripts build long overlay texts out of many small
+  // parts, and each part has the whole text parsed again
   Result := '';
+  start := 1; // the first character that is not in Result yet
   I := 1;
   while I <= Length(aText) do
   begin
@@ -346,14 +349,15 @@ begin
       ID := StrToIntDef(Copy(aText, I+2, last-(I+2)), -1);
       if ID >= 0 then
       begin
-        Result := Result + Texts[ID];
+        Result := Result + Copy(aText, start, I - start) + Texts[ID];
         I := last + 1;
+        start := I;
         Continue;
       end;
     end;
-    Result := Result + aText[I];
     Inc(I);
   end;
+  Result := Result + Copy(aText, start, Length(aText) - start + 1);
 end;
 
 
