@@ -55,7 +55,7 @@ const types = {
 };
 const exists = (p) => access(p).then(() => true, () => false);
 
-// Static files, as tests/bench/web/server.ts serves them: a .gz copy beside a file is sent to a
+// Static files, much as tests/bench/web/server.ts serves them: a .gz copy beside a file is sent to a
 // browser that takes gzip, and every file is revalidated (ETag, 304). Each answer goes into the
 // current browser's log, so a run shows what a visit transferred
 let serverLog = [];

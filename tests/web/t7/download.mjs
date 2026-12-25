@@ -3,8 +3,10 @@
 // served through a line of a given speed, so the times are those a player on it sees. Counted are
 // the bytes of the answers' bodies as sent.
 //
-// Usage: download.mjs [--mbit <n>] [--update <what>] [chromium|firefox ...]
+// Usage: download.mjs [--mbit <n>] [--secure] [--update <what>] [chromium|firefox ...]
 //   --mbit    the line's speed; default 0: as fast as it goes
+//   --secure  as an HTTPS address (127.0.0.1, which browsers treat as one), where browsers take brotli;
+//             otherwise a plain one, as in a home network
 //   --update  code (the page's code and the module rewritten, their contents the same), text (one
 //             text file of the pack "core" changed) or map (one multiplayer map changed); default all
 import { createServer, connect } from 'node:net';
@@ -17,6 +19,7 @@ import { LAUNCH, engines, load, serve, sleep } from './lib.mjs';
 const SITE = '/w/site';
 const args = process.argv.slice(2);
 const option = (name, or) => { const i = args.indexOf(`--${name}`); return i < 0 ? or : args.splice(i, 2)[1]; };
+const secure = args.includes('--secure') && !!args.splice(args.indexOf('--secure'), 1);
 const mbit = Number(option('mbit', 0));
 const updates = option('update', 'code,text,map').split(',').filter((u) => u !== 'none');
 const browsers = args.length > 0 ? args : ['chromium'];
@@ -58,7 +61,7 @@ function line(port, to) {
 
 const server = await serve(8080, SITE);
 if (mbit) line(8081, 8080);
-const address = `http://127.0.0.1:${mbit ? 8081 : 8080}/`;
+const address = `http://${secure ? '127.0.0.1' : 'kmr-server'}:${mbit ? 8081 : 8080}/`;
 nameParts();
 
 // The answers since the last call, by part. The server's log: GET <path> <address> <status> <bytes>
@@ -111,7 +114,7 @@ function update(what) {
 }
 
 for (const name of browsers) {
-  const context = await engines[name].launchPersistentContext(`/tmp/download-${name}`, { ...LAUNCH[name], viewport: { width: 1024, height: 768 } });
+  const context = await engines[name].launchPersistentContext(`/tmp/download-${name}`, { ...LAUNCH[name], viewport: { width: 1024, height: 768 }, firefoxUserPrefs: { 'network.dns.localDomains': 'kmr-server' } });
   const page = context.pages()[0] ?? await context.newPage();
   const notes = [];
   page.on('worker', (w) => w.on('console', (m) => { if (/\[(assets|start)\]/.test(m.text())) notes.push(m.text()); }));

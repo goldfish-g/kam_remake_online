@@ -55,10 +55,18 @@ if [ "${1:-}" = --site ]; then
   for f in main keys touch audio music mp2 mp2-worker stats bench files own; do $T web/shell/$f.ts site/$f.js; done
   cp web/shell/index.html site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
-  rm -f site/kmr.symbols site/kmr.symbols.gz
+  rm -f site/kmr.symbols site/kmr.symbols.*
   [ ! -f wasm/KaM_RemakeWeb.symbols ] || cp wasm/KaM_RemakeWeb.symbols site/kmr.symbols
   node --no-warnings web/tools/open.ts open site "$RELEASE" >&2
-  gzip -kf -9 site/kmr.wasm $(ls site/kmr.symbols 2>/dev/null) site/*.js site/worker/*.js site/wasi/*.js
+  # Compressed copies: brotli for browsers over HTTPS, gzip for the others (tests/bench/web/server.ts)
+  set -- site/kmr.wasm $(ls site/kmr.symbols 2>/dev/null) site/*.js site/worker/*.js site/wasi/*.js
+  gzip -kf -9 "$@"
+  node --no-warnings -e '
+    const { brotliCompress, constants: c } = require("node:zlib"), fs = require("node:fs");
+    for (const f of process.argv.slice(1)) {
+      const data = fs.readFileSync(f);
+      brotliCompress(data, { params: { [c.BROTLI_PARAM_QUALITY]: 11, [c.BROTLI_PARAM_SIZE_HINT]: data.length } }, (e, out) => { if (e) throw e; fs.writeFileSync(`${f}.br`, out); });
+    }' "$@"
   # The game's files, unpacked under /kmr in the browser (DESIGN.md 6.1, 7); not for "code"
   if [ -d g ]; then
     revision=$(sed -n 's/.*=\([0-9]*\).*/\1/p' KM_Revision.inc)

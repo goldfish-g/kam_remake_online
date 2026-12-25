@@ -1,6 +1,6 @@
 // Where the game's time goes in one view of the speed test's saved game (T7 item f): a sampling
 // profile of the game's worker in Chromium, draw calls left out, as self and total time by
-// function (the module keeps its names).
+// function (for a module that keeps its functions' names: OPT=0 tools/build.sh web).
 //
 // Usage: profile.mjs [scene steps] [seconds] [key] [pattern]
 //   key is pressed first (F6: three times the speed); of functions whose names match the pattern, the

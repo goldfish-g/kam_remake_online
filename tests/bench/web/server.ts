@@ -3,7 +3,8 @@
 // in one file for each visit, replaced as the visit goes on. A WebSocket on /echo gets back what it
 // sends (trial T7 item a: does a hidden page keep its connection?).
 // Usage: node server.ts <web root> <port> <reports directory>
-// A file with a .gz copy next to it is sent compressed to browsers that accept gzip.
+// A file with a .br or .gz copy next to it is sent compressed to browsers that accept that: brotli
+// only over HTTPS (or to localhost), gzip everywhere.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { Socket } from 'node:net';
@@ -25,6 +26,19 @@ let counter = 0;
 // A visit's report is named <kind>-<date>-<time>-<letters>
 const stampOf = (name: string) => name.replace(/^[a-z]+-/, '');
 const exists = (path: string) => access(path).then(() => true, () => false);
+
+// A file is known by its contents, not by its date: an update writes every file anew, and only what
+// is really new should travel again. Worked out once for each state of a file
+const known = new Map<string, { state: string; hash: string }>();
+async function hashOf(path: string): Promise<string> {
+  const info = await stat(path);
+  const state = `${info.size}-${info.mtimeMs}-${info.ino}`;
+  const before = known.get(path);
+  if (before?.state === state) return before.hash;
+  const hash = createHash('sha256').update(await readFile(path)).digest('base64url').slice(0, 22);
+  known.set(path, { state, hash });
+  return hash;
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -67,17 +81,21 @@ const server = createServer(async (req, res) => {
     }
     // Kept by the browser but checked on every use: an unchanged file answers 304 (the game's site,
     // Docs/WebPort/DESIGN.md 7, fetches its packs past the browser's cache and keeps them itself)
-    const gzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && (await exists(`${file}.gz`));
-    const sent = gzip ? `${file}.gz` : file;
-    const info = await stat(sent);
-    const etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}${gzip ? '-gz' : ''}"`;
+    // What the site names by its hash never changes
+    const named = /^\/(assets|open)\/[0-9a-f]{64}$/.test(relative);
+    const accepted = String(req.headers['accept-encoding'] ?? '');
+    let encoding = '';
+    for (const [name, end] of [['br', '.br'], ['gzip', '.gz']])
+      if (!encoding && new RegExp(`\\b${name}\\b`).test(accepted) && (await exists(file + end))) encoding = name;
+    const sent = encoding === 'br' ? `${file}.br` : encoding ? `${file}.gz` : file;
+    const etag = `"${await hashOf(sent)}"`;
     const headers: Record<string, string> = {
       'content-type': types[extname(file)] ?? 'application/octet-stream',
-      'cache-control': 'no-cache',
+      'cache-control': named ? 'public, max-age=31536000, immutable' : 'no-cache',
       etag,
       vary: 'accept-encoding',
     };
-    if (gzip) headers['content-encoding'] = 'gzip';
+    if (encoding) headers['content-encoding'] = encoding;
     if (req.headers['if-none-match'] === etag) {
       console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 304 0`);
       res.writeHead(304, headers).end();
