@@ -1,0 +1,39 @@
+// Made-up script: no calls into the game, only calculation of the common kinds
+type TRec = record A, B: Integer; F: Single; Ok: Boolean; end;
+var Grid: array[1..60] of array[1..60] of Integer; Sum: Integer; Lst: array of Integer; Recs: array[0..19] of TRec; Fl: Single; Bt: Byte;
+function Step(A, B: Integer): Integer;
+begin
+  Result := (A * 17 + B) mod 9973;
+  if (Result > 5000) and (B > 3) then Result := Result - A
+  else if (Result < 100) or not (A = B) then Result := Result + 1;
+end;
+procedure Rows(var Total: Integer);
+var x, y: Integer;
+begin
+  for y := 1 to 60 do
+    for x := 1 to 60 do
+    begin
+      Grid[x][y] := Step(Grid[x][y], x + y);
+      Total := Total + Grid[x][y] div 3;
+      if Total > 1000000 then Total := Total - 1000000;
+    end;
+end;
+procedure OnMissionStart;
+begin
+  SetLength(Lst, 50);
+end;
+procedure OnTick;
+var i, k: Integer;
+begin
+  Rows(Sum);
+  for i := 0 to Length(Lst) - 1 do Lst[i] := Lst[i] + i xor Sum;
+  k := 0;
+  while k < 200 do begin k := k + 1; if k mod 7 = 0 then continue; Bt := k; Sum := Sum + Bt; end;
+  repeat Dec(k); until k <= 0;
+  for i := 0 to 19 do
+  begin
+    Recs[i].A := Recs[i].A + i; Recs[i].F := Recs[i].F * 0.5 + i; Recs[i].Ok := Recs[i].A > 50;
+    if Recs[i].Ok then Recs[i].B := Trunc(Recs[i].F);
+    case i of 1: Inc(Sum); 2, 3: Dec(Sum); else Sum := Sum + 2; end;
+  end;
+end;

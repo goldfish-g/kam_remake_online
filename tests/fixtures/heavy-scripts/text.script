@@ -1,0 +1,25 @@
+// Made-up script: calls that carry texts, points, sets and out parameters
+var P, Q: TKMPoint; Txt: AnsiString; Sum: Integer; Types: TByteSet;
+procedure OnTick;
+var h, i, r: Integer; arr: array of Integer; s: AnsiString; x, y, rad: Integer; gt, dt: Byte;
+begin
+  Types := [0, 3, 5];
+  for h := 0 to 3 do for r := 1 to 4 do
+  begin
+    arr := States.PlayerGetAllUnits(h);
+    for i := 0 to Length(arr) - 1 do
+    begin
+      P := States.UnitPosition(arr[i]);
+      Q := Utils.KMPoint(P.X + 1, P.Y);
+      Sum := (Sum + P.X * Q.Y + Utils.AbsI(P.X - Q.X)) mod 100000;
+      s := States.UnitTypeName(States.UnitType(arr[i]));
+      Txt := s + IntToStr(Sum);
+      Sum := Sum + Length(Txt) + Trunc(Utils.Power(2.0, 3.0));
+      if Copy(Txt, 1, 2) = '<%' then Inc(Sum);
+      Sum := Sum + States.ClosestUnitMultipleTypes(h, P.X, P.Y, Types);
+      Sum := Sum mod 100000;
+    end;
+    States.AIDefencePositionGet(h, 0, x, y, gt, rad, dt);
+    Sum := Sum + x + y;
+  end;
+end;

@@ -1,0 +1,45 @@
+// Made-up script: the common calls, for every unit, house and group, every step
+var Sum: Integer; Rnd: Integer; P: TKMPoint; Txt: AnsiString; Dead: Integer;
+procedure Mix(V: Integer);
+begin
+  Sum := ((Sum * 31) + V) mod 1000003;
+end;
+procedure OnTick;
+var h, i, r, id: Integer; arr: array of Integer;
+begin
+  for r := 1 to 4 do
+  for h := 0 to 3 do
+  begin
+    arr := States.PlayerGetAllUnits(h);
+    for i := 0 to Length(arr) - 1 do
+    begin
+      id := arr[i];
+      Mix(States.UnitType(id)); Mix(States.UnitOwner(id));
+      Mix(States.UnitPositionX(id)); Mix(States.UnitPositionY(id));
+      Mix(States.UnitHunger(id)); Mix(States.UnitDirection(id));
+      if States.UnitDead(id) then Inc(Dead);
+      if States.UnitIdle(id) then Mix(1);
+      Mix(States.UnitAt(States.UnitPositionX(id), States.UnitPositionY(id)));
+      Mix(States.MapTileType(States.UnitPositionX(id), States.UnitPositionY(id)));
+      if States.MapTileIsSand(10 + i, 20) then Mix(2);
+    end;
+    arr := States.PlayerGetAllHouses(h);
+    for i := 0 to Length(arr) - 1 do
+    begin
+      id := arr[i];
+      Mix(States.HouseType(id)); Mix(States.HouseDamage(id)); Mix(States.HouseOwner(id));
+      Mix(States.HousePositionX(id)); Mix(States.HouseResourceAmount(id, 7));
+      if States.HouseIsComplete(id) then Mix(3);
+    end;
+    arr := States.PlayerGetAllGroups(h);
+    for i := 0 to Length(arr) - 1 do
+    begin
+      Mix(States.GroupType(arr[i])); Mix(States.GroupMemberCount(arr[i])); Mix(States.GroupOwner(arr[i]));
+    end;
+    Mix(States.StatUnitCount(h)); Mix(States.StatHouseCount(h));
+    // ids that do not exist any more, or never did
+    Mix(States.UnitType(1000000 + r)); Mix(States.HouseType(999999));
+  end;
+  Rnd := States.KaMRandomI(100);
+  Mix(Rnd);
+end;
