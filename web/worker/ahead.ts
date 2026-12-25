@@ -6,6 +6,13 @@
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 
+/**
+ * For how many of the display's frames each picture is shown. The game draws every one up to 110 a
+ * second, and beyond that every second or third, so that it never has to draw more than that. The
+ * game goes by the same rule while it draws nothing ahead (TKMMain.Frame).
+ */
+export const framesEach = (displayMs: number): number => Math.max(1, Math.ceil(8.8 / displayMs));
+
 export class Slots {
   /** Pictures that are ready besides the next one. */
   readonly spare: number;
@@ -55,6 +62,7 @@ interface Second {
   draws: number[]; // what drawing took, without them
   between: number[]; // from a picture without a step to the next one
   shown: number; // pictures drawn ahead that the display has shown
+  missed: number[]; // what the frames with a step took, drawing included, after which a picture was left out
 }
 
 const median = (v: number[]): number => v.sort((a, b) => a - b)[v.length >> 1] ?? 0;
@@ -70,9 +78,12 @@ export class Need {
   private second: Second;
   private long = 0; // seconds in a row whose steps cost pictures
   private quick = 0; // and those whose steps did not
-  private poor = 0; // and those in which drawing ahead showed fewer pictures than not to
+  private poor = 0; // those in which drawing ahead showed fewer pictures than not to, less the others
+  private settling = false; // the first second of drawing ahead: the page gets its canvas ready
   private period = 1000 / 60;
+  private limit = Infinity; // a frame that takes longer costs a picture, as far as it has been seen
   private last: number | undefined; // the last picture, if no step held up the next
+  private held: { at: number; ms: number } | undefined; // and if one did: when, and what the frame took
   private notBefore = 0;
   private pause = 30000;
 
@@ -81,7 +92,7 @@ export class Need {
   }
 
   private static fresh(from: number): Second {
-    return { from, steps: [], draws: [], between: [], shown: 0 };
+    return { from, steps: [], draws: [], between: [], shown: 0, missed: [] };
   }
 
   /** A frame of the game: when it began, its time without the step, the step's, and whether it drew. */
@@ -90,6 +101,8 @@ export class Need {
     if (stepMs !== undefined) s.steps.push(stepMs);
     if (drew) s.draws.push(drawMs);
     if (drew && this.last !== undefined) s.between.push(at - this.last);
+    if (drew && !this.on && this.held && at - this.held.at > 1.5 * this.period) s.missed.push(this.held.ms);
+    if (drew) this.held = stepMs !== undefined ? { at, ms: stepMs + drawMs } : undefined;
     if (stepMs !== undefined) this.last = undefined;
     else if (drew) this.last = at;
   }
@@ -101,7 +114,7 @@ export class Need {
   /** The page was hidden, or something else took the time: what was measured says nothing. */
   forget(now: number): void {
     this.second = Need.fresh(now);
-    this.last = undefined;
+    this.last = this.held = undefined;
   }
 
   /** Whether to draw ahead from now on. */
@@ -114,7 +127,10 @@ export class Need {
     const drawMs = median(s.draws);
     if (!this.on && s.between.length > 0) this.period = median(s.between);
     const period = Math.min(this.period, 1000 / 45);
-    const late = s.steps.filter((t) => t + drawMs > period - 1);
+    // Besides this thread's work there is the graphics card's and the browser's: what counts is what
+    // was missed. A few pictures may be missing for other reasons
+    if (!this.on) this.limit = s.missed.length >= 3 ? Math.max(period / 2, median(s.missed) - 2) : Infinity;
+    const late = s.steps.filter((t) => t + drawMs > Math.min(period - 1, this.limit));
     this.long = late.length >= 3 ? this.long + 1 : 0;
     this.quick = late.length <= 1 ? this.quick + 1 : 0;
 
@@ -122,14 +138,16 @@ export class Need {
       // A display that shows fewer than 45 pictures when no step is in the way waits for the graphics
       // card, which would have to draw even more
       const work = s.steps.reduce((a, b) => a + b, 0) + drawMs * 1000 / period;
-      this.on = this.long >= 2 && this.period <= 1000 / 45 && work < 0.9 * ms && now >= this.notBefore;
+      this.on = this.settling = this.long >= 2 && this.period <= 1000 / 45 && work < 0.9 * ms && now >= this.notBefore;
       this.poor = 0;
       return this.on;
     }
-    // What would be seen without: the pictures the steps leave out are missing
+    // What would be seen without: the pictures the steps leave out are missing. A bad second or two may
+    // have other reasons: a sound being fetched, the first pictures of a new view
     const lost = late.reduce((n, t) => n + Math.max(1, Math.floor((t + drawMs) / period)), 0);
-    this.poor = s.shown < ms / period - lost - 2 ? this.poor + 1 : 0;
-    if (this.poor >= 2) {
+    if (!this.settling) this.poor = s.shown < ms / period - lost - 2 ? this.poor + 1 : Math.max(0, this.poor - 1);
+    this.settling = false;
+    if (this.poor >= 4) {
       // It does not help here. Again later: a town grows, a phone cools down
       this.notBefore = now + this.pause;
       this.pause = Math.min(this.pause * 2, 600000);

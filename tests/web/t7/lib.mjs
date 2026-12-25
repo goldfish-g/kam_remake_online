@@ -64,6 +64,42 @@ export async function allHere(page) {
   await coming(true).then(() => coming(false), () => {});
 }
 
+/**
+ * A display of `hz` frames a second, which no browser without a screen has: animation frames, the
+ * page's and its workers', come when such a display would give them. Before the page is opened.
+ */
+export async function display(page, hz) {
+  // Both threads count the display's frames from the same moment. A frame that comes while one is
+  // being worked on is left out, as a browser does
+  const code = `{
+    const period = 1000 / ${hz}, asked = new Map();
+    const clock = () => performance.timeOrigin + performance.now();
+    let id = 0, waiting = false, last = 0;
+    const wait = new MessageChannel();
+    const turn = () => {
+      const n = Math.floor(clock() / period);
+      if (n <= last) return setTimeout(turn, Math.max(0, (last + 1) * period - clock() - 0.3));
+      last = n;
+      waiting = false;
+      const now = [...asked.values()];
+      asked.clear();
+      for (const f of now) f(n * period - performance.timeOrigin);
+    };
+    wait.port1.onmessage = turn;
+    globalThis.requestAnimationFrame = (f) => {
+      asked.set(++id, f);
+      if (!waiting) { waiting = true; last = Math.max(last, Math.floor(clock() / period)); wait.port2.postMessage(0); }
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => asked.delete(id);
+  }\n`;
+  await page.addInitScript(code);
+  await page.route('**/worker/worker.js', async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, body: code + await r.text() });
+  });
+}
+
 /** The reports visits have sent, by name. */
 export async function reports() {
   const names = (await readdir(REPORTS).catch(() => [])).filter((n) => n.endsWith('.json')).sort();

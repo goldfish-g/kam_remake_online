@@ -809,7 +809,7 @@ self.onmessage = (ev: MessageEvent) => {
         if (m.shown !== undefined) {
           game!.kmr_shown(m.shown - performance.timeOrigin);
           need.shown();
-          stats?.shown(m.at - performance.timeOrigin, true);
+          stats?.shownAhead(m.at - performance.timeOrigin, m.gap);
         }
         fill();
         break;

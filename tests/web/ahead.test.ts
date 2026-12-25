@@ -2,10 +2,16 @@
 // against a display that shows one every 16.7 ms and a game whose every sixth picture has a long step.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Need, NextStep, Slots } from '../../web/worker/ahead.ts';
+import { Need, NextStep, Slots, framesEach } from '../../web/worker/ahead.ts';
 import { FrameStats } from '../../web/worker/stats.ts';
 
 const PERIOD = 1000 / 60;
+
+test('a fast display shows each picture for as many frames as bring 60 to 110 a second', () => {
+  const each = (hz: number) => [framesEach(1000 / hz), Math.round(hz / framesEach(1000 / hz))];
+  assert.deepEqual([50, 60, 75, 90, 100, 120, 144, 165, 240].map(each),
+    [[1, 50], [1, 60], [1, 75], [1, 90], [1, 100], [2, 60], [2, 72], [2, 83], [3, 80]]);
+});
 
 /** Plays `pictures` display frames; a picture takes `draw` ms, every sixth `step` ms more. */
 function play(spare: number, draw: number, step: number, frames = 600) {
@@ -68,10 +74,11 @@ test('the next step is expected as long after the last as that after the one bef
 
 /**
  * Seconds of play on a device: `steps` a second of `step(i)` ms, pictures of `draw` ms at most every
- * `period` ms, as the display gives them. Returns the seconds in which pictures were drawn ahead.
+ * `period` ms, as the display gives them; `other` ms go to the browser and the graphics card. Returns
+ * the seconds in which pictures were drawn ahead.
  */
-function device(need: Need, from: number, seconds: number, d: { steps?: number; step: (i: number) => number; draw?: number; period?: number; shown?: number }): string {
-  const { steps = 10, draw = 4, period = PERIOD } = d;
+function device(need: Need, from: number, seconds: number, d: { steps?: number; step: (i: number) => number; draw?: number; period?: number; shown?: number; other?: number }): string {
+  const { steps = 10, draw = 4, period = PERIOD, other = 0 } = d;
   let t = from * 1000, due = t, n = 0, states = '';
   for (let s = from; s < from + seconds; s++) {
     while (t < (s + 1) * 1000) {
@@ -82,7 +89,7 @@ function device(need: Need, from: number, seconds: number, d: { steps?: number; 
       // Ahead, the display has a picture each time, or as many as it is said
       if (need.on) for (let k = 0; k < (d.shown ?? 60) / 60; k++) if (d.shown === undefined || Math.random() * 60 < d.shown) need.shown();
       const work = draw + (step ?? 0);
-      t += need.on ? period : Math.max(1, Math.ceil(work / period)) * period;
+      t += need.on ? period : Math.max(1, Math.ceil((work + other) / period)) * period;
     }
     states += need.on ? 'A' : '.';
   }
@@ -121,8 +128,32 @@ test('steps around the limit do not switch it on and off all the time', () => {
 test('where it shows fewer pictures than not to, it ends, and is tried again ever later', () => {
   const s = device(new Need(), 0, 240, { step: () => 28, shown: 25 });
   const runs = s.match(/A+/g)!;
-  assert.ok(runs.every((r) => r.length <= 3), s);
+  assert.ok(runs.every((r) => r.length <= 6), s);
   assert.ok(runs.length <= 4, s);
+});
+
+test('a bad second or two do not end it: the PC of 25 December, whose first seconds were uneven', () => {
+  const need = new Need();
+  const steps = { step: (i: number) => 14 + (i * 5) % 12 };
+  let s = device(need, 0, 4, steps);
+  s += device(need, 4, 2, { ...steps, shown: 40 });
+  s += device(need, 6, 54, steps);
+  assert.match(s, /^\.{1,3}A+$/);
+});
+
+test('steps and drawing together count, at any speed of the display', () => {
+  // The PC in the big battle: a step is no longer than a picture is shown, but there is the drawing too
+  assert.match(device(new Need(), 0, 30, { step: () => 13.5, draw: 4 }), /^\.{1,3}A+$/);
+  assert.match(device(new Need(), 0, 30, { step: () => 11, draw: 4 }), /^\.+$/);
+  assert.match(device(new Need(), 0, 30, { step: () => 8, draw: 4, period: 1000 / 90 }), /^\.{1,3}A+$/);
+  assert.match(device(new Need(), 0, 30, { step: () => 5, draw: 4, period: 1000 / 90 }), /^\.+$/);
+  assert.match(device(new Need(), 0, 30, { step: () => 11, draw: 4, period: 2000 / 144 }), /^\.{1,3}A+$/);
+});
+
+test('and so does what the browser and the graphics card need, by the pictures that were missed', () => {
+  const s = device(new Need(), 0, 60, { step: () => 10, draw: 2, other: 6 });
+  assert.match(s, /^\.{1,3}A+$/);
+  assert.match(device(new Need(), 0, 60, { step: () => 10, draw: 2, other: 3 }), /^\.+$/);
 });
 
 test('a saved game being loaded, or a page that was hidden, tells it nothing', () => {
@@ -131,6 +162,23 @@ test('a saved game being loaded, or a page that was hidden, tells it nothing', (
   assert.equal(need.judge(9000), false);
   need.forget(20000);
   assert.equal(need.on, false);
+});
+
+test('a hole in the pictures drawn ahead is put down to the game\'s work before it, or to the page', () => {
+  const s = new FrameStats(0);
+  const drew = (start: number, ms: number) => s.frame({ start, end: start + ms, drawn: true, calls: 3, saved: false, ahead: true });
+  drew(0, 4);
+  s.shownAhead(17, 17);
+  drew(17, 80);
+  s.shownAhead(117, 17);
+  drew(118, 4);
+  s.shownAhead(217, 100);
+  const { longest, course } = s.begin('next', 300);
+  assert.deepEqual(longest, [
+    { at: 17, workMs: 80, intervalMs: 100, saved: false, pageMs: 17 },
+    { at: 117, workMs: 4, intervalMs: 100, saved: false, pageMs: 100 },
+  ]);
+  assert.deepEqual(course, [[3, 100, 3]]);
 });
 
 test('pictures drawn ahead are counted when they are shown', () => {

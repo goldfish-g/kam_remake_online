@@ -423,12 +423,13 @@ begin
   //    once per slot however often the host calls. Hidden, the slots still run (networking is
   //    pumped there) and only the drawing is skipped.
   //    In the browser the slots are the display's own frames, whose times come with the call: a frame
-  //    is drawn when two thirds of the limit's interval lie between it and the last one drawn, so every
-  //    one up to 90 Hz and every second one at 120 Hz. By the clock, the frame after a long tick came
-  //    too soon after the end of that one's work and was left out, ten times a second (T7f)
+  //    is drawn when 55 % of the limit's interval lie between it and the last one drawn, so every one
+  //    up to 110 Hz and every second one at 120 Hz (framesEach in web/worker/ahead.ts). By the clock,
+  //    the frame after a long tick came too soon after the end of that one's work and was left out, ten
+  //    times a second (T7f)
   renderInterval := GetRenderInterval;
   {$IFDEF KMR_BROWSER}
-  if Abs(aNowMs - fLastSlotMs) * 3 >= renderInterval * 2 then
+  if Abs(aNowMs - fLastSlotMs) * 20 >= renderInterval * 11 then
   {$ELSE}
   elapsed := TimeSince(fRenderSchedule);
   if (renderInterval = 0) or (elapsed >= renderInterval) then

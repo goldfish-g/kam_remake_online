@@ -63,8 +63,11 @@ export class Segment {
   aheadShown = 0; // pictures drawn before their time, of `frames`
   spunMs = 0; // kept busy without work, to keep the processor from slowing down
   saves: { at: number; workMs: number; intervalMs: number }[] = [];
-  /** The longest frames, for tracing: when, how long the game worked, and how long until the next one. */
-  longest: { at: number; workMs: number; intervalMs: number; saved: boolean }[] = [];
+  /** The longest frames, for tracing: when, how long the game worked, and how long until the next one.
+   *  Of those drawn before their time also the longest wait of the page for a frame of its own. */
+  longest: { at: number; workMs: number; intervalMs: number; saved: boolean; pageMs?: number }[] = [];
+  /** Second by second: pictures shown, the longest wait for one, and how many were drawn before their time. */
+  course: [number, number, number][] = [];
   constructor(name: string, from: number) {
     this.name = name;
     this.from = from;
@@ -88,6 +91,7 @@ export class Segment {
       drawCalls: this.work.count ? Math.round(this.calls / this.work.count) : 0,
       saves: this.saves,
       longest: this.longest,
+      course: this.course,
     };
   }
 }
@@ -111,11 +115,12 @@ export class FrameStats {
   done: SegmentSummary[] = [];
   hidden: HiddenStretch[] = [];
   private visible = true;
-  private lastDrawn: { start: number; workMs: number; saved: boolean } | undefined;
+  private lastDrawn: { start: number; workMs: number; saved: boolean; pageMs?: number } | undefined;
   private lastSeen: number; // the time up to which visible time is counted
   private second = { from: 0, frames: 0, worst: 0 };
   private minute = { from: 0, calls: 0, gap: 0 };
   private lastHidden = 0;
+  private early = { workMs: 0, saved: false }; // the longest frame drawn ahead since the last one shown
 
   constructor(now: number, name = 'play') {
     this.segment = new Segment(name, now);
@@ -193,6 +198,15 @@ export class FrameStats {
     s.work.add(workMs);
     s.rest.add(workMs - (e.step?.ms ?? 0));
     if (!e.ahead) this.shown(e.start, false, workMs, e.saved);
+    else this.early = { workMs: Math.max(this.early.workMs, workMs), saved: this.early.saved || e.saved };
+  }
+
+  /** The display shows a picture drawn before its time; the page waited `pageMs` for a frame of its own. */
+  shownAhead(at: number, pageMs = 0): void {
+    // What held it up is what the game has done since the last one, not what it did for this one
+    if (this.lastDrawn) this.lastDrawn = { ...this.lastDrawn, ...this.early, pageMs };
+    this.early = { workMs: 0, saved: false };
+    this.shown(at, true);
   }
 
   spun(ms: number): void {
@@ -205,13 +219,20 @@ export class FrameStats {
     if (!this.visible || start < s.from) return;
     s.frames++;
     if (ahead) s.aheadShown++;
+    const second = s.course[Math.min(299, Math.floor((start - s.from) / 1000))] ??= [0, 0, 0];
+    second[0]++;
+    if (ahead) second[2]++;
     // An interval belongs to the frame that made the next one late
     const last = this.lastDrawn;
     if (last) {
       const intervalMs = start - last.start;
       s.interval.add(intervalMs);
+      second[1] = Math.max(second[1], Math.round(intervalMs));
       this.second.worst = Math.max(this.second.worst, intervalMs);
-      const r = { at: +(last.start - s.from).toFixed(0), workMs: +last.workMs.toFixed(1), intervalMs: +intervalMs.toFixed(1) };
+      const r = {
+        at: +(last.start - s.from).toFixed(0), workMs: +last.workMs.toFixed(1), intervalMs: +intervalMs.toFixed(1),
+        ...last.pageMs !== undefined && { pageMs: +last.pageMs.toFixed(1) },
+      };
       if (last.saved) s.saves.push(r);
       const shortest = s.longest[s.longest.length - 1];
       if (s.longest.length < LONGEST || intervalMs > shortest.intervalMs) {
