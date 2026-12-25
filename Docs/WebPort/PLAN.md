@@ -313,7 +313,7 @@ One small Pascal library, run in Node, Chrome, Firefox and Safari.
 
 ### T3. The simulation on WebAssembly
 
-**Status 2026-12-19: passed.** Criterion set by the owner: parity with the official PC build (on the reference device within 1.5 times the official build on the same game); script handling does not change. Replaying the PC's own hour of the heaviest fixture, the reference phone took 1.35 times as long per tick. Report: `trials/T3.md`.
+**Status 2026-12-19: passed.** Criterion set by the owner: parity with the official PC build (on the reference device within 1.5 times the official build on the same game); script handling does not change (since 2026-12-25 the browser version may run scripts by a faster route with the same results, `trials/heavy-scripts.md`). Replaying the PC's own hour of the heaviest fixture, the reference phone took 1.35 times as long per tick. Report: `trials/T3.md`.
 
 - **Method.** The same `HeadlessSim` source compiled for `wasm32-wasip1`, run in Node through our WASI layer, on 5 fixtures including the heaviest available late-game replay.
 - **Reference build.** On x86-64 Linux, Free Pascal's `Extended` is an 80-bit type; on WebAssembly it is 64-bit, as it is in 64-bit Delphi. Build the comparison baseline for a target where it is also 64-bit (cross-compile `HeadlessSim` for Win64 and run it under Wine, or for AArch64 under emulation). Keep the plain Linux build too: any difference between the two baselines marks code whose result depends on extended precision, which is an early read on T5.

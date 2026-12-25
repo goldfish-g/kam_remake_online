@@ -1,6 +1,8 @@
 # Heavy scripts: where a tick's time goes, and what can be done about it
 
-Work package P6.13, step 1 (2026-12-25): measuring and a proposal. **Nothing of the proposal is built.** It touches the owner's decision of 2026-12-19 in [T3.md](T3.md), so the owner decides first. One small fix that does not touch it is built (below).
+Work package P6.13 (2026-12-25): measuring, a proposal, and what came of it.
+
+**Decided by the owner on 2026-12-25: way A is built.** The browser version may run map scripts by a faster route, with the same results. This replaces the part of the decision of 2026-12-19 ([T3.md](T3.md)) that script handling does not change. No map script is changed, and the bar of 55 frames a second in the big battle on the phone stays. The direct calls and the short path go into the browser version only; the PC build keeps the interpreter as it is and so stays an independent reference.
 
 The owner's limits: the phone must reach 55 frames a second in the big battle too; the remedy belongs in the game and must work for any map; no map's script is changed and no map is treated specially; scripts give exactly the same results.
 
@@ -67,11 +69,9 @@ Those ticks now take 14 ms. The new function gave the same text as the old one f
 
 **Recommendation: A.** Then the short speed test on the phone. C only if that still falls short, B only for a map that needs it after both.
 
-**What it means for the decision of 2026-12-19.** The owner decided then that parity with the PC is enough and that the way scripts are handled does not change; T3 names cheaper calls and lighter interpreter frames as not pursued. A changes that decision: scripts do exactly the same, but the game runs them differently inside.
+**What it meant for the decision of 2026-12-19.** The owner had decided that parity with the PC is enough and that the way scripts are handled does not change; T3 named cheaper calls and lighter interpreter frames as not pursued. A changes that: scripts do exactly the same, but the game runs them differently inside. The owner agreed (above).
 
 ## How it would be checked
-
-The direct calls and the short path would go into the browser build only. The native build keeps today's interpreter and so stays an independent reference.
 
 1. All 411 scripted missions of the public maps repository, 6,000 ticks each, native against WebAssembly (`tools/corpus.sh`).
 2. The six fixtures for a full hour, and the replay of the official PC game of T5.

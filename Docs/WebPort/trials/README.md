@@ -13,7 +13,7 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T6 GL compatibility layer, native | **Passed** 2026-12-20: drawn through the layer on OpenGL 3.3 core, every one of the twelve scenes matches the legacy OpenGL 1.x renderer in at least 99.98 per cent of its pixels (two identical to the pixel); heaviest scene 252 draw calls and 1.5 ms of layer time per frame | [T6.md](T6.md) |
 | T7 Browser vertical slice | Started 2026-12-24, measured to 2026-12-25: hidden tab, keys, sound, storage, on-demand files, load time and memory passed in Chromium and Firefox. Open: the frame rate on the owner's PC and phone, and the play-through by hand | [T7.md](T7.md) |
 | T8 Multiplayer through the relay | Not started | |
-| Heavy scripts (P6.13) | Measured 2026-12-25, with a proposal that waits for the owner: a trial build cut the tick of the big battle from 16.8 to 6.4 ms on the build host, with the same results | [heavy-scripts.md](heavy-scripts.md) |
+| Heavy scripts (P6.13) | Measured 2026-12-25, with a proposal the owner accepted the same day: a trial build cut the tick of the big battle from 16.8 to 6.4 ms on the build host, with the same results | [heavy-scripts.md](heavy-scripts.md) |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 
