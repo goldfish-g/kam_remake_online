@@ -12,7 +12,7 @@ import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
-import { NextStep, Slots } from './ahead.ts';
+import { Need, NextStep, Slots } from './ahead.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
 import type { LaterPacks } from './later.ts';
 import type { ManifestPack } from '../tools/pack.ts';
@@ -28,6 +28,7 @@ interface GameExports {
   kmr_init(width: number, height: number): void;
   kmr_frame(nowMs: number, visible: number): void;
   kmr_frame_ahead(slotMs: number, nowMs: number): void;
+  kmr_shown(slotMs: number): void;
   kmr_resize(width: number, height: number): void;
   kmr_focus(active: number): void;
   kmr_shutdown(): void;
@@ -319,7 +320,7 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     },
     sys_step_end: (ticks: number) => {
       let now = performance.now();
-      while (now < stepFrom + slowest) now = performance.now();
+      while (ticks > 0 && now < stepFrom + slowest) now = performance.now();
       step = { ms: now - stepFrom, ticks };
       nextStep.end(now);
       if (wakeMs > 0) wake(now);
@@ -366,34 +367,41 @@ function withText<T>(value: string, call: (ptr: number, len: number) => T): T {
   return result;
 }
 
-// The game's frame. One drawn ahead goes to the page, which shows it when its time has come
-function playFrame(now: number): void {
+// The game's frame. One drawn ahead goes to the page, which shows it when its time has come; `cover`
+// is the last one, which stays on the game's own canvas
+function playFrame(now: number, cover = false): void {
   presented = false;
   step = undefined;
-  if (!ahead || !visible) {
-    game!.kmr_frame(now, visible ? 1 : 0);
+  const start = performance.now();
+  if (!visible) {
+    game!.kmr_frame(now, 0);
     return;
   }
-  const start = performance.now();
-  game!.kmr_frame_ahead(now, start);
-  if (presented) {
+  if (ahead) game!.kmr_frame_ahead(now, start);
+  else game!.kmr_frame(now, 1);
+  if (presented && backend!.dry) backend!.mark(++pictureNumber);
+  if (presented && ahead && !cover) {
     const image = canvas!.transferToImageBitmap();
     post('picture', { image, at: performance.timeOrigin + now }, [image]);
   }
-  ahead.drew(performance.now() - start - ((step as { ms: number } | undefined)?.ms ?? 0));
+  const stepMs = (step as { ms: number } | undefined)?.ms;
+  const drawMs = performance.now() - start - (stepMs ?? 0);
+  ahead?.drew(drawMs);
+  need.played(now, drawMs, stepMs, presented);
 }
+let pictureNumber = 0; // for the checks: with ?bench=dry a picture is a number (gl.ts)
 
 // The same with its counters: when it began and ended, whether it drew, what it drew with, and
 // whether it wrote a saved game
-function countedFrame(s: FrameStats, now: number): void {
+function countedFrame(s: FrameStats, now: number, cover: boolean): void {
   const calls = backend!.calls;
   const changes = files!.changes.size;
   const start = performance.now();
-  playFrame(now);
+  playFrame(now, cover);
   const end = performance.now();
   // Paths changed are listed until they are written back, seconds later (persist.ts)
   const saved = files!.changes.size > changes && [...files!.changes.keys()].some((k) => k.endsWith('.sav'));
-  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved, step, ahead: !!ahead && visible });
+  s.frame({ start, end, drawn: presented, calls: backend!.calls - calls, saved, step, ahead: !!ahead && visible && !cover });
   if (end - statsSent >= 1000) sendStats(end);
 }
 
@@ -410,16 +418,17 @@ function sendStats(now: number): void {
 
 // One frame, then the next is scheduled: an animation frame while visible (where the worker has
 // them), otherwise a 20 ms timer (DESIGN.md 4)
-function frame(now: number): void {
+function frame(now: number, cover = false): void {
   scheduled = false;
   if (!running || !game) return;
-  if (stats) countedFrame(stats, now);
-  else playFrame(now);
+  if (!ahead && visible && now < resumeAt) return schedule(); // the canvas has a later picture
+  if (stats) countedFrame(stats, now, cover);
+  else playFrame(now, cover);
   if (running && game.kmr_running() === 0) {
     stop('the game has quit');
     return;
   }
-  schedule();
+  if (!cover) schedule();
 }
 
 // A hidden page may never deliver an animation frame already asked for, so a change of visibility
@@ -430,25 +439,66 @@ function schedule(again = false): void {
   const mine = ++token;
   scheduled = !ahead || !visible;
   if (!scheduled) return; // the page says when a picture is wanted
-  const run = (t: number) => { if (mine === token) frame(t); };
+  const run = (t: number) => {
+    if (mine !== token) return;
+    frame(t);
+    if (!ahead && visible && asked === 0 && running && wanted() > 0) beginAhead(wanted());
+  };
   const raf = (self as any).requestAnimationFrame as ((cb: (t: number) => void) => number) | undefined;
   if (visible && raf) raf(run);
   else setTimeout(() => run(performance.now()), 20);
 }
 
-// Pictures drawn before their time (ahead.ts): as many as are wanted, one a task, so that input comes
-// in between. The page asks again whenever it has shown one
+// Pictures drawn before their time (ahead.ts), two besides the next one, where the game's steps are
+// too long for a picture (`need`): as many as are wanted, one a task, so that input comes in between.
+// The page asks again whenever it has shown one.
+//
+// The change is not to be seen. The game draws on its own canvas until the page is ready to show
+// pictures over it; and in the end it draws the first picture that is not in the page's hands on its
+// own canvas, which the page uncovers when that one is due.
+const SPARE = 2;
+// Not in Firefox: it hands over 25 pictures a second where others manage 60, and without this shows
+// 59 with steps as long as a phone's (Docs/WebPort/trials/T7.md f)
+const CAN = !/firefox/i.test(navigator.userAgent);
+const need = new Need();
 let ahead: Slots | undefined;
+let asked = 0; // the pictures wanted, while the page gets ready
+let fixed: number | undefined; // for the speed test and the checks: always so many
+let unwanted = 0; // pictures drawn since they were no longer wanted
+let resumeAt = 0;
 let filling = false;
 const more = new MessageChannel();
 more.port1.onmessage = () => {
   filling = false;
   if (!ahead || !visible || !running) return;
+  const keep = wanted() === ahead.spare;
+  if (keep) unwanted = 0;
+  // It ends best when enough are ready. A slow device never gets there
+  else if (++unwanted > 20) return endAhead();
   const slot = ahead.next(performance.now());
-  if (slot === undefined) return;
+  if (slot === undefined) {
+    if (!keep) endAhead();
+    return;
+  }
   frame(slot);
   fill();
 };
+function wanted(): number {
+  const auto = need.judge(performance.now()) && CAN ? SPARE : 0;
+  return fixed ?? auto;
+}
+function beginAhead(spare: number): void {
+  asked = spare;
+  post('ahead', { on: true });
+}
+function endAhead(): void {
+  unwanted = 0;
+  resumeAt = ahead!.after;
+  frame(resumeAt, true);
+  ahead = undefined;
+  post('ahead', { on: false, at: performance.timeOrigin + resumeAt });
+  schedule(true);
+}
 function fill(): void {
   if (!filling) more.port2.postMessage(0);
   filling = true;
@@ -703,6 +753,7 @@ self.onmessage = (ev: MessageEvent) => {
       case 'visibility':
         visible = m.visible;
         stats?.setVisible(visible, performance.now());
+        need.forget(performance.now());
         // A hidden page may be closed or discarded without another word
         if (!visible) {
           saveSettings(true);
@@ -732,15 +783,28 @@ self.onmessage = (ev: MessageEvent) => {
       case 'wake':
         wakeMs = m.ms;
         break;
-      // Pictures ahead: how many, and what the page has just shown
-      case 'ahead':
-        ahead = m.spare > 0 ? new Slots(m.spare) : undefined;
-        schedule(true);
+      case 'slow':
+        slowest = m.ms;
         break;
+      // Pictures ahead: always so many, or (undefined) as the game needs them
+      case 'ahead':
+        fixed = m.spare;
+        break;
+      // What the page has just shown. The first time it only says that it is ready
       case 'slot':
-        if (!ahead) break;
+        if (!running) break;
+        if (!ahead) {
+          if (asked === 0) break;
+          ahead = new Slots(asked);
+          asked = 0;
+          schedule(true);
+        }
         ahead.shown(m.at - performance.timeOrigin, m.period);
-        if (m.shown) stats?.shown(m.at - performance.timeOrigin);
+        if (m.shown !== undefined) {
+          game!.kmr_shown(m.shown - performance.timeOrigin);
+          need.shown();
+          stats?.shown(m.at - performance.timeOrigin, true);
+        }
         fill();
         break;
       case 'segment':

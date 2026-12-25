@@ -33,6 +33,20 @@ type
 
     fOnPositionSet: TPointFEvent;
 
+    {$IFDEF KMR_WEB}
+    // Pictures drawn before their time (KM_WebApp.kmr_frame_ahead): the views of the last ones, and the
+    // one the player sees
+    fDrawn: array [0..7] of record
+      At: Double;
+      Position: TKMPointF;
+      Zoom: Single;
+    end;
+    fDrawnLast: Integer;
+    fSeen: Integer; // -1: the view as it is
+    function GetSeenPosition: TKMPointF;
+    function GetSeenZoom: Single;
+    {$ENDIF}
+
     function GetPosition: TKMPointF;
     procedure SetPosition(const Value: TKMPointF);
     procedure SetZoom(aZoom: Single);
@@ -53,6 +67,14 @@ type
     property Zoom: Single read fZoom write SetZoom;
 
     property TopPad: Single read GetTopPad;
+
+    {$IFDEF KMR_WEB}
+    procedure DrawnFor(aSlotMs: Double);
+    procedure SeenFrom(aSlotMs: Double);
+    procedure SeenAsItIs;
+    property SeenPosition: TKMPointF read GetSeenPosition;
+    property SeenZoom: Single read GetSeenZoom;
+    {$ENDIF}
 
     procedure ResetZoom;
     procedure Resize(NewWidth, NewHeight: Integer);
@@ -102,6 +124,9 @@ begin
   CinematicReset;
 
   fZoom := 1;
+  {$IFDEF KMR_WEB}
+  fSeen := -1;
+  {$ENDIF}
   ReleaseScrollKeys;
 
   if Assigned(fOnPositionSet) then
@@ -181,6 +206,54 @@ begin
   Result.X := EnsureRange(fPosition.X, 1, fMapX);
   Result.Y := EnsureRange(fPosition.Y, 1, fMapY);
 end;
+
+
+{$IFDEF KMR_WEB}
+procedure TKMViewport.DrawnFor(aSlotMs: Double);
+begin
+  fDrawnLast := (fDrawnLast + 1) mod Length(fDrawn);
+  // The one the player sees has been shown long enough to be written over: the pointer is on a newer one
+  if fDrawnLast = fSeen then
+    fSeen := -1;
+  fDrawn[fDrawnLast].At := aSlotMs;
+  fDrawn[fDrawnLast].Position := Position;
+  fDrawn[fDrawnLast].Zoom := Zoom;
+end;
+
+
+procedure TKMViewport.SeenFrom(aSlotMs: Double);
+var
+  I: Integer;
+begin
+  for I := 0 to High(fDrawn) do
+    if (fDrawn[I].Zoom > 0) and (Abs(fDrawn[I].At - aSlotMs) < 1) then
+      fSeen := I;
+end;
+
+
+procedure TKMViewport.SeenAsItIs;
+begin
+  fSeen := -1;
+end;
+
+
+function TKMViewport.GetSeenPosition: TKMPointF;
+begin
+  if fSeen = -1 then
+    Result := Position
+  else
+    Result := fDrawn[fSeen].Position;
+end;
+
+
+function TKMViewport.GetSeenZoom: Single;
+begin
+  if fSeen = -1 then
+    Result := Zoom
+  else
+    Result := fDrawn[fSeen].Zoom;
+end;
+{$ENDIF}
 
 
 function TKMViewport.GetToolbarWidth: Integer;

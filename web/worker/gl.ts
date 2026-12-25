@@ -43,6 +43,16 @@ export class GLBackend {
   calls = 0;
   /** Draw calls are counted but not made: a speed test of the game's own work, without a graphics card */
   dry = false;
+  /** With `dry`: the whole picture in one colour, which is a number, so that a check can tell each. */
+  mark(n: number): void {
+    const gl = this.gl;
+    const was = gl.getParameter(gl.COLOR_CLEAR_VALUE), scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor((n & 255) / 255, ((n >> 8) & 255) / 255, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearColor(was[0], was[1], was[2], was[3]);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+  }
   /** What the textures take, at four bytes a pixel */
   textureBytes = 0;
   private textureSizes = new Map<number, number>();

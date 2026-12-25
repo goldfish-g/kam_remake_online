@@ -376,7 +376,7 @@ const BENCH = ADDRESS.has('bench') ? new Set((ADDRESS.get('bench') || 'button').
 let report: StatsReport | undefined;
 async function count(): Promise<void> {
   if (!BENCH && !ADDRESS.has('stats')) return;
-  Object.assign(globalThis, { kmrWorker: worker, kmrPictures: pictures }); // for the checks in tests/web/t7
+  Object.assign(globalThis, { kmrWorker: worker }); // for the checks in tests/web/t7
   const { StatsReport } = await import('./stats.ts');
   report = new StatsReport(BENCH ? 'bench' : 'stats', () => {
     const ctx = audio.ctx as AudioContext | undefined;
@@ -387,7 +387,7 @@ async function bench(): Promise<void> {
   if (!BENCH || !report) return;
   const { runBench } = await import('./bench.ts');
   await runBench({
-    worker, send, report, options: BENCH, begin: playerInput, ahead: (spare) => pictures.ahead(spare),
+    worker, send, report, options: BENCH, begin: playerInput,
     size(fixed) {
       fixedSize = fixed;
       return resized();
@@ -441,6 +441,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'status': status.textContent = m.text; break;
     case 'later': coming.textContent = m.percent < 100 ? `Downloading: ${m.percent}%` : ''; break;
     case 'waiting': showWaiting(m.name, m.size); break;
+    case 'ahead': if (m.on) pictures.begin(); else pictures.end(m.at); break;
     case 'picture': pictures.take(m); break;
     case 'started':
       started = true;

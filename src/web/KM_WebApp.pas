@@ -31,6 +31,9 @@ procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
 // now. For the whole frame the game's clock (TimeGet) stands at that moment, so what moves is where it
 // will be, and a step that is due by then is played
 procedure kmr_frame_ahead(aSlotMs, aNowMs: Double);
+// The display has the picture drawn for aSlotMs. The view may have moved on in those drawn since, and
+// the pointer means a place in the picture the player sees
+procedure kmr_shown(aSlotMs: Double);
 procedure kmr_resize(aWidth, aHeight: Integer);
 procedure kmr_focus(aActive: LongBool);
 procedure kmr_shutdown;
@@ -82,7 +85,8 @@ implementation
 uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
-  KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_GameAppSettings, KM_SceneHarness;
+  KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_GameAppSettings, KM_SceneHarness,
+  KM_Game, KM_Viewport;
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -297,11 +301,26 @@ begin
 end;
 
 
+// The view of the game being played, or nil
+function GameView: TKMViewport;
+begin
+  if gGameApp.Game <> nil then
+    Result := gGameApp.Game.ActiveInterface.Viewport
+  else
+    Result := nil;
+end;
+
+
 procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
 begin
   if not Ready then Exit;
   try
     gMain.Frame(aNowMs, aVisible);
+    if GameView <> nil then
+      if TimeGetFrozen then
+        GameView.DrawnFor(aNowMs)
+      else
+        GameView.SeenAsItIs;
     UpdateLeaveWarning;
   except
     on E: Exception do Crash(E);
@@ -332,6 +351,13 @@ begin
     TimeGetFrozen := False;
     TimeGetReached := TimeGetFrozenValue;
   end;
+end;
+
+
+procedure kmr_shown(aSlotMs: Double);
+begin
+  if Ready and (GameView <> nil) then
+    GameView.SeenFrom(aSlotMs);
 end;
 
 
@@ -539,6 +565,9 @@ begin
   if not Ready then Exit;
   try
     TrackPointer(aX, aY);
+    // It zooms around the pointer, from the view as it is
+    if GameView <> nil then
+      GameView.SeenAsItIs;
     handled := False;
     gGameApp.MouseWheel(ToShift(aShift), aSteps, aX, aY, handled);
   except

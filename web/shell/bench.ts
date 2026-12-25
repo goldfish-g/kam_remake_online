@@ -3,11 +3,12 @@
 // only presses the button. The saved game is on test sites alone (tools/web.sh bench), and what
 // the test writes is kept apart from the player's own saves (worker.ts, prepareBench).
 //
-// ?bench=short is a run of its own, about three minutes: the heavy game's town again and again, as it
-// is and in each way that might make it smooth on a phone. A phone lowers its processor's clock while
-// the game mostly waits, and then takes 28 ms for a step instead of 5: longer than a picture is shown.
-// Tried are pictures drawn two and three ahead (web/worker/ahead.ts), a processor kept busy for a
-// moment before each step, both together, and, to compare, kept busy all the time.
+// ?bench=short is a run of its own, about a minute: the heavy game's town, as players get it and with
+// no pictures drawn ahead (web/worker/ahead.ts). ?bench=ways takes three: each way that was tried to
+// make it smooth on a phone. A phone lowers its processor's clock while the game mostly waits, and then
+// takes 28 ms for a step instead of 5: longer than a picture is shown. Tried are pictures drawn two and
+// three ahead, a processor kept busy for a moment before each step, both together, and, to compare,
+// kept busy all the time.
 //
 // ?bench=auto starts without the button, quick measures for a shorter time, dry leaves the draw
 // calls out (the game's own work, without a graphics card), slow makes every step take 28 ms as on the
@@ -22,8 +23,7 @@ export interface BenchHost {
   send(event: unknown): void;
   /** The size the game draws at; undefined: the window's own. */
   size(fixed?: { width: number; height: number }): { width: number; height: number };
-  /** Pictures the game draws before their time, besides the next one. */
-  ahead(spare: number): void;
+
   report: StatsReport;
   options: Set<string>;
   /** Called on the button: sound and full screen need the player's input. */
@@ -32,17 +32,23 @@ export interface BenchHost {
 
 const FULL_HD = { width: 1920, height: 1080 };
 const TOWN = '125 91';
-// What ?bench=short measures: pictures ahead, milliseconds of waking before a step
-const TRIES: { name: string; text: string; seconds: number; ahead?: number; wake?: number; busy?: boolean }[] = [
-  { name: 'town', text: 'As it is', seconds: 18 },
+// What ?bench=short and ?bench=ways measure: pictures ahead (undefined: as the game needs them),
+// milliseconds of waking before a step
+interface Try { name: string; text: string; seconds: number; ahead?: number; wake?: number; busy?: boolean }
+const SHORT: Try[] = [
+  { name: 'town', text: 'As you play it', seconds: 25 },
+  { name: 'town-plain', text: 'Without drawing ahead', seconds: 20, ahead: 0 },
+];
+const WAYS: Try[] = [
+  { name: 'town-plain', text: 'Without drawing ahead', seconds: 18, ahead: 0 },
   { name: 'town-ahead-2', text: 'Two pictures ahead', seconds: 18, ahead: 2 },
-  { name: 'town-wake-20', text: 'Woken shortly before', seconds: 16, wake: 20 },
+  { name: 'town-wake-20', text: 'Woken shortly before', seconds: 16, ahead: 0, wake: 20 },
   { name: 'town-ahead-3', text: 'Three pictures ahead', seconds: 16, ahead: 3 },
-  { name: 'town-wake-40', text: 'Woken long before', seconds: 16, wake: 40 },
+  { name: 'town-wake-40', text: 'Woken long before', seconds: 16, ahead: 0, wake: 40 },
   { name: 'town-ahead-2-wake-20', text: 'Two ahead and woken', seconds: 16, ahead: 2, wake: 20 },
-  { name: 'town-busy', text: 'Kept busy', seconds: 15, busy: true },
+  { name: 'town-busy', text: 'Kept busy', seconds: 15, ahead: 0, busy: true },
   // The phone is warm by now
-  { name: 'town-again', text: 'As it is, again', seconds: 16 },
+  { name: 'town-again', text: 'Without drawing ahead, again', seconds: 16, ahead: 0 },
 ];
 const KEY = { left: 37, up: 38, right: 39, down: 40, speed3: 117 };
 
@@ -99,10 +105,10 @@ export async function runBench(host: BenchHost): Promise<void> {
     host.send({ kind: 'keyUp', vk: key, shift: 0 });
   };
 
-  const short = options.has('short');
+  const tries = options.has('short') ? SHORT : options.has('ways') ? WAYS : undefined;
   if (!options.has('auto')) {
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
-    say(`Keep this page in front for three minutes, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
+    say(`Keep this page in front for ${tries === SHORT ? 'a minute' : 'three minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
     const button = document.createElement('button');
     button.textContent = 'Start';
     body.append(button);
@@ -119,15 +125,16 @@ export async function runBench(host: BenchHost): Promise<void> {
   const moveAround = async (ms: number) => {
     for (const key of [KEY.right, KEY.down, KEY.left, KEY.up]) await held(key, ms * pace);
   };
-  const shortRun = async (): Promise<number> => {
+  const triesRun = async (tries: Try[]): Promise<number> => {
     const loadMs = await scene('load "Speed test"');
     host.size(FULL_HD);
     await scene(`reveal; view ${TOWN}; zoom 1`);
-    for (const [i, t] of TRIES.entries()) {
-      host.ahead(t.ahead ?? 0);
+    for (const [i, t] of tries.entries()) {
+      worker.postMessage({ type: 'ahead', spare: t.ahead });
       worker.postMessage({ type: 'wake', ms: t.wake ?? 0 });
       worker.postMessage({ type: 'busy', on: !!t.busy });
-      await measure(t.name, `${i + 1} of ${TRIES.length}`, () => wait(t.seconds * 1000 * pace));
+      if (t.ahead === undefined) await wait(4000); // the game finds out by itself
+      await measure(t.name, `${i + 1} of ${tries.length}`, () => wait(t.seconds * 1000 * pace));
     }
     return loadMs;
   };
@@ -157,7 +164,7 @@ export async function runBench(host: BenchHost): Promise<void> {
   try {
     await wait(300);
     const own = host.size();
-    const loadMs = await (short ? shortRun() : fullRun());
+    const loadMs = await (tries ? triesRun(tries) : fullRun());
     if (loadMs === undefined) return; // hold
 
     report.extra = { bench: { options: [...options], loadMs, own, fullHD: FULL_HD, hidden, results } };
@@ -165,7 +172,7 @@ export async function runBench(host: BenchHost): Promise<void> {
     const named: Record<string, string> = {
       town: 'A town, close up', scrolling: 'Moving over the map', 'whole-map': 'As much of the map as fits',
       'own-size': `The size of this window (${own.width} x ${own.height})`, fast: 'Three times the speed',
-      ...(short ? Object.fromEntries(TRIES.map((t) => [t.name, t.text])) : {}),
+      ...Object.fromEntries((tries ?? []).map((t) => [t.name, t.text])),
     };
     document.body.append(box);
     const list = document.createElement('ul');

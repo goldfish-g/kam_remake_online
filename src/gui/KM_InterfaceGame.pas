@@ -670,8 +670,13 @@ end;
 
 function TKMUserInterfaceGame.CursorToMapCoord(X, Y: Integer): TKMPointF;
 begin
+  {$IFDEF KMR_WEB}
+  Result.X := fViewport.SeenPosition.X + (X-fViewport.ViewRect.Right/2-GetToolbarWidth/2)/CELL_SIZE_PX/fViewport.SeenZoom;
+  Result.Y := fViewport.SeenPosition.Y + (Y-fViewport.ViewRect.Bottom/2)/CELL_SIZE_PX/fViewport.SeenZoom;
+  {$ELSE}
   Result.X := fViewport.Position.X + (X-fViewport.ViewRect.Right/2-GetToolbarWidth/2)/CELL_SIZE_PX/fViewport.Zoom;
   Result.Y := fViewport.Position.Y + (Y-fViewport.ViewRect.Bottom/2)/CELL_SIZE_PX/fViewport.Zoom;
+  {$ENDIF}
   Result.Y := gTerrain.ConvertCursorToMapCoord(Result.X, Result.Y);
 end;
 

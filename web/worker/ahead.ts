@@ -26,6 +26,11 @@ export class Slots {
     this.period = period;
   }
 
+  /** The slot after the last picture drawn: the first one without a picture. */
+  get after(): number {
+    return this.last + this.period;
+  }
+
   /** When the picture to draw now will be shown; undefined: enough are ready. */
   next(now: number): number | undefined {
     if (this.shownAt === undefined) return undefined;
@@ -40,6 +45,97 @@ export class Slots {
 
   drew(ms: number): void {
     this.drawMs += (Math.min(ms, this.period) - this.drawMs) / 8;
+  }
+}
+
+/** What `Need` hears of one second. */
+interface Second {
+  from: number;
+  steps: number[]; // how long each took
+  draws: number[]; // what drawing took, without them
+  between: number[]; // from a picture without a step to the next one
+  shown: number; // pictures drawn ahead that the display has shown
+}
+
+const median = (v: number[]): number => v.sort((a, b) => a - b)[v.length >> 1] ?? 0;
+
+/**
+ * Whether pictures are to be drawn ahead: only where steps are so long that every one of them costs a
+ * picture, and the processor and the graphics card have time to spare. It is measured while the game
+ * runs, for each device and each moment of a game, so no map is named anywhere. Elsewhere the game
+ * draws each picture as it is shown, and the player's input is seen at once.
+ */
+export class Need {
+  on = false;
+  private second: Second;
+  private long = 0; // seconds in a row whose steps cost pictures
+  private quick = 0; // and those whose steps did not
+  private poor = 0; // and those in which drawing ahead showed fewer pictures than not to
+  private period = 1000 / 60;
+  private last: number | undefined; // the last picture, if no step held up the next
+  private notBefore = 0;
+  private pause = 30000;
+
+  constructor(now = 0) {
+    this.second = Need.fresh(now);
+  }
+
+  private static fresh(from: number): Second {
+    return { from, steps: [], draws: [], between: [], shown: 0 };
+  }
+
+  /** A frame of the game: when it began, its time without the step, the step's, and whether it drew. */
+  played(at: number, drawMs: number, stepMs: number | undefined, drew: boolean): void {
+    const s = this.second;
+    if (stepMs !== undefined) s.steps.push(stepMs);
+    if (drew) s.draws.push(drawMs);
+    if (drew && this.last !== undefined) s.between.push(at - this.last);
+    if (stepMs !== undefined) this.last = undefined;
+    else if (drew) this.last = at;
+  }
+
+  shown(): void {
+    this.second.shown++;
+  }
+
+  /** The page was hidden, or something else took the time: what was measured says nothing. */
+  forget(now: number): void {
+    this.second = Need.fresh(now);
+    this.last = undefined;
+  }
+
+  /** Whether to draw ahead from now on. */
+  judge(now: number): boolean {
+    const s = this.second;
+    const ms = now - s.from;
+    if (ms < 1000) return this.on;
+    this.forget(now);
+    if (ms > 1500) return this.on; // it stood still: a game was loaded or saved
+    const drawMs = median(s.draws);
+    if (!this.on && s.between.length > 0) this.period = median(s.between);
+    const period = Math.min(this.period, 1000 / 45);
+    const late = s.steps.filter((t) => t + drawMs > period - 1);
+    this.long = late.length >= 3 ? this.long + 1 : 0;
+    this.quick = late.length <= 1 ? this.quick + 1 : 0;
+
+    if (!this.on) {
+      // A display that shows fewer than 45 pictures when no step is in the way waits for the graphics
+      // card, which would have to draw even more
+      const work = s.steps.reduce((a, b) => a + b, 0) + drawMs * 1000 / period;
+      this.on = this.long >= 2 && this.period <= 1000 / 45 && work < 0.9 * ms && now >= this.notBefore;
+      this.poor = 0;
+      return this.on;
+    }
+    // What would be seen without: the pictures the steps leave out are missing
+    const lost = late.reduce((n, t) => n + Math.max(1, Math.floor((t + drawMs) / period)), 0);
+    this.poor = s.shown < ms / period - lost - 2 ? this.poor + 1 : 0;
+    if (this.poor >= 2) {
+      // It does not help here. Again later: a town grows, a phone cools down
+      this.notBefore = now + this.pause;
+      this.pause = Math.min(this.pause * 2, 600000);
+      this.on = false;
+    } else if (this.quick >= 5) this.on = false;
+    return this.on;
   }
 }
 

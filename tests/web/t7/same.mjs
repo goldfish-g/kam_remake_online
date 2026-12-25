@@ -37,13 +37,13 @@ for (const m of maps) {
   }), steps);
   const done = await scene(steps);
   if (ahead > 0) {
-    await page.evaluate((n) => kmrPictures.ahead(n), ahead);
+    await page.evaluate((spare) => kmrWorker.postMessage({ type: 'ahead', spare }), ahead);
     await scene('key 118');
     for (let i = 1; i <= 4; i++) {
       await sleep(12000);
       done.ok &&= (await scene(`save 9${i}`)).ok;
     }
-    await page.evaluate(() => kmrPictures.ahead(0));
+    await page.evaluate(() => kmrWorker.postMessage({ type: 'ahead', spare: 0 }));
   }
   // The saves are compressed, then written back (persist.ts)
   const wanted = 3 * (Math.floor(ticks / every) + (ahead > 0 ? 4 : 0));

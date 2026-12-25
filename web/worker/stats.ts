@@ -60,6 +60,7 @@ export class Segment {
   rest = new Histogram(); // and what is left, in every drawn frame: drawing and the interface
   ticks = 0;
   workedMs = 0; // in all frames
+  aheadShown = 0; // pictures drawn before their time, of `frames`
   spunMs = 0; // kept busy without work, to keep the processor from slowing down
   saves: { at: number; workMs: number; intervalMs: number }[] = [];
   /** The longest frames, for tracing: when, how long the game worked, and how long until the next one. */
@@ -82,6 +83,7 @@ export class Segment {
       rest: this.rest.summary(),
       // The share of the time this thread kept the processor busy, and what of it was no work
       busy: +(this.visibleMs > 0 ? (this.workedMs + this.spunMs) / this.visibleMs : 0).toFixed(3),
+      ahead: +(this.frames > 0 ? this.aheadShown / this.frames : 0).toFixed(3),
       spun: +(this.visibleMs > 0 ? this.spunMs / this.visibleMs : 0).toFixed(3),
       drawCalls: this.work.count ? Math.round(this.calls / this.work.count) : 0,
       saves: this.saves,
@@ -190,7 +192,7 @@ export class FrameStats {
     s.calls += e.calls;
     s.work.add(workMs);
     s.rest.add(workMs - (e.step?.ms ?? 0));
-    if (!e.ahead) this.shown(e.start, workMs, e.saved);
+    if (!e.ahead) this.shown(e.start, false, workMs, e.saved);
   }
 
   spun(ms: number): void {
@@ -198,10 +200,11 @@ export class FrameStats {
   }
 
   /** The player sees a new picture. */
-  shown(start: number, workMs = 0, saved = false): void {
+  shown(start: number, ahead = false, workMs = 0, saved = false): void {
     const s = this.segment;
     if (!this.visible || start < s.from) return;
     s.frames++;
+    if (ahead) s.aheadShown++;
     // An interval belongs to the frame that made the next one late
     const last = this.lastDrawn;
     if (last) {

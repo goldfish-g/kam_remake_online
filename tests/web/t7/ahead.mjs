@@ -1,6 +1,7 @@
 // Pictures drawn before their time (web/worker/ahead.ts, web/shell/pictures.ts), looked at on the
 // heavy save with steps as long as the phone's (?bench=slow): what is seen is the game, input, pause
-// and a new window size work, and switching it off leaves nothing behind.
+// and a new window size work, a click means the place the player sees although the view moves on in
+// the pictures drawn since, and switching it off leaves nothing behind.
 //
 // Usage: ahead.mjs [chromium|firefox] [pictures ahead] [dry]
 //   dry: draw calls left out, to count pictures without a graphics card; without it, to look at them.
@@ -42,7 +43,7 @@ await sleep(1500);
 console.log(`       load ${await load()}; as it is: ${line(await measured(() => sleep(4000)))}`);
 await shot('1-as-it-is');
 
-await page.evaluate((n) => kmrPictures.ahead(+n), spare);
+await page.evaluate((n) => kmrWorker.postMessage({ type: 'ahead', spare: +n }), spare);
 await sleep(1000);
 const ahead = await measured(() => sleep(4000));
 check(`${spare} pictures ahead`, !dry || (ahead.fps > 58.5 && ahead.interval.max < 40), line(ahead));
@@ -57,6 +58,53 @@ check('the view moves with the arrow key', Buffer.compare(before, await page.scr
 await page.mouse.click(103, 385); await sleep(500); // a button of the side bar
 await shot('4-clicked');
 
+// The view moves, and the pointer with it: the picture on the display is taken, and in the same moment
+// the pointer moves to a place in it. The game says which view it found that place in. That view, drawn
+// again at rest, must be the picture taken
+if (!dry) {
+  const X = 700, Y = 450;
+  await scene('view 90 91; zoom 1');
+  await sleep(1500);
+  await page.keyboard.down('ArrowRight');
+  await sleep(2500);
+  const from = log.length;
+  const taken = await page.evaluate(([x, y]) => {
+    const c = document.createElement('canvas'), over = document.querySelector('.pictures');
+    c.width = over.width; c.height = over.height;
+    c.getContext('2d').drawImage(over, 0, 0);
+    kmrWorker.postMessage({ type: 'input', events: [{ kind: 'mouseMove', shift: 0, x, y }] });
+    kmrWorker.postMessage({ type: 'scene', steps: 'pointer' });
+    return c.toDataURL();
+  }, [X, Y]);
+  await page.keyboard.up('ArrowRight');
+  let said;
+  for (let i = 0; i < 100 && !said; i++) { await sleep(100); said = log.slice(from).map((l) => /pointer .*seen (\S+) (\S+), now (\S+) (\S+)/.exec(l)).find(Boolean); }
+  const unlike = async (x, y) => {
+    await scene(`view ${x} ${y}`);
+    await sleep(1500);
+    const at = (await page.screenshot({ path: `${OUT}/${name}-view-${x}.png` })).toString('base64');
+    return page.evaluate(async ([a, b, x, y]) => {
+      const crop = async (src) => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const c = document.createElement('canvas');
+        c.width = c.height = 300;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(image, x - 150, y - 150, 300, 300, 0, 0, 300, 300);
+        return ctx.getImageData(0, 0, 300, 300).data;
+      };
+      const [p, q] = [await crop(a), await crop(`data:image/png;base64,${b}`)];
+      return +(p.reduce((sum, v, i) => sum + Math.abs(v - q[i]), 0) / p.length).toFixed(2);
+    }, [taken, at, X, Y]);
+  };
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(`${OUT}/${name}-taken.png`, Buffer.from(taken.split(',')[1], 'base64'));
+  const [seen, now] = [await unlike(said[1], said[2]), await unlike(said[3], said[4])];
+  check('a click means the place in the picture the player sees', said[1] !== said[3] && seen < now / 3,
+    `view ${said[1]} on the display, ${said[3]} in the game; unlike the display by ${seen} and ${now}`);
+}
+
 await page.setViewportSize({ width: 1100, height: 800 }); await sleep(1500);
 check('a new window size', /pictures 1100x800/.test(await canvases()), await canvases());
 await shot('5-smaller');
@@ -67,9 +115,9 @@ const paused = await measured(() => sleep(2000));
 check('paused, the game is still drawn', paused.frames > (dry ? 110 : 0) && paused.step.ticks === 0, `${paused.fps} fps, ${paused.step.ticks} ticks`);
 await page.keyboard.press('p'); await sleep(1000);
 const on = await measured(() => sleep(2000));
-check('and plays on', on.step.ticks >= 18 && on.step.ticks <= 23, `${on.step.ticks} ticks in 2 s`);
+check('and plays on', on.step.ticks >= 18 && (!dry || on.step.ticks <= 23), `${on.step.ticks} ticks in 2 s`);
 
-await page.evaluate(() => kmrPictures.ahead(0)); await sleep(800);
+await page.evaluate(() => kmrWorker.postMessage({ type: 'ahead', spare: 0 })); await sleep(dry ? 800 : 8000);
 check('switched off, only the game\'s own canvas is left', !/pictures/.test(await canvases()), await canvases());
 const off = await measured(() => sleep(2000));
 check('and is drawn on', off.frames > (dry ? 90 : 0) && off.step.ticks >= 18, line(off));

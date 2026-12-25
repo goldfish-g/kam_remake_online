@@ -32,6 +32,8 @@ unit KM_SceneHarness;
     click <x> <y> [right]                 click at this screen position, through kmr_mouse_*
     key <vk>                              press and release a key, through kmr_key_*
     idle <n>                              n rounds of UpdateState and UpdateStateIdle(100)
+    pointer                               write into the log where on the map the pointer is, and the
+                                          view it was found with
     mapimage <size>                       the shot is the game's whole-map image (SaveGameWholeMapToImage,
                                           drawn into a framebuffer object), at most size pixels
 
@@ -60,7 +62,7 @@ implementation
 uses
   SysUtils, Classes, TypInfo,
   KM_Defaults, KM_CommonTypes, KM_CommonUtils, KM_Points, KM_GameTypes, KM_MapTypes, KM_InterfaceTypes,
-  KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_WebThreads, KM_HandsCollection,
+  KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_Cursor, KM_HostAPI, KM_WebThreads, KM_HandsCollection,
   KM_HandSpectator, KM_MapEditor,
   {$IFDEF KMR_HOST_SDL}
   KM_Render, KM_IoGraphicUtils, KM_HostSDL,
@@ -407,6 +409,14 @@ begin
   begin
     kmr_key_down(IntArg(w, 1), 0, True);
     kmr_key_up(IntArg(w, 1), 0);
+  end
+  else
+  if cmd = 'pointer' then
+  begin
+    NeedGame(cmd);
+    with gGame.ActiveInterface.Viewport do
+      HostLog(0, Format('pointer %.3f %.3f, seen %.3f %.3f, now %.3f %.3f', [gCursor.Float.X, gCursor.Float.Y,
+        SeenPosition.X, SeenPosition.Y, Position.X, Position.Y]));
   end
   else
   if cmd = 'mapimage' then
