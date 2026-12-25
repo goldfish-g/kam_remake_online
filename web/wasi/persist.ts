@@ -87,10 +87,40 @@ export function collect(fs: MemFS): { put: StoredFile[]; remove: string[]; bytes
   return { put, remove, bytes };
 }
 
+// The longest wait before what could not be stored is tried again
+const AGAIN_MS = 30000;
+// So much goes into the store at once. Firefox may cut a long write short (web/worker/idb.ts)
+const BATCH_BYTES = 8 << 20;
+
+/** Cuts store operations into smaller ones. Files of one folder, as a saved game's, stay together;
+ *  what is to be removed goes last, when all the new files are there. */
+export function batches(put: StoredFile[], remove: string[]): { put: StoredFile[]; remove: string[] }[] {
+  const folders = new Map<string, StoredFile[]>();
+  for (const r of put) {
+    const folder = r.key.slice(0, r.key.lastIndexOf('/'));
+    folders.set(folder, [...folders.get(folder) ?? [], r]);
+  }
+  const all: { put: StoredFile[]; remove: string[] }[] = [];
+  let bytes = Infinity;
+  for (const files of folders.values()) {
+    const size = files.reduce((n, r) => n + (r.data?.length ?? 0), 0);
+    if (bytes + size > BATCH_BYTES) {
+      all.push({ put: [], remove: [] });
+      bytes = 0;
+    }
+    all[all.length - 1].put.push(...files);
+    bytes += size;
+  }
+  if (all.length === 0) all.push({ put: [], remove: [] });
+  all[all.length - 1].remove = remove;
+  return all;
+}
+
 /**
  * Writes changes back a while after the first one (DESIGN.md 6.3: shortly after a file is
  * written), and at once on flush: when the page is hidden, before it closes, after a crash.
- * Flushes run one after another, so the store sees changes in order.
+ * Flushes run one after another, so the store sees changes in order. What the store did not take
+ * counts as changed again, and is tried again later.
  */
 export class Persister {
   fs: MemFS;
@@ -100,6 +130,7 @@ export class Persister {
   fail: (error: unknown) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private last: Promise<void> = Promise.resolve();
+  private failures = 0; // in a row
   /** The keys of the files the store holds: what the player and the game have made or changed. */
   kept: Set<string>;
   /** Totals since start, for the counters overlay and tests. */
@@ -127,14 +158,26 @@ export class Persister {
     this.bytesWritten += bytes;
     for (const r of put) if (!r.whiteout) this.kept.add(r.key); else this.kept.delete(r.key);
     for (const k of remove) this.kept.delete(k);
+    const left = batches(put, remove);
     this.last = this.last
-      .then(() => this.store.apply(put, remove))
+      .then(async () => {
+        for (; left.length > 0; left.shift()) await this.store.apply(left[0].put, left[0].remove);
+        this.failures = 0;
+      })
       .then(() => {
         const names = [...put.map((r) => (r.whiteout ? `-${r.path}` : r.path)), ...remove.map((k) => `-${k}`)];
         const shown = names.slice(0, 8).join(', ') + (names.length > 8 ? `, and ${names.length - 8} more` : '');
         this.report(`kept ${put.length} file(s), ${(bytes / 1024).toFixed(0)} KB; removed ${remove.length}: ${shown}`);
       })
-      .catch((e) => this.fail(e));
+      .catch((e) => {
+        for (const b of left) {
+          for (const r of b.put) if (!this.fs.changes.has(r.key)) this.fs.changes.set(r.key, r.path);
+          for (const k of b.remove) if (!this.fs.changes.has(k)) this.fs.changes.set(k, k); // names are found in any case
+        }
+        this.failures++;
+        if (this.timer === undefined) this.timer = setTimeout(() => { this.flush(); }, Math.min(AGAIN_MS, this.delayMs * 2 ** this.failures));
+        this.fail(e);
+      });
     return this.last;
   }
 }

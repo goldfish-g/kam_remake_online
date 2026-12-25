@@ -4,7 +4,8 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { Wasi } from '../../web/wasi/wasi.ts';
-import { MemoryStore, Persister, collect, restore, LOGS_KEPT } from '../../web/wasi/persist.ts';
+import { MemoryStore, Persister, batches, collect, restore, LOGS_KEPT } from '../../web/wasi/persist.ts';
+import { whole } from '../../web/worker/idb.ts';
 import type { StoredFile } from '../../web/wasi/persist.ts';
 
 const O_CREAT = 1, O_TRUNC = 8;
@@ -180,4 +181,54 @@ test('changes are written back once, two seconds after the first', async () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+test('a big write-back goes in parts, a saved game never in two, removals last', () => {
+  const file = (key: string, mb: number) => ({ key, path: key, data: new Uint8Array(mb << 20) });
+  const put = [file('/kmr/saves/a/a.sav', 3), file('/kmr/saves/b/b.sav', 6), file('/kmr/saves/a/a.bas', 2), file('/kmr/saves/b/b.bas', 9), file('/kmr/x', 1)];
+  const parts = batches(put, ['/kmr/saves/c/c.sav']);
+  assert.deepEqual(parts.map((p) => p.put.map((r) => r.key)), [
+    ['/kmr/saves/a/a.sav', '/kmr/saves/a/a.bas'], ['/kmr/saves/b/b.sav', '/kmr/saves/b/b.bas'], ['/kmr/x']]);
+  assert.deepEqual(parts.map((p) => p.remove.length), [0, 0, 1]);
+  assert.deepEqual(batches([], ['/kmr/y']), [{ put: [], remove: ['/kmr/y'] }]);
+});
+
+test('what the browser did not store is tried again, as it is by then', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const store = new MemoryStore();
+    const apply = store.apply.bind(store);
+    let refuse = 2;
+    store.apply = async (put, remove) => { if (put.some((r) => r.key.includes('/b/')) && refuse-- > 0) throw new Error('no'); return apply(put, remove); };
+    const { fs, writeFile, unlink } = setup();
+    for (const d of ['a', 'b']) fs.writeFile(`/kmr/Saves/${d}/${d}.old`, new Uint8Array(1));
+    fs.changes.clear();
+    const failed: string[] = [];
+    const persister = new Persister(fs, store, { fail: (e) => failed.push(String(e)) });
+    fs.writeFile('/kmr/Saves/a/a.sav', new Uint8Array(9 << 20));
+    fs.mark(fs.resolve(fs.root, '/kmr/Saves/a/a.sav')!);
+    writeFile('kmr/Saves/b/b.sav', 'first');
+    unlink('kmr/Maps/tsk01/tsk01.dat');
+    await persister.flush();
+    assert.deepEqual([...store.records.keys()], ['/kmr/saves/a/a.sav']); // the first part is there
+    writeFile('kmr/Saves/b/b.sav', 'second');
+    mock.timers.tick(4000);
+    await persister.flush(); // under way: refused once more
+    assert.equal(failed.length, 2);
+    mock.timers.tick(8000);
+    await persister.flush();
+    assert.equal(str(store.records.get('/kmr/saves/b/b.sav')?.data), 'second');
+    assert.equal(store.records.get('/kmr/maps/tsk01/tsk01.dat')?.whiteout, true);
+    assert.equal(fs.changes.size, 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a transaction the browser cut short is done again, another failure is not', async () => {
+  const cut = () => Object.assign(new Error('not active'), { name: 'TransactionInactiveError' });
+  let tries = 0;
+  assert.equal(await whole(async () => { if (++tries < 4) throw cut(); return tries; }), 4);
+  await assert.rejects(whole(async () => { tries++; throw new Error('full'); }), /full/);
+  assert.equal(tries, 5);
 });

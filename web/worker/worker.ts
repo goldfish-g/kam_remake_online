@@ -136,7 +136,7 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
     report: (t) => console.log(`[files] ${t}`),
     fail: (e) => {
       console.error(`[files] ${describe(e)}`);
-      if (!warned) post('notice', { kind: 1, text: `The browser did not keep the latest saved files: ${e instanceof Error ? e.message : e}` });
+      if (!warned) post('notice', { kind: 1, text: `The browser could not store your saved games: ${e instanceof Error ? e.message : e}` });
       warned = true;
     },
   });

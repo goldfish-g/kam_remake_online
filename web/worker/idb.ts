@@ -4,6 +4,22 @@
 import type { FileStore, StoredFile } from '../wasi/persist.ts';
 import type { AssetCache } from './assets.ts';
 
+/**
+ * Does something with the store in a transaction of its own, and does it again if the browser has cut
+ * that short. Firefox, on a busy machine, now and then ends a worker's transaction while the thread is
+ * still adding to it: a write of 72 files after 110 to 180 ms (2026-12-25). Adding one more then
+ * throws, and what came before is stored. Doing it again puts the same files under the same names.
+ */
+export async function whole<T>(work: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await work();
+    } catch (e) {
+      if (tries >= 20 || (e as Error | undefined)?.name !== 'TransactionInactiveError') throw e;
+    }
+  }
+}
+
 export async function openAssetCache(name = 'kmr-assets'): Promise<AssetCache> {
   const open = indexedDB.open(name, 1);
   open.onupgradeneeded = () => {
@@ -23,23 +39,26 @@ export async function openAssetCache(name = 'kmr-assets'): Promise<AssetCache> {
     });
   return {
     // Blobs keep large files out of memory until they are read
-    get: async (sha) => (await done(store('readonly').get(sha))) as Blob | undefined,
-    many: async (shas) => {
+    get: (sha) => whole(async () => (await done(store('readonly').get(sha))) as Blob | undefined),
+    many: (shas) => whole(async () => {
       const s = store('readonly');
       const found = await Promise.all(shas.map((sha) => done(s.get(sha)) as Promise<Blob | undefined>));
       return new Map(found.flatMap((blob, i) => (blob ? [[shas[i], blob] as const] : [])));
-    },
+    }),
     put: (sha, data) => {
-      const s = store('readwrite');
-      s.put(data instanceof Blob ? data : new Blob([data as Uint8Array<ArrayBuffer>]), sha);
-      return finished(s.transaction);
+      const blob = data instanceof Blob ? data : new Blob([data as Uint8Array<ArrayBuffer>]);
+      return whole(async () => {
+        const s = store('readwrite');
+        s.put(blob, sha);
+        await finished(s.transaction);
+      });
     },
-    keys: async () => (await done(store('readonly').getAllKeys())) as string[],
-    remove: (shas) => {
+    keys: () => whole(async () => (await done(store('readonly').getAllKeys())) as string[]),
+    remove: (shas) => whole(async () => {
       const s = store('readwrite');
       for (const sha of shas) s.delete(sha);
-      return finished(s.transaction);
-    },
+      await finished(s.transaction);
+    }),
   };
 }
 
@@ -63,14 +82,11 @@ export async function openStore(name = 'kmr-fs'): Promise<FileStore> {
     open.onerror = () => reject(open.error);
     open.onblocked = () => reject(new Error('the saved files are held by another tab of the game'));
   });
-  {
-    const tx = db.transaction('meta', 'readwrite');
-    tx.objectStore('meta').put(FORMAT, 'format');
-  }
+  await whole(async () => { db.transaction('meta', 'readwrite').objectStore('meta').put(FORMAT, 'format'); });
   return {
-    all: () => done(db.transaction('files', 'readonly').objectStore('files').getAll() as IDBRequest<StoredFile[]>),
+    all: () => whole(() => done(db.transaction('files', 'readonly').objectStore('files').getAll() as IDBRequest<StoredFile[]>)),
     apply: (put, remove) =>
-      new Promise<void>((resolve, reject) => {
+      whole(() => new Promise<void>((resolve, reject) => {
         const tx = db.transaction('files', 'readwrite');
         const files = tx.objectStore('files');
         for (const r of put) files.put(r);
@@ -78,6 +94,6 @@ export async function openStore(name = 'kmr-fs'): Promise<FileStore> {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error ?? new Error('the browser refused to store the files'));
-      }),
+      })),
   };
 }
