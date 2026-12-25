@@ -3,6 +3,9 @@
 // only presses the button. The saved game is on test sites alone (tools/web.sh bench), and what
 // the test writes is kept apart from the player's own saves (worker.ts, prepareBench).
 //
+// Its first part is the game's first seconds, when a player who has never been here is still getting
+// the sounds of the battle; the others wait until everything is there.
+//
 // ?bench=short is a run of its own, about a minute: the heavy game's town, as players get it and with
 // no pictures drawn ahead (web/worker/ahead.ts). ?bench=ways takes three: each way that was tried to
 // make it smooth on a phone. A phone lowers its processor's clock while the game mostly waits, and then
@@ -16,6 +19,8 @@
 // commas.
 import type { SegmentSummary } from '../worker/stats.ts';
 import type { StatsReport } from './stats.ts';
+import { SoundProbes } from './meter.ts';
+import type { SoundMeter, SoundSummary } from './meter.ts';
 
 export interface BenchHost {
   worker: Worker;
@@ -25,6 +30,7 @@ export interface BenchHost {
   size(fixed?: { width: number; height: number }): { width: number; height: number };
 
   report: StatsReport;
+  meter: SoundMeter;
   options: Set<string>;
   /** Called on the button: sound and full screen need the player's input. */
   begin(): void;
@@ -51,6 +57,13 @@ const WAYS: Try[] = [
   { name: 'town-again', text: 'Without drawing ahead, again', seconds: 16, ahead: 0 },
 ];
 const KEY = { left: 37, up: 38, right: 39, down: 40, speed3: 117 };
+// Ways to set up the sound, played side by side with the game's own (web/shell/audio.ts): the least
+// delay, at the game's rate and at the device's
+const PROBES: Record<string, AudioContextOptions> = {
+  least: { latencyHint: 'interactive', sampleRate: 44100 },
+  leastOwnRate: { latencyHint: 'interactive' },
+  more: { latencyHint: 0.05, sampleRate: 44100 },
+};
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -84,7 +97,7 @@ export async function runBench(host: BenchHost): Promise<void> {
     if (!r.ok) throw new Error(`the game could not run: ${steps}`);
     return r.ms;
   };
-  const results: SegmentSummary[] = [];
+  const results: (SegmentSummary & { sound?: SoundSummary; probes?: Record<string, unknown> })[] = [];
   const segment = (name: string) => answer<{ summary: SegmentSummary }>('segmentDone', { type: 'segment', name });
   let hidden = document.hidden;
   document.addEventListener('visibilitychange', () => { hidden ||= document.hidden; });
@@ -92,12 +105,16 @@ export async function runBench(host: BenchHost): Promise<void> {
   const progress = document.createElement('div');
   progress.className = 'notice bench-progress';
   // Measures while `during` runs; what came before is in no result
-  const measure = async (name: string, text: string, during: () => Promise<unknown>) => {
+  const measure = async (name: string, text: string, during: () => Promise<unknown>, settle = 1500, sounds?: Record<string, AudioContextOptions>) => {
     progress.textContent = `Speed test: ${text}`;
-    await wait(1500 * pace); // the first frames of a new view load pictures
+    const probes = new SoundProbes();
+    if (sounds) await probes.start(sounds);
+    await wait(settle * pace); // the first frames of a new view load pictures
     await segment(name);
+    host.meter.take();
     await during();
-    results.push((await segment('between')).summary);
+    const sound = host.meter.take();
+    results.push({ ...(await segment('between')).summary, sound, ...sounds && { probes: probes.stop() } });
   };
   const held = async (key: number, ms: number) => {
     host.send({ kind: 'keyDown', vk: key, shift: 0, isFirst: true });
@@ -108,7 +125,7 @@ export async function runBench(host: BenchHost): Promise<void> {
   const tries = options.has('short') ? SHORT : options.has('ways') ? WAYS : undefined;
   if (!options.has('auto')) {
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
-    say(`Keep this page in front for ${tries === SHORT ? 'a minute' : 'three minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
+    say(`Keep this page in front for ${tries === SHORT ? 'a minute' : tries ? 'three minutes' : 'two minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
     const button = document.createElement('button');
     button.textContent = 'Start';
     body.append(button);
@@ -147,17 +164,20 @@ export async function runBench(host: BenchHost): Promise<void> {
       host.size();
       return undefined;
     }
-    await measure('town', 'a town, close up', () => wait(20000 * pace));
-    await measure('scrolling', 'moving over the map', () => moveAround(5000));
+    await measure('start', 'the first seconds', () => Promise.all([
+      wait(8000 * pace), Promise.race([answer('allHere', { type: 'allHere' }), wait(20000)]),
+    ]), 0);
+    await measure('town', 'a town, close up', () => wait(15000 * pace));
+    await measure('scrolling', 'moving over the map', () => moveAround(3000));
     await scene(`view ${TOWN}; zoom 0.1`);
-    await measure('whole-map', 'as much of the map as fits', () => wait(20000 * pace));
+    await measure('whole-map', 'as much of the map as fits', () => wait(12000 * pace));
     host.size();
     await scene(`view ${TOWN}; zoom 1`);
-    await measure('own-size', 'the size of this window', () => wait(15000 * pace));
+    await measure('own-size', 'the size of this window', () => wait(12000 * pace), 1500, PROBES);
     host.size(FULL_HD);
     // Three times the speed brings the automatic saves on, one for each minute of the game
     await held(KEY.speed3, 50);
-    await measure('fast', 'three times the speed, with automatic saves', () => wait(60000 * pace));
+    await measure('fast', 'three times the speed, with automatic saves', () => wait(25000 * pace));
     return loadMs;
   };
 
@@ -170,7 +190,7 @@ export async function runBench(host: BenchHost): Promise<void> {
     report.extra = { bench: { options: [...options], loadMs, own, fullHD: FULL_HD, hidden, results } };
     await report.send();
     const named: Record<string, string> = {
-      town: 'A town, close up', scrolling: 'Moving over the map', 'whole-map': 'As much of the map as fits',
+      start: 'The first seconds', town: 'A town, close up', scrolling: 'Moving over the map', 'whole-map': 'As much of the map as fits',
       'own-size': `The size of this window (${own.width} x ${own.height})`, fast: 'Three times the speed',
       ...Object.fromEntries((tries ?? []).map((t) => [t.name, t.text])),
     };

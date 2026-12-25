@@ -21,7 +21,8 @@ async () => {
     setup(e);
     const out = await ctx.startRendering();
     const rms = (c) => { const d = out.getChannelData(c); let s = 0; for (const v of d) s += v * v; return Math.sqrt(s / d.length); };
-    return { l: rms(0), r: rms(1), playing: e.stats().maxPlaying };
+    const peak = [0, 1].reduce((m, c) => out.getChannelData(c).reduce((a, v) => Math.max(a, Math.abs(v)), m), 0);
+    return { l: rms(0), r: rms(1), peak, playing: e.stats().maxPlaying };
   };
   const play = (e, source, o = {}) => e.apply({ op: 'play', source, buffer: 1, gain: 1, x: 0, y: 0, z: 0, ref: 4, max: 32,
     rolloff: 1, loop: false, relative: false, sent: 0, ...o }, 0);
@@ -60,7 +61,9 @@ async () => {
     play(e, 1, { buffer: 2, x: 30, y: 10 });
   });
 
-  const many = await render((e) => { for (let s = 1; s <= 32; s++) play(e, s, { relative: true }); });
+  // Quiet ones add up; together at full volume they bend towards full scale (audio.ts, bent)
+  const many = await render((e) => { for (let s = 1; s <= 32; s++) play(e, s, { relative: true, gain: 1 / 32 }); });
+  const full = await render((e) => { for (let s = 1; s <= 32; s++) play(e, s, { relative: true }); });
   const half = await render((e) => { play(e, 1, { relative: true }); e.apply({ op: 'gain', source: 1, gain: 0.5 }, 0); });
   const stopped = await render((e) => { play(e, 1, { relative: true }); e.apply({ op: 'stop', source: 1 }, 0); });
   const looped = await render((e) => play(e, 1, { relative: true, loop: true }));
@@ -69,7 +72,8 @@ async () => {
     placed, distanceOk, directionOk,
     loudest: { level: round(level(loud)), ok: Math.abs(level(loud) - 1) < 0.02 },
     stereo: { left: round(stereo.l / mono), right: round(stereo.r / mono), ok: Math.abs(stereo.l / mono - 1) < 0.02 && stereo.r === 0 },
-    sources32: { level: round(level(many) / level(ref)), playing: many.playing, ok: Math.abs(level(many) / level(ref) - 32) < 0.5 && many.playing === 32 },
+    sources32: { level: round(level(many) / level(ref)), playing: many.playing, ok: Math.abs(level(many) / level(ref) - 1) < 0.02 && many.playing === 32 },
+    full32: { peak: round(full.peak), ok: full.peak <= 1 && full.peak > 0.95 },
     gainHalf: { level: round(level(half) / level(ref)), ok: Math.abs(level(half) / level(ref) - 0.5) < 0.02 },
     stop: { level: round(level(stopped) / level(ref)), ok: level(stopped) / level(ref) < 0.01 },
     loop: { level: round(level(looped) / level(ref)), ok: Math.abs(level(looped) / level(ref) - Math.SQRT2) < 0.05 },

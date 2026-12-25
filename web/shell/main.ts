@@ -9,6 +9,7 @@ import { MusicPlayer } from './music.ts';
 import { Mp2Decoder } from './mp2.ts';
 import type { MusicOp } from './music.ts';
 import type { StatsReport } from './stats.ts';
+import type { SoundMeter } from './meter.ts';
 import { asking, question } from './box.ts';
 import { Files, dropped } from './files.ts';
 import { MOST_FILES, OwnWindow } from './own.ts';
@@ -18,7 +19,7 @@ import { Pictures } from './pictures.ts';
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
 const audio = new AudioEngine();
 // Music through the same audio context; a track's end goes back to the game (kmr_music_ended)
-const music = new MusicPlayer(() => audio.ctx, (stream) => worker.postMessage({ type: 'musicEnded', stream }));
+const music = new MusicPlayer(() => audio.ctx, (stream) => worker.postMessage({ type: 'musicEnded', stream }), () => audio.input);
 (globalThis as any).kmrAudio = { engine: audio, Engine: AudioEngine, music, Music: MusicPlayer, Mp2: Mp2Decoder };
 
 // Shift-state bits and buttons, as KM_WebApp takes them
@@ -374,20 +375,26 @@ window.addEventListener('resize', resized);
 // --- counters (?stats) and the speed test (?bench), for tests: trial T7, stats.ts and bench.ts ---
 const BENCH = ADDRESS.has('bench') ? new Set((ADDRESS.get('bench') || 'button').split(',')) : undefined;
 let report: StatsReport | undefined;
+let meter: SoundMeter | undefined;
 async function count(): Promise<void> {
   if (!BENCH && !ADDRESS.has('stats')) return;
   Object.assign(globalThis, { kmrWorker: worker }); // for the checks in tests/web/t7
-  const { StatsReport } = await import('./stats.ts');
+  const [{ StatsReport }, { SoundMeter }] = await Promise.all([import('./stats.ts'), import('./meter.ts')]);
+  meter = new SoundMeter(audio);
+  Object.assign(globalThis, { kmrMeter: meter });
+  const sound: unknown[] = []; // a line for each report; the speed test has one for each of its parts
   report = new StatsReport(BENCH ? 'bench' : 'stats', () => {
-    const ctx = audio.ctx as AudioContext | undefined;
-    return { size: gameSize, audio: { ...audio.stats(), baseLatency: ctx?.baseLatency, outputLatency: ctx?.outputLatency } };
+    const now = BENCH ? undefined : meter!.take();
+    if (now) sound.push(now);
+    if (sound.length > 40) sound.shift();
+    return { size: gameSize, audio: audio.stats(), sound: BENCH ? undefined : sound };
   });
 }
 async function bench(): Promise<void> {
-  if (!BENCH || !report) return;
+  if (!BENCH || !report || !meter) return;
   const { runBench } = await import('./bench.ts');
   await runBench({
-    worker, send, report, options: BENCH, begin: playerInput,
+    worker, send, report, meter, options: BENCH, begin: playerInput,
     size(fixed) {
       fixedSize = fixed;
       return resized();

@@ -75,9 +75,27 @@ interface Playing { op: PlayOp; channels: number; node: AudioBufferSourceNode; g
 const runs = (ctx: BaseAudioContext): boolean =>
   typeof AudioContext === 'undefined' || !(ctx instanceof AudioContext) || ctx.state === 'running';
 
+/**
+ * How long before it is heard a sound is mixed, in seconds. The least a browser offers is 10 ms: with
+ * that the sound crackled all the time on a laptop with Linux (trial T7 item c).
+ */
+const READY = 0.03;
+// Many sounds at once at full volume add up to more than the device takes, and what it cuts off is
+// heard as a crackle as well. So the mix bends towards full scale from here on instead; what is below
+// stays as it is. Not with a DynamicsCompressorNode: how loud that leaves a sound differs by browser
+const BEND = 0.8;
+const MOST = 4; // times full scale the bend is worked out for
+
+/** What becomes of a sample of the mix. */
+export const bent = (x: number): number =>
+  (Math.abs(x) <= BEND ? x : Math.sign(x) * (BEND + (1 - BEND) * Math.tanh((Math.abs(x) - BEND) / (1 - BEND))));
+
 export class AudioEngine {
   ctx: BaseAudioContext | undefined;
-  private out: GainNode | undefined;
+  /** Where sounds and music are mixed. */
+  input: AudioNode | undefined;
+  /** What of it goes to the device. */
+  output: AudioNode | undefined;
   private sounds = new Map<number, Sound>();
   private playing = new Map<number, Playing>();
   private waiting = new Map<number, PlayOp>(); // plays whose OGG sound is being decoded
@@ -93,8 +111,8 @@ export class AudioEngine {
     // browser would otherwise resample one by one, seams and all, on a 48 kHz device
     if (!this.ctx) {
       let ctx: AudioContext;
-      try { ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 44100 }); }
-      catch { ctx = new AudioContext({ latencyHint: 'interactive' }); }
+      try { ctx = new AudioContext({ latencyHint: READY, sampleRate: 44100 }); }
+      catch { ctx = new AudioContext({ latencyHint: READY }); }
       this.attach(ctx);
     }
     const ctx = this.ctx as AudioContext;
@@ -104,8 +122,13 @@ export class AudioEngine {
   /** Plays into `ctx` (an OfflineAudioContext in tests) through `destination` (its own by default). */
   attach(ctx: BaseAudioContext, destination?: AudioNode): void {
     this.ctx = ctx;
-    this.out = ctx.createGain();
-    this.out.connect(destination ?? ctx.destination);
+    this.input = ctx.createGain();
+    const smaller = ctx.createGain(); // a shaper's curve is for samples within full scale
+    smaller.gain.value = 1 / MOST;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = Float32Array.from({ length: 8001 }, (_, i) => bent((i / 4000 - 1) * MOST));
+    this.input.connect(smaller).connect(shaper).connect(destination ?? ctx.destination);
+    this.output = shaper;
     this.placeListener();
   }
 
@@ -201,7 +224,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     const sound = this.sounds.get(op.buffer);
     this.stop(op.source);
-    if (!ctx || !this.out || !sound || sound.failed || !runs(ctx)) {
+    if (!ctx || !this.input || !sound || sound.failed || !runs(ctx)) {
       this.counts.dropped++;
       return;
     }
@@ -234,7 +257,7 @@ export class AudioEngine {
       node.connect(panner);
       panner.connect(gain);
     }
-    gain.connect(this.out!);
+    gain.connect(this.input!);
     const entry = { op: { ...op }, channels, node, gain, panner };
     node.onended = () => {
       if (this.playing.get(op.source) === entry) this.playing.delete(op.source);

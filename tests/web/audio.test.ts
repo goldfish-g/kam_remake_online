@@ -3,7 +3,7 @@
 // tools/web.sh test.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AudioEngine, levelOf, toChannels } from '../../web/shell/audio.ts';
+import { AudioEngine, bent, levelOf, toChannels } from '../../web/shell/audio.ts';
 import type { PlayOp } from '../../web/shell/audio.ts';
 
 const near = (a: Float32Array, b: number[]) => {
@@ -60,17 +60,29 @@ test('a stereo sound has no distance; a mono one at the ear shares its power bet
   assert.equal(level({ relative: true, x: 0, y: 0 }), 0.7071);
 });
 
+test('the mix bends towards full scale, and only where it is loud', () => {
+  assert.deepEqual([0, 0.5, -0.8].map(bent), [0, 0.5, -0.8]);
+  assert.ok(bent(0.9) < 0.9 && bent(0.9) > 0.87);
+  let last = 0;
+  for (let x = 0; x <= 4; x += 0.01) {
+    assert.ok(bent(x) >= last && bent(x) <= 1);
+    assert.equal(bent(-x), -bent(x));
+    last = bent(x);
+  }
+});
+
 // A stand-in for the browser's audio, whose decoding ends when the test says
 function fakeContext() {
   const started: { gain: number; loop: boolean }[] = [];
   const decodes: { done(channels?: number): void; fail(): void }[] = [];
-  const node = (extra = {}) => ({ connect() {}, disconnect() {}, ...extra });
+  const node = (extra = {}) => ({ connect: (to: unknown) => to, disconnect() {}, ...extra });
   const param = () => ({ value: 0 });
   let gain = param(); // of the source being started: the engine makes it after the source's node
   const ctx = {
     destination: node(),
     listener: { positionX: param(), positionY: param(), positionZ: param() },
     createGain: () => { gain = { value: 1 }; return node({ gain }); },
+    createWaveShaper: () => node(),
     createPanner: () => node({ positionX: param(), positionY: param(), positionZ: param() }),
     createBufferSource: () => {
       const s = { ...node(), loop: false, start() { started.push({ gain: gain.value, loop: s.loop }); }, stop() {} };

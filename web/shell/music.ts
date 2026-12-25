@@ -38,12 +38,15 @@ interface Stream {
 export class MusicPlayer {
   private streams = new Map<number, Stream>();
   private getContext: () => BaseAudioContext | undefined;
+  private getOutput: () => AudioNode | undefined;
   private onEnded: (stream: number) => void;
   private decoder: Worker | undefined;
   private nextDecoding = 1;
 
-  constructor(getContext: () => BaseAudioContext | undefined, onEnded: (stream: number) => void) {
+  /** Plays into `getOutput`, where the sounds are mixed as well; the context's own output without one. */
+  constructor(getContext: () => BaseAudioContext | undefined, onEnded: (stream: number) => void, getOutput: () => AudioNode | undefined = () => undefined) {
     this.getContext = getContext;
+    this.getOutput = getOutput;
     this.onEnded = onEnded;
     setInterval(() => this.pump(), 250);
   }
@@ -147,7 +150,7 @@ export class MusicPlayer {
   private begin(ctx: BaseAudioContext, s: Stream): boolean {
     s.gain = ctx.createGain();
     s.gain.gain.value = s.volume;
-    s.gain.connect(ctx.destination);
+    s.gain.connect(this.getOutput() ?? ctx.destination);
     s.started = true;
     s.next = ctx.currentTime + 0.05;
     const bytes = s.bytes!;

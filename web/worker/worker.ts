@@ -599,6 +599,8 @@ async function fromPlayer(cache: AssetCache, again: boolean): Promise<OwnFiles> 
   return files;
 }
 
+const coming: Promise<unknown>[] = []; // sounds being fetched ahead of their use, for the speed test
+
 interface StartMessage {
   canvas: OffscreenCanvas;
   width: number;
@@ -647,7 +649,7 @@ async function start(m: StartMessage): Promise<void> {
   const fetchBeside = besideFetcher(SITE, cache, fetch, report);
   fs.fetchLazy = (want, path, file) => {
     const data = fetchNow(want, path);
-    if (data && !want.pack && !mine && isSound(path)) void fetchBeside(file);
+    if (data && !want.pack && !mine && isSound(path)) coming.push(fetchBeside(file));
     return data;
   };
   const t0 = performance.now();
@@ -789,6 +791,11 @@ self.onmessage = (ev: MessageEvent) => {
         busy = m.on;
         if (busy) spin();
         break;
+      case 'allHere': {
+        const left = async () => { while (coming.length > 0) await coming.pop(); };
+        void left().then(() => post('allHere'));
+        break;
+      }
       case 'wake':
         wakeMs = m.ms;
         break;

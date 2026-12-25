@@ -532,11 +532,12 @@ As built (P6.1; `src/web/shim/openal.pas`, `web/shell/audio.ts`):
 - **Calls.** `audio_source_play` also carries `aRelative`: a source that follows the listener plays without a panner.
 - **Samples cross once.** `KM_Sound` uploads a sound's samples on every play. The stand-in knows them again by an FNV-1a hash of their bytes, size, rate and format, and the page keeps each sound it was sent.
 - **Delay.** A play is posted at once with the commands before it, the rest at the end of the worker's task. The first version batched everything per task: the click that starts a mission played its sound only after the mission had loaded, up to 2.1 s late. Each play carries its moment in time both threads share, and the page measures the delay (`kmrAudio.engine.stats()`). In Chromium with music playing: 3–5 ms on average, 16 ms at most; without music, 0.1 ms.
-- **Audio context** at 44.1 kHz (8.2), created on the player's first input; on touch, the release starts it.
+- **Audio context** at 44.1 kHz (8.2), created on the player's first input; on touch, the release starts it. It has 30 ms ready (`latencyHint: 0.03`). At first it was the least the browser offers, 10 ms, and the sound crackled all the time on the owner's laptop (Linux, Chrome; T7f). That the small buffer was the cause is likely, not shown; the speed test's next report tells.
+- **The mix** of sounds and music goes through one curve before it leaves (`bent`). Up to four fifths of full scale it changes nothing; above that it bends towards full scale, so that many loud sounds at once are not cut off, which would crackle too. In the big battle the mix reaches 0.6 at the volumes a new player has, so it matters only with the volumes turned up. A `DynamicsCompressorNode` would do as well, but leaves a different loudness in Chromium and Firefox (`tests/web/t7/limiter.mjs`).
 - **Checked offline** in Chromium and Firefox (`tests/web/flows/audio-probe.js`, an `OfflineAudioContext` through the page's own engine):
   - with the game's listener 24 above the map, every placed sound's level equals OpenAL's linear clamped gain to three decimals, out to the 32-tile maximum;
   - east pans right, west left, straight below is centred;
-  - 32 sources at once give 32 times the level;
+  - 32 sources at once give 32 times the level of one, up to where the mix bends;
   - gain changes, stops and loops behave.
 - **Checked live** in Chromium, and with P6.2 in Firefox too: its audio context needs a sound server, which the test image now has.
 
@@ -655,7 +656,9 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, in which it names the Pascal functions from `kmr.symbols`, fetched only then (1.5), appends the end of the log, and offers the result as a download.
 - **Counters.** As built in T7 (`web/worker/stats.ts`, `web/shell/stats.ts`), loaded only when the address asks for them:
   - `?stats` shows a line at the bottom right with the frames of the last second and the longest time between two of them. It also sends a report of the visit to the server the page came from, after three seconds, every fifteen seconds and when the page is hidden: frame times and work per frame, automatic saves, draw calls, game and texture memory, the steps of the start with their times, hidden stretches, and the browser, screen and graphics card. The project's test server keeps the reports (`tools/web.sh reports <dir>`). Any other server refuses the first one, and the page stops sending.
-  - `?bench` is the speed test: it loads the heavy saved game that `tools/web.sh bench` puts on a test site, shows it five ways, measures each and sends the result.
+  - `?bench` is the speed test: it loads the heavy saved game that `tools/web.sh bench` puts on a test site, shows it six ways in about a minute and a half, measures each and sends the result. The first part is the first seconds after loading, until all sounds of the battle have come; the others begin then.
+  - Both tell what became of the sound (`web/shell/meter.ts`): how loud the mix got, how many samples were beyond full scale, and, in Chrome from 146 on, how often the device had to wait for samples and for how long. In the test's part in the window's own size, three silent contexts set up in other ways run beside the game's, so that one run tells which of them the browser keeps supplied.
+  - For each second: pictures shown, the longest wait, and how many of the pictures were drawn ahead. For the longest waits: the game's work before it and, for pictures drawn ahead, the page's own longest wait for a frame.
   - Not counted yet: network bytes, for P7.
 - **Debugger.** Development builds carry DWARF for Chrome's WebAssembly debugging extension **(confirm: T1)**. Anything that can be reproduced natively is debugged in an SDL or headless build instead.
 
