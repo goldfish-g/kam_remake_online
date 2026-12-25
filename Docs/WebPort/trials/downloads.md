@@ -53,7 +53,14 @@ The headless program built the same way, WebAssembly after `wasm-opt` against na
 | 411 scripted missions of the public maps repository (`tools/corpus.sh`) | 410 the same; the 411th is the known one (T4) |
 | 493 script functions, and 3,451 calls with senseless arguments (`tools/scriptapi.sh`) | the same |
 
-The first three ran on a build made a few hours before the last changes, the script functions on the current one. The two programs differ in 25 bytes: the constant of the credits' label (below), line numbers and names. The recordings of the official PC game (T5) were not repeated.
+All of these ran on the final program, but for the 411 missions, which ran on a build made a few hours before the last changes. The two differ in 25 bytes, looked up one by one: one is the constant of the credits' scrolling label (below), the other 24 are digits in names the compiler makes from line numbers. All other bytes of all 10,163 functions are the same.
+
+| Against the desktop game | Result |
+|---|---|
+| Four recordings of the official PC game (T5; the port on the release's source, built the same way) | the same seed at all 196 of its saves, native and WebAssembly; the last state the same, line by line |
+| **The site's own program**, in Chromium and in Firefox: an hour each of Border Rivers, Crystalline Falls and Town Defence, saved every 3,000 ticks (`tools/web.sh t7 same`), replayed by the desktop build (`tools/replays.sh`) | the same seed at all 72 saves; the last state the same, line by line |
+
+The second is new. The others run the simulation as a program of its own, built from the same source; this one is the very file the players get. Two things are left out of the state, which differ between any game and its replay: the result so far, and the messages shown to the player.
 
 ## Memory
 
@@ -74,6 +81,7 @@ The start takes less than before, and so does every later visit. During the firs
 - **The credits showed no names** in the browser, on the live site too: a constant in our stand-in for Windows' units had the wrong sign. Fixed.
 - **The menu stood still for two seconds** some time after the first start, while the game looked through all maps. In the browser it now does this a few milliseconds at a time.
 - **Without a connection** the credits, a campaign's page or a mission could end the game when a file was still missing. The page now says that not everything could be downloaded, a mission that cannot start leads to the game's own error page, and once the connection is back it works.
+- **Firefox could lose saved files on a busy machine.** It ends a long write to its storage early now and then; what was left over was not tried again. Found by the games in the table above, of which only one save in three was whole. The fault is as old as the storing of files. Writes are now short, repeated when they are cut off, and nothing is given up (`../DESIGN.md` 6.3).
 - Firefox stands still for 10 s for every picture a check takes while the game waits for a file. Checks that measure time should not take any.
 
 ## When it goes live

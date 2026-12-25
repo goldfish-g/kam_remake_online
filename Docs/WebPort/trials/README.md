@@ -51,7 +51,11 @@ NATIVE=<dir> WASM=<dir> tools/scriptapi.sh <game folder> <out dir>   # T4: every
 NATIVE=<dir> WASM=<dir> tools/scripts.sh <game folder> <out dir> [script...]
                                                      # P6.13: made-up scripts, 60 of them random
 tools/official.sh start <release folder>             # T5: the official release under Wine, recording saves and
-                                                     # replays; see T5.md for driving it and comparing
+                                                     # replays; see T5.md for driving it
+NATIVE=<dir> WASM=<dir> tools/replays.sh <game folder> <recording> <out dir>
+                                                     # T5: a recorded game replayed on both, and compared
+SITE=<site> tools/web.sh t7 same <out dir> <browser> <map.dat>[=<AI>] ...
+                                                     # records a game played by the site's own program
 KEEP=<dir> tools/build.sh sdl-legacy                 # P3: the game on the native SDL host, legacy renderer
 tools/sdl.sh start <game folder> <dir>               # runs it under Xvfb and Mesa; then x, shot, cursor, log, stop
 EXTRA=<official canyon folder> tools/scenes.sh <game folder> <dir> <out dir> [scene...]
