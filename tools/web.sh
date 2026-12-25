@@ -19,7 +19,13 @@
 #                                                       from the player's own installation
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
 #                                                       http://<this machine>:<port>/
+#                                                       The server it replaces is kept, stopped, as
+#                                                       kmr-web-before
+#   tools/web.sh back                                   puts that one in its place again, and the
+#                                                       other way round
 #   tools/web.sh log | stop
+#                                                       SERVER=<name> means a container of another
+#                                                       name than kmr-web, for a trial at another port
 #   tools/web.sh reports <dir>                          copies the reports visits have sent
 #   WEB=<dir> tools/web.sh check <game folder> <out dir> [chromium|firefox|webkit ...]
 #                                                       opens it headless in each browser (default
@@ -44,7 +50,7 @@ set -eu
 cd "$(dirname "$0")/.."
 IMAGE=${IMAGE:-kmr-toolchain:fpc-37918075-r5}
 BROWSERS_IMAGE=${BROWSERS_IMAGE:-kmr-browsers:latest}
-NAME=kmr-web
+NAME=${SERVER:-kmr-web}
 # The official release the site's game files are from; players who bring their own are told
 RELEASE=${RELEASE:-r16397}
 
@@ -107,6 +113,18 @@ build_site() {
 }
 
 # The site as a tar archive of w/site: the one in SITE, or a new one
+# Stops the running server and keeps it as $1; what visits have reported to it goes on to $2. A
+# container that restarts "always" would come back after a reboot, and take the port
+retire() {
+  KEPT=$(mktemp -d)
+  docker stop "$NAME" >/dev/null
+  docker cp "$NAME:/w/reports/." "$KEPT/" >/dev/null 2>&1 || true
+  tar -c -C "$KEPT" --transform 's,^\.,w/reports,' . | docker cp - "$2:/"
+  rm -rf "$KEPT"
+  docker update --restart no "$NAME" >/dev/null
+  docker rename "$NAME" "$1"
+}
+
 site_tar() {
   if [ -n "${SITE:-}" ]; then
     tar -c -C "$(dirname "$SITE")" --transform "s,^$(basename "$SITE"),w/site," "$(basename "$SITE")"
@@ -151,18 +169,19 @@ case "${1:-}" in
   start)
     GAME=${2:?usage: WEB=<dir> tools/web.sh start <game folder> [port]}
     PORT=${3:-8767}
-    # What visits have reported to the server it replaces is kept
-    KEPT=$(mktemp -d)
-    trap 'rm -rf "$KEPT"' EXIT
-    docker cp "$NAME:/w/reports/." "$KEPT/" >/dev/null 2>&1 || true
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    # Made ready beside the one that runs, which is stopped only when all is there
+    docker rm -f "$NAME-next" >/dev/null 2>&1 || true
     # It starts again by itself after a reboot, its site being in the container. Not unless-stopped:
     # the host stops its containers as it shuts down, and those would stay off (owner, 2026-12-24)
-    docker create --name "$NAME" --restart always -p "$PORT:$PORT" --memory 1g --memory-swap 1g "$IMAGE" \
+    docker create --name "$NAME-next" --restart always -p "$PORT:$PORT" --memory 1g --memory-swap 1g "$IMAGE" \
       node --no-warnings /w/server.ts /w/site "$PORT" /w/reports >/dev/null
-    tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$NAME:/"
-    tar -c -C "$KEPT" --transform 's,^\.,w/reports,' . | docker cp - "$NAME:/"
-    site_tar "$GAME" | docker cp - "$NAME:/"
+    tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$NAME-next:/"
+    site_tar "$GAME" | docker cp - "$NAME-next:/"
+    if docker inspect "$NAME" >/dev/null 2>&1; then
+      docker rm -f "$NAME-before" >/dev/null 2>&1 || true
+      retire "$NAME-before" "$NAME-next"
+    fi
+    docker rename "$NAME-next" "$NAME"
     docker start "$NAME" >/dev/null
     sleep 2
     docker logs "$NAME" 2>&1 | tail -3
@@ -173,6 +192,15 @@ case "${1:-}" in
   test)
     tar -c web tests/web src/res/KM_ResKeys.pas | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x && node --no-warnings --test tests/web/*.test.ts' ;;
+  back)
+    docker inspect "$NAME-before" >/dev/null || exit 1
+    docker rename "$NAME-before" "$NAME-next"
+    retire "$NAME-before" "$NAME-next"
+    docker rename "$NAME-next" "$NAME"
+    docker update --restart always "$NAME" >/dev/null
+    docker start "$NAME" >/dev/null
+    sleep 2
+    docker logs --tail 3 "$NAME" 2>&1 ;;
   reports)
     OUT=${2:?usage: tools/web.sh reports <dir>}
     mkdir -p "$OUT"
