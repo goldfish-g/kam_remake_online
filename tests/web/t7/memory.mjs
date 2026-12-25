@@ -1,6 +1,6 @@
 // How much memory the page takes while it downloads and unpacks the game's files (work package P8.2):
 // a first visit to the menu, in the menu while the later files come, in the first mission (the
-// tutorial), and a second visit. Counted are all the browser's processes (each shared page once), less
+// tutorial), and the same on a second visit. Counted are all the browser's processes (each shared page once), less
 // what the empty browser takes, five times a second; "at the end" is the lowest of the last three seconds,
 // "in use" what is left once Chromium has cleared away what nothing uses any more.
 //
@@ -55,7 +55,7 @@ for (const name of args.length > 0 ? args : ['chromium', 'firefox']) {
     }
     const report = (await reports()).sort((a, b) => (a.minutes < b.minutes ? -1 : 1)).filter((r) => !old.has(r.session)).pop();
     if (report) cleared += `   the game itself ${report.memoryMB} MB`;
-    if (/second|first visit/.test(what)) for (const r of await reports()) old.add(r.session);
+    if (/second visit, to|first mission$/.test(what)) for (const r of await reports()) old.add(r.session);
     console.log(`${name} ${what.padEnd(34)} ${((Date.now() - from) / 1000).toFixed(1).padStart(5)} s   most ${String(most).padStart(5)} MB   at the end ${String(Math.min(...last)).padStart(5)} MB${cleared}   (all of it at the most: ${inWords(highest)}; now: ${inWords(kinds)})`);
   };
   const menu = () => page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 240000, polling: 100 });
@@ -64,14 +64,16 @@ for (const name of args.length > 0 ? args : ['chromium', 'firefox']) {
     await allHere(page);
     await sleep(8000);
   });
-  await part('into the first mission', async () => {
+  const mission = async () => {
     await page.mouse.click(512, 354);
     await sleep(2000);
     await page.mouse.click(512, 354);
     await sleep(12000);
-  });
+  };
+  await part('into the first mission', mission);
   await page.screenshot({ path: `/out/${name}-memory.png` });
   await part('second visit, to the menu', async () => { await page.reload(); await menu(); await sleep(5000); });
+  await part('second visit, into the mission', mission);
   going = false;
   await sampling;
   await context.close();

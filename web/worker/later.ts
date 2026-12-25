@@ -231,5 +231,6 @@ export class LaterPacks {
         this.under = undefined;
       }
     }
+    this.spare = undefined; // as large as the largest pack, for the whole visit otherwise
   }
 }

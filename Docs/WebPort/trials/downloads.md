@@ -74,7 +74,9 @@ MB above the empty browser, whole browser, line of 20 Mbit/s (`tools/web.sh t7 m
 | First mission, settled | 814 | 829 to 837 | 869 | 847 |
 | Second visit, settled | 583 | 443 | 528 | 376 |
 
-The start takes less than before, and so does every later visit. During the first visit the browser holds up to a fifth more for a while, because files arrive while the game runs; it is memory already given back that the browser has not cleared yet. No phone has tried it. That is the thing to watch.
+The start takes less than before, and so does every later visit. During the first visit the browser holds up to a fifth more for a while, because files arrive while the game runs; it is memory already given back that the browser has not cleared yet. On the owner's phone the first visit with this program ran the short speed test without trouble (2026-12-25, `T7.md` f).
+
+**Looked at again (2026-12-25), whether the first mission of a first visit can do with less.** The same mission needs 898 MB at the most on a first visit and 679 on a second one, in Chromium; the game's own memory is 129 MB both times. Nearly all of the difference is in the process the game runs in: about 390 MB in the menu once everything has come, against 230 on a second visit. It is not the packs. Tried one at a time, none of these changes it by more than the measurements differ among themselves (10 to 20 MB): the packs loaded through one buffer that is used again, the packs not stored, the look through all maps left out. Told to clear away what nothing uses, the browser gives back 10 to 80 MB. So fewer or later packs would not help. The likely reason, not proven, is the browser's own work on the program: on a first visit it translates 8 MB of WebAssembly and keeps what it needed for that, later it takes the finished translation from its store. The site before the smaller downloads had the same gap (814 and 583). One thing was ours and is fixed: the buffer the packs are loaded into, 25 MB, was kept after the last one.
 
 ## Found on the way
 
