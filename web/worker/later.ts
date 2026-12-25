@@ -25,11 +25,13 @@ export interface LaterHost {
   progress?(here: number, of: number): void;
   /** The game waits for this pack, of which so many bytes are to come; undefined: no longer. */
   waiting?(pack?: ManifestPack, missing?: number): void;
+  /** The game has asked for a file of this pack, and it cannot be had. */
+  failed?(pack: ManifestPack): void;
   report?(text: string): void;
   fetch?: typeof fetch;
   /** Fetches at once, holding this thread up; undefined when it fails. Of a part asked for, the server
    *  may give the whole all the same. */
-  now(url: string, part?: Part): Uint8Array | undefined;
+  now(url: string, part?: Part, size?: number): Uint8Array | undefined;
   /** Waits; for tests. */
   sleep?(ms: number): Promise<void>;
 }
@@ -45,6 +47,8 @@ export const sentSize = (p: ManifestPack): number => p.sent ?? p.size;
 // Whether to ask for what is missing alone, which comes uncompressed
 const inParts = ({ pack, arrived }: Waiting): boolean => pack.size - arrived <= sentSize(pack);
 const PIECE = 1048576;
+// How long the game's own tries rest after one that failed
+const AGAIN_MS = 3000;
 
 // Gives files of a pack their places in it
 const placeIn = (pack: ManifestPack, blob: Blob, files: OnDemand[]): void =>
@@ -56,6 +60,7 @@ export class LaterPacks {
   private host: LaterHost;
   private list = new Map<string, Waiting>(); // by hash, in the order they are fetched
   private under: { sha: string; abort: AbortController } | undefined;
+  private failedAt = -Infinity; // when the game last asked in vain
   private spare: ArrayBuffer | undefined; // what the last pack was loaded into
   private total = 0;
   private here = 0;
@@ -111,6 +116,8 @@ export class LaterPacks {
   now(sha: string): boolean {
     const w = this.list.get(sha);
     if (!w) return true;
+    // The game may go through a hundred maps one after another, and stands still for every try
+    if (Date.now() - this.failedAt < AGAIN_MS) return false;
     if (this.under?.sha === sha) this.under.abort.abort();
     const { size } = w.pack;
     const url = this.url(w.pack).href;
@@ -124,14 +131,16 @@ export class LaterPacks {
         const end = parts ? Math.min(from + PIECE, size) : size;
         if (from < size) { // otherwise all is here, and was being checked
           this.host.waiting?.(w.pack, parts ? size - from : sentSize(w.pack));
-          const got = this.host.now(url, parts ? { from, end } : undefined);
+          const asked = Date.now();
+          const got = this.host.now(url, parts ? { from, end } : undefined, sentSize(w.pack));
           if (got?.length === size) data.set(got); // the whole, whether asked for or not
           else if (parts && got?.length === end - from) {
             data.set(got, from);
             w.arrived = end;
             if (end < size) continue;
           } else {
-            failures++;
+            // Refused at once: again. No answer for long: the player has waited enough
+            failures += Date.now() - asked > 20000 ? 3 : 1;
             continue;
           }
         }
@@ -145,6 +154,8 @@ export class LaterPacks {
         return true;
       }
       this.host.report?.(`could not fetch ${w.pack.id}`);
+      this.host.failed?.(w.pack);
+      this.failedAt = Date.now();
       return false;
     } finally {
       this.host.waiting?.();

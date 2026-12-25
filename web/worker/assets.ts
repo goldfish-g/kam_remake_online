@@ -228,11 +228,14 @@ export async function loadAssets(fs: MemFS, prefix: string, site: URL, cache: As
 }
 
 /** A synchronous GET, of a part of the file if given; undefined when it fails. The server may give the
- *  whole all the same. XMLHttpRequest, which workers may use synchronously. */
-export function syncGet(url: string, part?: Part): Uint8Array | undefined {
+ *  whole all the same. The game stands still meanwhile, so a connection that has died without a word is
+ *  given up: after half a minute, and more for `size` bytes on a very slow line (a quarter of a Mbit/s).
+ *  XMLHttpRequest, which workers may use synchronously. */
+export function syncGet(url: string, part?: Part, size = 0): Uint8Array | undefined {
   try {
     const xhr = new XMLHttpRequest();
     xhr.open('GET', url, false);
+    xhr.timeout = 30000 + Math.round((part ? part.end - part.from : size) / 30);
     if (part) xhr.setRequestHeader('range', rangeOf(part));
     xhr.responseType = 'arraybuffer';
     xhr.send();
@@ -259,7 +262,7 @@ export function syncRead(blob: Blob): Uint8Array | undefined {
 export function lazyFetcher(
   site: URL | undefined,
   cache: AssetCache,
-  get: (url: string) => Uint8Array | undefined = syncGet,
+  get: (url: string, part?: Part, size?: number) => Uint8Array | undefined = syncGet,
   report: (text: string) => void = () => {},
   read: (blob: Blob) => Uint8Array | undefined = syncRead,
   later: () => LaterPacks | undefined = () => undefined,
@@ -275,7 +278,7 @@ export function lazyFetcher(
       report(`could not read ${path}`);
       return undefined;
     }
-    const data = get(new URL(`assets/${want.sha256}`, site).href);
+    const data = get(new URL(`assets/${want.sha256}`, site).href, undefined, want.size);
     if (!data || data.length !== want.size || sha256(data) !== want.sha256) {
       report(`could not fetch ${path}`);
       return undefined;

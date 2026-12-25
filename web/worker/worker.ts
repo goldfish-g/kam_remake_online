@@ -498,6 +498,7 @@ async function start(m: StartMessage): Promise<void> {
   const mine = m.own === undefined ? undefined : await fromPlayer(cache, m.own === 'again');
   if (mine) mark('own files');
   let later: LaterPacks | undefined;
+  let toldAt = -Infinity;
   let shown = -1;
   const fetchNow = lazyFetcher(mine ? undefined : SITE, cache, syncGet, report, syncRead, () => later);
   const fetchBeside = besideFetcher(SITE, cache, fetch, report);
@@ -520,6 +521,11 @@ async function start(m: StartMessage): Promise<void> {
       },
       // The page shows it although this thread stands still: messages leave as they are posted
       waiting: (pack, size) => post('waiting', pack ? { name: contentsOf(pack), size } : {}),
+      failed: (pack) => {
+        // The game may ask for one file after another
+        if (performance.now() - toldAt > 10000) post('notice', { kind: 1, text: `Not everything could be downloaded (${contentsOf(pack)}). Check your connection and try again; the page goes on trying too.` });
+        toldAt = performance.now();
+      },
     },
   });
   later = assets.later;

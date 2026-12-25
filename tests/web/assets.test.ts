@@ -385,11 +385,14 @@ test('without a connection the later packs are tried again, and the game is told
     buildAssets(f.game, f.site, 'r1');
     let off = 5;
     const slept: number[] = [];
+    const failed: string[] = [];
     const v = await f.visit(new MemoryAssetCache(), {}, {
-      now: () => undefined, sleep: async (ms) => { slept.push(ms); },
+      now: () => undefined, sleep: async (ms) => { slept.push(ms); }, failed: (p) => failed.push(p.id),
       fetch: (async (url: URL) => { if (off-- > 0) throw new TypeError('no connection'); return f.fetchStub(url); }) as unknown as typeof fetch,
     });
     assert.equal(v.fs.readFile('/kmr/Maps/m1/m1.map'), undefined);
+    assert.equal(v.fs.readFile('/kmr/MapsMP/x/x.dat'), undefined);
+    assert.deepEqual(failed, ['maps'], 'the next one is not even tried');
     await v.later.run();
     assert.deepEqual(slept, [4000, 8000, 16000, 32000, 60000]);
     assert.equal(v.read('Maps/m1/m1.map'), 'map one terrain');
@@ -478,7 +481,7 @@ test('of a font, the beginning comes first and the rest only when it is read', a
     assert.equal(fontHead(new Uint8Array(randomBytes(100000))), undefined);
 
     const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
-    assert.deepEqual(packs.map((p) => p.later).slice(0, 8), [undefined, undefined, undefined, undefined, true, true, 'asked', true]);
+    assert.deepEqual(packs.filter((p) => p.later !== true).map((p) => [p.id, p.later]), [['text', undefined], ['fonts', undefined], ['menu', undefined], ['campaigns', undefined], ['fonts-rest/a', 'asked']]);
     const cache = new MemoryAssetCache();
     const v = await f.visit(cache);
     await v.later.run();

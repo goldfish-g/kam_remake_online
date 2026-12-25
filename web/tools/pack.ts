@@ -24,8 +24,8 @@ import { brotliCompressSync, constants, gzipSync, inflateSync } from 'node:zlib'
 // in the order a new player is likely to want them: `units` for any mission, `tutorials`, the original
 // two campaigns (campaign/<name>, one each), single `maps`, the sounds of battles won and lost, the
 // other campaigns, and the multiplayer maps (maps-mp/<number>). The game reads only
-// the beginning of a font, a fifteenth of it, unless the language needs Asian characters; the rest,
-// `fonts-rest`, is fetched when the game asks for it, not before
+// the beginning of a font, a fifteenth of it, unless the language or the page (the credits) needs Asian
+// characters; the rest, fonts-rest/<font>, is fetched when the game asks for it, not before
 const START = ['text', 'fonts', 'menu', 'campaigns'];
 const LATER = ['units', 'tutorials', 'campaign/the shattered kingdom', 'campaign/the peasants rebellion', 'maps', 'sounds'];
 const ASKED = ['fonts-rest'];
@@ -34,9 +34,11 @@ const MP_PACKS = 12;
 /** A pack's name, or `lazy` or `skip`. */
 export type Group = string;
 
+const isAsked = (id: string): boolean => ASKED.includes(id.split('/')[0]);
 const rank = (id: string): number => {
-  const all = [...START, ...LATER, ...ASKED];
-  return all.includes(id.toLowerCase()) ? all.indexOf(id.toLowerCase()) : id.startsWith('campaign/') ? all.length : all.length + 1;
+  const all = [...START, ...LATER];
+  const at = all.indexOf(id.toLowerCase());
+  return at >= 0 ? at : all.length + (isAsked(id) ? 2 : id.startsWith('campaign/') ? 0 : 1);
 };
 const inOrder = (a: string, b: string): number => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
 /** Which of the multiplayer maps' packs a map is in. */
@@ -201,7 +203,7 @@ export function buildAssets(game: string, site: string, gameRevision: string, be
     } else {
       const end = group === 'fonts' ? fontHead(readFileSync(join(game, path))) : undefined;
       join1(group, { path, at: 0, end });
-      if (end !== undefined) join1('fonts-rest', { path, at: end });
+      if (end !== undefined) join1(`fonts-rest/${path.slice(path.lastIndexOf('/') + 1, path.lastIndexOf('.'))}`, { path, at: end });
     }
   }
 
@@ -220,7 +222,7 @@ export function buildAssets(game: string, site: string, gameRevision: string, be
     });
     const sha = hash(bytes);
     const sent = put(sha, bytes, 'pack');
-    packs.push({ id, sha256: sha, size, ...(sent < size ? { sent } : {}), files, ...(START.includes(id) ? {} : { later: ASKED.includes(id) ? 'asked' : true }) });
+    packs.push({ id, sha256: sha, size, ...(sent < size ? { sent } : {}), files, ...(START.includes(id) ? {} : { later: isAsked(id) ? 'asked' : true }) });
     report.groups[id] = { files: files.length, bytes: size, gzBytes: sent };
   }
 
