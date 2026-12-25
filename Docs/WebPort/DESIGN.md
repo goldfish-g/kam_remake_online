@@ -253,6 +253,7 @@ The driver in the worker calls `kmr_frame` from `requestAnimationFrame` while th
 - `web/worker/ahead.ts` says which picture is next: always the slot after the last one, and never more than were asked for. After a long stop it goes on with the present instead of catching up.
 - The picture leaves the worker's canvas as an `ImageBitmap` (`transferToImageBitmap`, no copy in Chromium), and the page shows it in its animation frame, on a canvas over the game's (`web/shell/pictures.ts`). The page's own thread has nothing else to do, so it is on time.
 - The price is delay: with two pictures ahead, what the player does is seen 33 ms later, with three 50 ms. Memory: about 8 MB for each picture at 1920 × 1080.
+- Not for Firefox: handing a picture over takes it long enough that 25 a second are left of 59 (2026-12-25, without a graphics card). It does not need it either: with steps of 28 ms it shows 59 as it is, where Chromium shows 51.
 
 **Why not otherwise.** Playing the step on a second thread beside the drawing cannot work: the drawing reads the very state that the step changes, so the game would need two copies of it. Playing it early on the same thread only moves the wait. Spreading a step over several pictures would work for scripts, which take nine tenths of a heavy step: the interpreter can stop between two instructions. But the player's commands and saves would have to wait while a step is half done, and it helps against no other cause of a long step. It is the fallback.
 
