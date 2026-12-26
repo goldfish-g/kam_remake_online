@@ -6,10 +6,10 @@
 //   tools/web.sh t7 long <out> [chromium|firefox] [hours of the game] [missions]
 //
 // The run takes six minutes for an hour of the game: give it an end from outside that leaves room.
-import { LAUNCH, engines, load, processes, reports, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, engines, load, processes, reports, serve, sleep } from './lib.mjs';
 
 const [name = 'chromium', hours = '3', missions = '12'] = process.argv.slice(2);
-await serve();
+const server = await serve();
 const browser = await engines[name].launch({ ...LAUNCH[name], ...(name === 'chromium' ? { args: [...LAUNCH.chromium.args, '--js-flags=--expose-gc'] } : {}) });
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
 const log = [];
@@ -22,6 +22,8 @@ await page.addInitScript(() => {
 });
 await page.goto('http://127.0.0.1:8080/?stats&trace');
 await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
+// The counters as the game's thread sends them, every second while it draws
+await page.evaluate(() => theWorker.addEventListener('message', (e) => { if (e.data.type === 'stats') { globalThis.counters = e.data; globalThis.countersAt = performance.now(); } }));
 await sleep(20000); // what comes while the menu is there
 
 const scene = (steps) => page.evaluate((steps) => new Promise((ok) => {
@@ -36,9 +38,11 @@ async function look(what) {
   if (name === 'chromium') for (const at of [page, ...page.workers()]) await at.evaluate(() => { globalThis.gc?.(); }).catch(() => {});
   await sleep(1500);
   const all = processes(name === 'firefox' ? /firefox/ : /chrom/).reduce((n, p) => n + p.pssMB, 0);
-  const r = (await reports()).at(-1) ?? {};
-  ticks = (r.segments ?? []).reduce((n, s) => n + (s.step?.ticks ?? 0), 0);
-  console.log(`${what.padEnd(28)} ${String(all).padStart(5)} MB in all; the game ${r.memoryMB} MB, textures ${r.texturesMB} MB; ${(r.segments?.at(-1) ?? r.bench)?.fps ?? '-'} frames a second; load ${(await load()).split(' ')[0]}`);
+  const r = await page.evaluate(() => ({ memoryMB: counters.memoryMB, texturesMB: counters.texturesMB, fps: counters.second?.fps ?? 0, ticks: [...counters.done, counters.current].reduce((n, s) => n + s.step.ticks, 0), old: (performance.now() - countersAt) / 1000 }));
+  ticks = r.ticks;
+  const report = (await reports()).at(-1);
+  console.log(`${what.padEnd(28)} ${String(all).padStart(5)} MB in all; the game ${r.memoryMB} MB, textures ${r.texturesMB} MB; ${r.fps.toFixed(1)} frames a second; load ${(await load()).split(' ')[0]}; the last report at ${report?.minutes} min`);
+  if (r.old > 15) check(false, `the game's thread has not drawn for ${r.old.toFixed(0)} s`);
   return all;
 }
 const mean = (a) => a.reduce((n, x) => n + x, 0) / a.length;
@@ -55,6 +59,7 @@ for (let i = 1; i <= most && played() < +hours; i++) {
   for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) { await page.keyboard.down(key); await sleep(1500); await page.keyboard.up(key); }
   await sleep(52500);
   course.push(await look(`minute ${i}`));
+  if (i % 5 === 1) await page.screenshot({ path: `${OUT}/${name}-minute-${i}.png` });
   console.log(`  ${played().toFixed(2)} hours of the game`);
 }
 check(played() >= +hours, `${played().toFixed(2)} hours of the game played in ${course.length} minutes`);
@@ -78,5 +83,6 @@ if (after.length > 5) {
 }
 const bad = log.filter((l) => /PAGE ERROR|\[err\]|stopped with an error/.test(l));
 check(bad.length === 0, `no errors${bad.length ? `: ${bad.slice(0, 3).join(' | ')}` : ''}`);
+console.log(`the server: ${server.log.filter((l) => !l.startsWith('REPORT')).join(' | ')}`);
 await browser.close();
 process.exit(failures ? 1 : 0);
