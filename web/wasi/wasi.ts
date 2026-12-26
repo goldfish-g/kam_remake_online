@@ -56,6 +56,7 @@ interface OpenDir {
   kind: 'dir';
   node: VDir;
   preopen?: string; // name reported to the runtime, for preopened directories
+  listed?: VNode[]; // what is being listed, as it was when the listing began
 }
 
 interface OpenStdio {
@@ -371,12 +372,15 @@ export class Wasi {
       fd_readdir: (fd: number, buf: number, bufLen: number, cookie: bigint, usedPtr: number) => {
         const dir = this.dirAt(fd);
         if (!dir) return ERRNO.BADF;
-        const entries = [...dir.node.children.values()];
+        // A program may delete or rename what it is told of, and asks on from the same place
+        if (cookie === 0n || !dir.listed) dir.listed = [...dir.node.children.values()];
+        const entries = dir.listed;
         const dv = this.view();
         const mem = this.bytes();
         let used = 0;
         for (let i = Number(cookie); i < entries.length && used < bufLen; i++) {
           const entry = entries[i];
+          if (this.fs.child(dir.node, entry.name) !== entry) continue; // gone since
           const name = this.encoder.encode(entry.name);
           const record = new Uint8Array(24 + name.length);
           const rv = new DataView(record.buffer);
