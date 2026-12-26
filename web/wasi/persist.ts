@@ -8,7 +8,7 @@
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { pathKey } from './vfs.ts';
-import type { MemFS } from './vfs.ts';
+import type { MemFS, VFile } from './vfs.ts';
 
 export interface StoredFile {
   key: string; // pathKey of path
@@ -63,14 +63,47 @@ export function restore(fs: MemFS, records: StoredFile[]): { restored: number; r
   return { restored: kept.length, removed, drop: [...drop], kept };
 }
 
-/** The changes recorded since the last call, as store operations. */
-export function collect(fs: MemFS): { put: StoredFile[]; remove: string[]; bytes: number } {
-  const put: StoredFile[] = [];
-  const remove: string[] = [];
-  let bytes = 0;
-  for (const [key, spelled] of fs.takeChanges()) {
+// The longest wait before what could not be stored is tried again
+const AGAIN_MS = 30000;
+// So much goes into the store at once. Firefox may cut a long write short (web/worker/idb.ts), and the
+// game's thread copies it, twice: late in a long game an automatic save has 90 MB to store, as those
+// before it get other names, and all of it at once held the picture for a tenth of a second
+const PART_BYTES = 8 << 20;
+
+/**
+ * Takes changed files, `most` bytes at once, as store operations: as they are now, and forgotten as
+ * changes. Files of one folder, as a saved game's, stay together however large. What is to be removed
+ * comes with the last part, when all the new files are there. With `wanted`, only folders in which one
+ * of these keys has changed; what is taken is no longer in it, so that every folder has one turn.
+ */
+export function collect(fs: MemFS, most = Infinity, wanted?: Set<string>): { put: StoredFile[]; remove: string[]; bytes: number } {
+  const folderOf = (key: string) => key.slice(0, key.lastIndexOf('/'));
+  const folders = new Map<string, { key: string; spelled: string; node?: VFile }[]>();
+  const gone: string[] = [];
+  for (const [key, spelled] of fs.changes) {
     const node = fs.resolve(fs.root, spelled);
-    if (node && node.kind === 'file') {
+    if (node?.kind !== 'file' && !fs.base.has(key)) {
+      if (!wanted || wanted.has(key)) gone.push(key);
+      continue;
+    }
+    const folder = folderOf(key);
+    if (!folders.has(folder)) folders.set(folder, []);
+    folders.get(folder)!.push({ key, spelled, node: node?.kind === 'file' ? node : undefined });
+  }
+  if (wanted)
+    for (const [folder, files] of [...folders]) if (!files.some((f) => wanted.has(f.key))) folders.delete(folder);
+  const put: StoredFile[] = [];
+  let bytes = 0;
+  for (const [folder, files] of folders) {
+    if (put.length > 0 && bytes + files.reduce((n, f) => n + (f.node?.size ?? 0), 0) > most) break;
+    folders.delete(folder);
+    for (const { key, spelled, node } of files) {
+      fs.changes.delete(key);
+      wanted?.delete(key);
+      if (!node) {
+        put.push({ key, path: spelled, whiteout: true });
+        continue;
+      }
       // An on-demand file moved by the game needs its bytes to be kept at the new path. If they
       // cannot be had now, nothing is kept: a failed fetch must not read as a deletion
       if (!fs.materialize(node)) continue;
@@ -78,42 +111,14 @@ export function collect(fs: MemFS): { put: StoredFile[]; remove: string[]; bytes
       const data = node.data.slice(0, node.size);
       bytes += data.length;
       put.push({ key, path: fs.pathOf(node), data, mtimeMs: Number(node.mtime / 1_000_000n) });
-    } else if (fs.base.has(key)) {
-      put.push({ key, path: spelled, whiteout: true });
-    } else {
-      remove.push(key);
     }
   }
-  return { put, remove, bytes };
-}
-
-// The longest wait before what could not be stored is tried again
-const AGAIN_MS = 30000;
-// So much goes into the store at once. Firefox may cut a long write short (web/worker/idb.ts)
-const BATCH_BYTES = 8 << 20;
-
-/** Cuts store operations into smaller ones. Files of one folder, as a saved game's, stay together;
- *  what is to be removed goes last, when all the new files are there. */
-export function batches(put: StoredFile[], remove: string[]): { put: StoredFile[]; remove: string[] }[] {
-  const folders = new Map<string, StoredFile[]>();
-  for (const r of put) {
-    const folder = r.key.slice(0, r.key.lastIndexOf('/'));
-    folders.set(folder, [...folders.get(folder) ?? [], r]);
+  if (folders.size > 0) return { put, remove: [], bytes };
+  for (const key of gone) {
+    fs.changes.delete(key);
+    wanted?.delete(key);
   }
-  const all: { put: StoredFile[]; remove: string[] }[] = [];
-  let bytes = Infinity;
-  for (const files of folders.values()) {
-    const size = files.reduce((n, r) => n + (r.data?.length ?? 0), 0);
-    if (bytes + size > BATCH_BYTES) {
-      all.push({ put: [], remove: [] });
-      bytes = 0;
-    }
-    all[all.length - 1].put.push(...files);
-    bytes += size;
-  }
-  if (all.length === 0) all.push({ put: [], remove: [] });
-  all[all.length - 1].remove = remove;
-  return all;
+  return { put, remove: gone, bytes };
 }
 
 /**
@@ -130,6 +135,7 @@ export class Persister {
   fail: (error: unknown) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private last: Promise<void> = Promise.resolve();
+  private queued = false; // a flush that has not begun
   private failures = 0; // in a row
   /** The keys of the files the store holds: what the player and the game have made or changed. */
   kept: Set<string>;
@@ -152,33 +158,43 @@ export class Persister {
   flush(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const { put, remove, bytes } = collect(this.fs);
-    if (put.length === 0 && remove.length === 0) return this.last;
-    this.flushes++;
-    this.bytesWritten += bytes;
-    for (const r of put) if (!r.whiteout) this.kept.add(r.key); else this.kept.delete(r.key);
-    for (const k of remove) this.kept.delete(k);
-    const left = batches(put, remove);
-    this.last = this.last
-      .then(async () => {
-        for (; left.length > 0; left.shift()) await this.store.apply(left[0].put, left[0].remove);
-        this.failures = 0;
-      })
-      .then(() => {
-        const names = [...put.map((r) => (r.whiteout ? `-${r.path}` : r.path)), ...remove.map((k) => `-${k}`)];
-        const shown = names.slice(0, 8).join(', ') + (names.length > 8 ? `, and ${names.length - 8} more` : '');
-        this.report(`kept ${put.length} file(s), ${(bytes / 1024).toFixed(0)} KB; removed ${remove.length}: ${shown}`);
-      })
-      .catch((e) => {
-        for (const b of left) {
-          for (const r of b.put) if (!this.fs.changes.has(r.key)) this.fs.changes.set(r.key, r.path);
-          for (const k of b.remove) if (!this.fs.changes.has(k)) this.fs.changes.set(k, k); // names are found in any case
-        }
-        this.failures++;
-        if (this.timer === undefined) this.timer = setTimeout(() => { this.flush(); }, Math.min(AGAIN_MS, this.delayMs * 2 ** this.failures));
-        this.fail(e);
-      });
+    if (this.queued || this.fs.changes.size === 0) return this.last;
+    this.queued = true;
+    this.last = this.last.then(() => {
+      this.queued = false;
+      return this.write(new Set(this.fs.changes.keys()));
+    });
     return this.last;
+  }
+
+  /** Stores what has changed under these keys, part after part; pictures come in between. */
+  private async write(wanted: Set<string>): Promise<void> {
+    let part = collect(this.fs, PART_BYTES, wanted);
+    if (part.put.length + part.remove.length === 0) return;
+    this.flushes++;
+    const names: string[] = [];
+    let bytes = 0, files = 0;
+    try {
+      for (; part.put.length + part.remove.length > 0; part = collect(this.fs, PART_BYTES, wanted)) {
+        for (const r of part.put) if (!r.whiteout) this.kept.add(r.key); else this.kept.delete(r.key);
+        for (const k of part.remove) this.kept.delete(k);
+        await this.store.apply(part.put, part.remove);
+        this.bytesWritten += part.bytes;
+        bytes += part.bytes;
+        files += part.put.length;
+        names.push(...part.put.map((r) => (r.whiteout ? `-${r.path}` : r.path)), ...part.remove.map((k) => `-${k}`));
+      }
+      this.failures = 0;
+      const shown = names.slice(0, 8).join(', ') + (names.length > 8 ? `, and ${names.length - 8} more` : '');
+      this.report(`kept ${files} file(s), ${(bytes / 1024).toFixed(0)} KB; removed ${names.length - files}: ${shown}`);
+    } catch (e) {
+      // The parts after this one are still among the changes
+      for (const r of part.put) if (!this.fs.changes.has(r.key)) this.fs.changes.set(r.key, r.path);
+      for (const k of part.remove) if (!this.fs.changes.has(k)) this.fs.changes.set(k, k); // names are found in any case
+      this.failures++;
+      if (this.timer === undefined) this.timer = setTimeout(() => { this.flush(); }, Math.min(AGAIN_MS, this.delayMs * 2 ** this.failures));
+      this.fail(e);
+    }
   }
 }
 

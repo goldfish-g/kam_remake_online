@@ -11,6 +11,7 @@ import { GLBackend } from './gl.ts';
 import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
+import { besideTheGame } from './store.ts';
 import { Raised, reportText, stamp, withNames } from './crash.ts';
 import type { Fault } from './crash.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
@@ -155,8 +156,13 @@ async function keepFiles(fs: MemFS, database?: string): Promise<void> {
   let store: FileStore;
   let records: StoredFile[];
   try {
-    store = await openStore(database);
-    records = await store.all();
+    const own = await openStore(database);
+    records = await own.all();
+    store = besideTheGame(own, () => {
+      const worker = new Worker(new URL('store-worker.js', import.meta.url), { type: 'module' });
+      worker.postMessage({ open: true, database });
+      return worker;
+    }, () => visible);
   } catch (e) {
     store = new MemoryStore();
     records = [];

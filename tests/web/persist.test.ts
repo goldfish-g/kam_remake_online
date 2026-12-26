@@ -4,7 +4,7 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { Wasi } from '../../web/wasi/wasi.ts';
-import { MemoryStore, Persister, batches, collect, restore, LOGS_KEPT } from '../../web/wasi/persist.ts';
+import { MemoryStore, Persister, collect, restore, LOGS_KEPT } from '../../web/wasi/persist.ts';
 import { whole } from '../../web/worker/idb.ts';
 import type { StoredFile } from '../../web/wasi/persist.ts';
 
@@ -184,13 +184,56 @@ test('changes are written back once, two seconds after the first', async () => {
 });
 
 test('a big write-back goes in parts, a saved game never in two, removals last', () => {
-  const file = (key: string, mb: number) => ({ key, path: key, data: new Uint8Array(mb << 20) });
-  const put = [file('/kmr/saves/a/a.sav', 3), file('/kmr/saves/b/b.sav', 6), file('/kmr/saves/a/a.bas', 2), file('/kmr/saves/b/b.bas', 9), file('/kmr/x', 1)];
-  const parts = batches(put, ['/kmr/saves/c/c.sav']);
-  assert.deepEqual(parts.map((p) => p.put.map((r) => r.key)), [
-    ['/kmr/saves/a/a.sav', '/kmr/saves/a/a.bas'], ['/kmr/saves/b/b.sav', '/kmr/saves/b/b.bas'], ['/kmr/x']]);
-  assert.deepEqual(parts.map((p) => p.remove.length), [0, 0, 1]);
-  assert.deepEqual(batches([], ['/kmr/y']), [{ put: [], remove: ['/kmr/y'] }]);
+  const { fs, unlink, writeFile } = setup();
+  writeFile('kmr/Saves/c.sav', 'c');
+  fs.changes.clear();
+  const file = (path: string, mb: number) => { fs.mark(fs.writeFile(path, new Uint8Array(mb << 20))); };
+  file('/kmr/Saves/a/a.sav', 3);
+  unlink('kmr/Saves/c.sav');
+  file('/kmr/Saves/b/b.sav', 6);
+  file('/kmr/Saves/a/a.bas', 2);
+  file('/kmr/Saves/b/b.bas', 9);
+  file('/kmr/x', 1);
+  const wanted = new Set(fs.changes.keys());
+  const part = () => { const p = collect(fs, 8 << 20, wanted); return [p.put.map((r) => r.key), p.remove]; };
+  assert.deepEqual(part(), [['/kmr/saves/a/a.sav', '/kmr/saves/a/a.bas'], []]);
+  // The game goes on in between: a folder yet to come is taken as it is then, one that had its turn waits
+  file('/kmr/Saves/b/b.spt', 1);
+  file('/kmr/Saves/a/a.sav', 1);
+  assert.deepEqual(part(), [['/kmr/saves/b/b.sav', '/kmr/saves/b/b.bas', '/kmr/saves/b/b.spt'], []]);
+  assert.deepEqual(part(), [['/kmr/x'], ['/kmr/saves/c.sav']]);
+  assert.deepEqual(part(), [[], []]);
+  assert.deepEqual([...fs.changes.keys()], ['/kmr/saves/a/a.sav']);
+});
+
+test('the game plays on while a big write-back goes on', async () => {
+  const store = new MemoryStore();
+  const apply = store.apply.bind(store);
+  const { fs, writeFile } = setup();
+  const save = (n: number, what: string, size = 9 << 20) => {
+    const data = new Uint8Array(size);
+    data.set(new TextEncoder().encode(what));
+    fs.mark(fs.writeFile(`/kmr/Saves/${n}/${n}.sav`, data));
+  };
+  let parts = 0;
+  const persister = new Persister(fs, store);
+  store.apply = async (put, remove) => {
+    await apply(put, remove);
+    // After every part the log is longer; after the first, the game has saved again and deleted one
+    writeFile('kmr/Logs/KaM.log', `line ${++parts}`);
+    if (parts === 1) { save(1, 'newer'); save(3, 'newer'); fs.detach(fs.resolve(fs.root, '/kmr/Saves/2') as never, '2.sav'); }
+  };
+  for (const n of [1, 2, 3]) save(n, 'older');
+  writeFile('kmr/Logs/KaM.log', 'line 0');
+  await persister.flush();
+  assert.ok(parts <= 4, `${parts} parts`);
+  const head = (n: number) => str(store.records.get(`/kmr/saves/${n}/${n}.sav`)?.data?.subarray(0, 5));
+  assert.deepEqual([head(1), head(3)], ['older', 'newer']);
+  store.apply = apply;
+  await persister.flush();
+  assert.deepEqual([head(1), head(3), store.records.has('/kmr/saves/2/2.sav')], ['newer', 'newer', false]);
+  assert.equal(fs.changes.size, 0);
+  assert.deepEqual([...persister.kept].sort(), ['/kmr/logs/kam.log', '/kmr/saves/1/1.sav', '/kmr/saves/3/3.sav']);
 });
 
 test('what the browser did not store is tried again, as it is by then', async () => {
