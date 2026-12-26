@@ -20,7 +20,7 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 
 **Gate G1** (is the simulation, with scripts, correct and fast enough on WebAssembly?): **go** on 2026-12-20, after T2, T3 and T4 passed ([G1.md](G1.md)).
 
-**Gate G2** (is it playable in a browser at the target frame rate?): **not passed yet** (2026-12-25). It waits for the speed test on the owner's devices and the play-through by hand ([G2.md](G2.md)).
+**Gate G2** (is it playable in a browser at the target frame rate?): **yes** (2026-12-26), for Chrome on the owner's laptop and phone ([G2.md](G2.md)).
 
 ## Where measurements were taken
 
