@@ -89,8 +89,9 @@ await click(MAP_TYPE, 1500); await click(MAP_IN_LIST, 1500); await shot('8-map')
 await click(START_MAP, 0);
 check(await begins(), 'a single map begins');
 await shot('9-map-begins');
-check(await scene(`end ${MOST_TICKS}`), 'the opponent ends it', `defeat at tick ${overAt()}`);
-const end = Number(overAt());
+const ended = await scene(`end ${MOST_TICKS}`);
+const end = Number(await until(overAt, 10000)); // what the game says may come later than its answer
+check(ended && end > 0, 'the opponent ends it', `defeat at tick ${end}`);
 await sleep(1000); await shot('10-defeat');
 check(await scene('save accept-map'), 'it is saved at its end');
 await click(FINISH, 2500); await pastFilms(page); await sleep(1500); await shot('11-results');
@@ -102,6 +103,7 @@ await click(REPLAYS, 2500); await click(LAST_REPLAY, 800); await shot('13-replay
 await click(VIEW_REPLAY, 6000);
 log = log.filter((l) => !l.includes('the mission is over'));
 const through = await scene(`end ${end + 50}`);
+await until(overAt, 10000);
 await sleep(1000); await shot('14-replay-end');
 // A check that does not agree with the game stops the replay, and the page asks what to do
 check(through && Math.abs(Number(overAt()) - end) <= 1 && !await page.$('.question'), 'the replay runs to its end, and every check in it agrees with the game', `tick ${overAt()}, the game ended at ${end}`);
