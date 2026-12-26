@@ -2,6 +2,8 @@ unit KM_CommonClasses;
 {$I KaM_Remake.inc}
 interface
 uses
+  {$IFDEF FPC} zstream, {$ENDIF}
+  {$IFDEF WDC} ZLib, {$ENDIF}
   Classes, SysUtils, KM_Points, KM_CommonTypes;
 
   // Delphi 11.0 Alexandria had a bug with Stream.CopyFrom for TCompressionStream
@@ -404,12 +406,14 @@ type
   end;
 
 
+  // To read the game's own packed files, sprites and fonts: at the start of the packed data
+  function NewResourceDecompression(aStream: TStream): TDecompressionStream;
+
+
 implementation
 uses
   Math,
   System.NetEncoding,
-  {$IFDEF FPC} zstream, {$ENDIF}
-  {$IFDEF WDC} ZLib, {$ENDIF}
   KM_CommonUtils, KM_Defaults;
 
 const
@@ -446,6 +450,20 @@ begin
   Val(S2, i2, e2);
   Assert((e2 = 0) or (S2[e2] = NameValueSeparator));
   Result := CompareValue(i1, i2);
+end;
+
+
+function NewResourceDecompression(aStream: TStream): TDecompressionStream;
+begin
+  {$IFDEF KMR_BROWSER}
+  // Unpacking them ends in a checksum over all that comes out, which took as long as the unpacking
+  // itself. The page has checked these files when they were downloaded, so they are read as bare
+  // deflate data, without the two bytes zlib puts before it
+  aStream.Seek(2, soFromCurrent);
+  Result := TDecompressionStream.Create(aStream, True);
+  {$ELSE}
+  Result := TDecompressionStream.Create(aStream);
+  {$ENDIF}
 end;
 
 

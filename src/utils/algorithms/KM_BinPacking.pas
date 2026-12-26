@@ -31,13 +31,14 @@ type
     fRect: TBinRect; //Our dimensions
     fPad: Byte;
     fNotFit: Cardinal; //Minimum size that does not fit
+    fFreeWidth, fFreeHeight: Word; //No free place in here is wider or higher than this
   public
     constructor Create(const aRect: TBinRect; aPad: Byte; aImageID: Integer; aNotFit: Cardinal);
     destructor Destroy; override;
     function Insert(const aItem: TIndexItem): TBin; //Return bin that has accepted the sprite, or nil of Bin is full
     function Width: Word;
     function Height: Word;
-    procedure GetAllItems(var aItems: TKMBinItem);
+    procedure GetAllItems(var aItems: TKMBinItem; var aCount: Integer);
 
     procedure DidNotFit(const aItem: TIndexItem);
     function CanFit(const aItem: TIndexItem): Boolean;
@@ -49,6 +50,7 @@ type
     fHeight: Word;
     fPad: Byte;
     fBins: TList;
+    fItemCount: Integer;
     function CreateNew(aWidth: Word; aHeight: Word): TBin;
   public
     constructor Create(aWidth, aHeight: Word; aPad: Byte);
@@ -74,22 +76,51 @@ begin
 end;
 
 
+// Largest first, those of the same size in the order they came in. There are thousands of sprites, but
+// few different sizes: each size gets its place at once, nothing is compared
+function SortedBySize(const aItems: TIndexSizeArray): TIndexSizeArray;
+var
+  I, size, largest, place, count: Integer;
+  places: array of Integer; // Where the next item of a size goes
+begin
+  largest := 0;
+  for I := 0 to High(aItems) do
+  begin
+    size := aItems[I].X + aItems[I].Y;
+    largest := Max(largest, size);
+  end;
+
+  SetLength(places, largest + 1);
+  for I := 0 to High(aItems) do
+    Inc(places[aItems[I].X + aItems[I].Y]);
+
+  place := 0;
+  for size := largest downto 0 do
+  begin
+    count := places[size];
+    places[size] := place;
+    Inc(place, count);
+  end;
+
+  SetLength(Result, Length(aItems));
+  for I := 0 to High(aItems) do
+  begin
+    size := aItems[I].X + aItems[I].Y;
+    Result[places[size]] := aItems[I];
+    Inc(places[size]);
+  end;
+end;
+
+
 procedure BinPack(aItems: TIndexSizeArray; aMaxSize: Word; aPad: Byte; var aOut: TBinArray);
 var
-  I, K: Integer;
+  I: Integer;
   BinManager: TBinManager;
 begin
   Assert(MakePOT(aMaxSize) = aMaxSize);
 
   //Sort Items by size to improve packing efficiency
-  for I := 0 to High(aItems) do
-    for K := I + 1 to High(aItems) do
-      if (aItems[K].X + aItems[K].Y) > (aItems[I].X + aItems[I].Y) then
-      begin
-        SwapInt(aItems[I].ID, aItems[K].ID);
-        SwapInt(aItems[I].X, aItems[K].X);
-        SwapInt(aItems[I].Y, aItems[K].Y);
-      end;
+  aItems := SortedBySize(aItems);
 
   //Do the packing
   BinManager := TBinManager.Create(aMaxSize, aMaxSize, aPad);
@@ -114,6 +145,8 @@ begin
   fImageID := aImageID;
   fPad := aPad;
   fNotFit := aNotFit;
+  fFreeWidth := aRect.Width;
+  fFreeHeight := aRect.Height;
 end;
 
 
@@ -141,7 +174,7 @@ end;
 function TBin.Insert(const aItem: TIndexItem): TBin;
 begin
   //We can't possibly fit the Item (and our Childs can't either)
-  if (aItem.X + fPad*2 > fRect.Width) or (aItem.Y + fPad*2 > fRect.Height) or (fImageID <> 0) then
+  if (aItem.X + fPad*2 > fFreeWidth) or (aItem.Y + fPad*2 > fFreeHeight) then
     Exit(nil);
 
   //If both childs are nil we can stop recursion and accept the Item
@@ -151,6 +184,8 @@ begin
     if (fRect.Width = aItem.X + fPad*2) and (fRect.Height = aItem.Y + fPad*2) then
     begin
       fImageID := aItem.ID;
+      fFreeWidth := 0;
+      fFreeHeight := 0;
       Exit(Self);
     end;
 
@@ -169,13 +204,19 @@ begin
 
     //Now let the Child1 handle the Item
     Result := fChild1.Insert(aItem);
-    Exit;
+  end else
+  begin
+    //We have both Childs initialized, let them try to accept the Item
+    Result := fChild1.Insert(aItem);
+    if Result = nil then
+      Result := fChild2.Insert(aItem);
   end;
 
-  //We have both Childs initialized, let them try to accept the Item
-  Result := fChild1.Insert(aItem);
-  if Result = nil then
-    Result := fChild2.Insert(aItem);
+  if Result <> nil then
+  begin
+    fFreeWidth := Max(fChild1.fFreeWidth, fChild2.fFreeWidth);
+    fFreeHeight := Max(fChild1.fFreeHeight, fChild2.fFreeHeight);
+  end;
 end;
 
 
@@ -192,20 +233,20 @@ end;
 
 
 //Recursively go through all Bins and collect Image info
-procedure TBin.GetAllItems(var aItems: TKMBinItem);
+procedure TBin.GetAllItems(var aItems: TKMBinItem; var aCount: Integer);
 begin
   if (fChild1 <> nil) and (fChild2 <> nil)  then
   begin
-    fChild1.GetAllItems(aItems);
-    fChild2.GetAllItems(aItems);
+    fChild1.GetAllItems(aItems, aCount);
+    fChild2.GetAllItems(aItems, aCount);
   end
   else
     if fImageID <> 0 then
     begin
-      SetLength(aItems.Sprites, Length(aItems.Sprites) + 1);
-      aItems.Sprites[High(aItems.Sprites)].SpriteID := fImageID;
-      aItems.Sprites[High(aItems.Sprites)].OriginX := fRect.X + fPad;
-      aItems.Sprites[High(aItems.Sprites)].OriginY := fRect.Y + fPad;
+      aItems.Sprites[aCount].SpriteID := fImageID;
+      aItems.Sprites[aCount].OriginX := fRect.X + fPad;
+      aItems.Sprites[aCount].OriginY := fRect.Y + fPad;
+      Inc(aCount);
     end;
 end;
 
@@ -248,6 +289,8 @@ var
   I: Integer;
   B, res: TBin;
 begin
+  Inc(fItemCount);
+
   // Check all Bins (older Bins may still have space for small items)
   for I := 0 to fBins.Count - 1 do
   if TBin(fBins[I]).CanFit(aItem) then
@@ -277,13 +320,16 @@ end;
 // Write all Bins and images positions into array
 procedure TBinManager.GetAllItems(var aOut: TBinArray);
 var
-  I: Integer;
+  I, count: Integer;
 begin
   // Recursively scan all Bins
   SetLength(aOut, fBins.Count);
   for I := 0 to fBins.Count - 1 do
   begin
-    TBin(fBins[I]).GetAllItems(aOut[I]);
+    SetLength(aOut[I].Sprites, fItemCount);
+    count := 0;
+    TBin(fBins[I]).GetAllItems(aOut[I], count);
+    SetLength(aOut[I].Sprites, count);
     aOut[I].Width := TBin(fBins[I]).Width;
     aOut[I].Height := TBin(fBins[I]).Height;
   end;

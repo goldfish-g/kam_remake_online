@@ -170,7 +170,7 @@ uses
   {$IFNDEF NO_OGL}
   KM_Render,
   {$ENDIF}
-  KM_CommonUtils, KM_Log;
+  KM_CommonUtils, KM_CommonClasses, KM_Log;
 
 const
   FONT_INFO: array [TKMFont] of TKMFontInfo = (
@@ -309,7 +309,7 @@ begin
   if not FileExists(aFileName) then Exit;
 
   inputStream := TFileStream.Create(aFileName, fmOpenRead or fmShareDenyNone);
-  decompressionStream := TDecompressionStream.Create(inputStream);
+  decompressionStream := NewResourceDecompression(inputStream);
   try
     SetLength(head, 4);
     decompressionStream.Read(head[1], 4);

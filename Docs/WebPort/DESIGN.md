@@ -439,7 +439,7 @@ As built (P5.6, P8.2, `web/tools/pack.ts`): the site holds `manifest.json` and `
 | `maps` | Mission files of `Maps`, `MapsMP`, `Tutorials` and `Campaigns` (§6.4), campaign `info.cmp` and `images.rxx`, with `.mi` cache files generated at pack time | Map lists | 32 MB, plus 18 MB of campaign sprite packs |
 | lazy | Speech per locale; everything else in map and campaign folders; `data/gfx/video`; the four plain `.rxx` packs used with alpha shadows off | On use | 70 + 305 + 4 + 9 MB |
 | music | Not packed; streamed by path | On use | 87 MB |
-| not shipped | The release's prebuilt `.rxa` atlases (203 MB, incompressible; §7.4 builds them instead), program files | | |
+| not shipped | The release's prebuilt `.rxa` atlases (203 MB, incompressible; the game makes them itself, §7.4), program files | | |
 
 Sizes and the reasoning are in `trials/T0.md` ("KaM Remake release r16397").
 
@@ -502,9 +502,17 @@ As built. P5.6 made five packs of these groups, and the menu waited for all of t
 
 The manifest holds paths, sizes and hashes only, so the site can publish it without publishing the files.
 
-### 7.4 Generated atlases
+### 7.4 Atlases
 
-On first run the sprite packs are bin-packed as today and the result is written as `.rxa` files into the overlay (`SaveToRXAFile`, `src/res/KM_ResSpritesEdit.pas:717`). Later runs load the `.rxa` files directly (`LoadFromRXAFile`, `src/res/KM_ResSprites.pas:841`). The release ships its own `.rxa` files, but they are 203 MB and do not compress, against 9 MB for the `_a.rxx` packs they are built from, so they are not packed (T0, 2026-12-02).
+The game lays its sprites out in atlases at every start, from the `_a.rxx` packs. The release brings the finished atlases as `.rxa` files, but they are 203 MB and do not compress, against 9 MB of packs, so they are not in the site (T0, 2026-12-02).
+
+**Nothing is stored** (P6.5, 2026-12-26). The plan was to write the finished atlases into the player's storage on the first run and to load them afterwards. A stored atlas saves the layout and the copying, but it has to be unpacked and sent to the graphics card just the same, and it holds more than the pack does. The measurements showed that most of the work was not needed at all, on a first visit either:
+
+- **The layout** compared every sprite with every other one to sort them by size, and looked through full corners of an atlas again and again. Now each size gets its place at once, and each part of an atlas knows the widest and the highest place still free in it (`KM_BinPacking.pas`). The rule by which sprites are placed is the same; only sprites of equal size may come in another order.
+- **Copying** goes row by row, not pixel by pixel (`TKMSpritePack.PrepareAtlases`).
+- **Unpacking** ended in a checksum over everything that came out, nearly half of its time. The page has checked these files by their hash when they came, so the browser version leaves it out for sprites and fonts (`NewResourceDecompression`). Saves, replays and what comes over the network keep it.
+
+On the build host, both versions one after the other under the same load: a mission's sprites take 1.0 s instead of 1.8, the game's own part of the start 0.61 s instead of 0.95 (`tests/web/t7/starting.mjs`).
 
 ---
 

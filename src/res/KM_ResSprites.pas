@@ -799,7 +799,7 @@ begin
     if rxxFormat = rxxUnknown then
       Exit;
 
-    decompressionStream := TDecompressionStream.Create(inputStream);
+    decompressionStream := NewResourceDecompression(inputStream);
     try
       decompressionStream.Read(rxxCount, 4);
           
@@ -864,7 +864,7 @@ begin
     if rxxFormat = rxxUnknown then
       Exit;
     
-    decompressionStream := TDecompressionStream.Create(inputStream);
+    decompressionStream := NewResourceDecompression(inputStream);
     try
       decompressionStream.Read(rxxCount, 4);
 
@@ -1373,7 +1373,7 @@ procedure TKMSpritePack.PrepareAtlases(aSpriteInfo: TBinArray; aMode: TKMSpriteA
                                        aFillGFXData: Boolean = True; aOnCheckTerminated: TBooleanFuncSimple = nil);
 var
   I, K, L, M: Integer;
-  CT, CL, Pixel: Cardinal;
+  width, sizeX, sizeY, first, pixel: Integer;
   texID: Cardinal;
   ID: Integer;
   atlasData: TKMCardinalArray;
@@ -1394,51 +1394,42 @@ begin
     for K := 0 to High(aSpriteInfo[I].Sprites) do
     begin
       ID := aSpriteInfo[I].Sprites[K].SpriteID;
-      for L := 0 to fRXData.Size[ID].Y - 1 do
-      for M := 0 to fRXData.Size[ID].X - 1 do
+      width := aSpriteInfo[I].Width;
+      sizeX := fRXData.Size[ID].X;
+      sizeY := fRXData.Size[ID].Y;
+      first := aSpriteInfo[I].Sprites[K].OriginY * width + aSpriteInfo[I].Sprites[K].OriginX;
+
+      for L := 0 to sizeY - 1 do
       begin
-        CT := aSpriteInfo[I].Sprites[K].OriginY;
-        CL := aSpriteInfo[I].Sprites[K].OriginX;
-        Pixel := (CT + L) * aSpriteInfo[I].Width + CL + M;
+        pixel := first + L * width;
         if aMode = saBase then
-          atlasData[Pixel] := fRXData.RGBA[ID, L * fRXData.Size[ID].X + M]
+          Move(fRXData.RGBA[ID, L * sizeX], atlasData[pixel], sizeX * SizeOf(atlasData[0]))
         else
-          atlasData[Pixel] := $FFFFFF or (fRXData.Mask[ID, L * fRXData.Size[ID].X + M] shl 24);
+          for M := 0 to sizeX - 1 do
+            atlasData[pixel + M] := $FFFFFF or (fRXData.Mask[ID, L * sizeX + M] shl 24);
 
         //Fill padding with edge pixels
         if fPad > 0 then
         begin
-          if (M = 0) then
-          begin
-            atlasData[Pixel - 1] := atlasData[Pixel];
-            if (L = 0) then
-              atlasData[Pixel - aSpriteInfo[I].Width - 1] := atlasData[Pixel]
-            else
-            if (L = fRXData.Size[ID].Y - 1) then
-              atlasData[Pixel + aSpriteInfo[I].Width - 1] := atlasData[Pixel];
-          end;
-
-          if (M = fRXData.Size[ID].X - 1) then
-          begin
-            atlasData[Pixel + 1] := atlasData[Pixel];
-            if (L = 0) then
-              atlasData[Pixel - aSpriteInfo[I].Width + 1] := atlasData[Pixel]
-            else
-            if (L = fRXData.Size[ID].Y - 1) then
-              atlasData[Pixel + aSpriteInfo[I].Width + 1] := atlasData[Pixel];
-          end;
-
-          if (L = 0) then                       atlasData[Pixel - aSpriteInfo[I].Width] := atlasData[Pixel];
-          if (L = fRXData.Size[ID].Y - 1) then  atlasData[Pixel + aSpriteInfo[I].Width] := atlasData[Pixel];
+          atlasData[pixel - 1] := atlasData[pixel];
+          atlasData[pixel + sizeX] := atlasData[pixel + sizeX - 1];
         end;
-
-        //Sprite outline
-        if OUTLINE_ALL_SPRITES and (
-          (L = 0) or (M = 0)
-          or (L = fRXData.Size[ID].Y - 1)
-          or (M = fRXData.Size[ID].X - 1)) then
-          atlasData[Pixel] := $FF0000FF;
       end;
+
+      //The padding above and below is the first and the last row, corners included
+      if fPad > 0 then
+      begin
+        Move(atlasData[first - 1], atlasData[first - width - 1], (sizeX + 2) * SizeOf(atlasData[0]));
+        pixel := first + (sizeY - 1) * width;
+        Move(atlasData[pixel - 1], atlasData[pixel + width - 1], (sizeX + 2) * SizeOf(atlasData[0]));
+      end;
+
+      //Sprite outline
+      if OUTLINE_ALL_SPRITES then
+        for L := 0 to sizeY - 1 do
+          for M := 0 to sizeX - 1 do
+            if (L = 0) or (M = 0) or (L = sizeY - 1) or (M = sizeX - 1) then
+              atlasData[first + L * width + M] := $FF0000FF;
     end;
 
     if aFillGFXData then

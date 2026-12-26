@@ -59,6 +59,9 @@ const listen = () => {
       for (const v of data) add(v);
       r.pixels = sum >>> 0;
       r.colours = new Set(data).size;
+      const bytes = new Uint8Array(data.buffer), parts = [];
+      for (let i = 0; i < bytes.length; i += 32768) parts.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+      r.picture = btoa(parts.join(''));
       sum = 0;
     }
     return r;
@@ -100,6 +103,17 @@ for (const view of Object.keys(VIEWS)) {
   say(`${view}: a picture ${a.same[view].toFixed(2)} ms before, ${b.same[view].toFixed(2)} now (${(100 * (b.same[view] / a.same[view] - 1)).toFixed(0)}%); after a tick ${a.fresh[view].toFixed(2)} before, ${b.fresh[view].toFixed(2)} now`);
 }
 let bad = 0;
+// How many pixels are not the same, and how far apart the colours are at the most, of 255
+const apart = (a, b) => {
+  const [x, y] = [a, b].map((g) => Buffer.from(g.picture, 'base64'));
+  let pixels = 0, most = 0;
+  for (let i = 0; i < x.length; i += 4) {
+    const d = Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2]));
+    if (d) pixels++;
+    most = Math.max(most, d);
+  }
+  return `${pixels} of ${x.length / 4}, up to ${most} apart`;
+};
 if (name === 'chromium') {
   for (const p of programs) await p.page.close();
   programs = [];
@@ -124,7 +138,7 @@ if (name === 'chromium') {
   for (const view of Object.keys(VIEWS)) {
     const [a, b] = programs.map((p) => p.got[view]);
     if (a.pixels !== b.pixels) bad++;
-    say(`${view}: ${a.pixels === b.pixels ? 'the same pixels' : 'OTHER PIXELS'}, ${a.sum === b.sum ? 'made in the same way' : 'made in another way'} (${[a, b].map((g) => `${g.calls} calls, ${(g.sent / 1e6).toFixed(1)} MB, ${g.colours} colours`).join(' / ')})`);
+    say(`${view}: ${a.pixels === b.pixels ? 'the same pixels' : `OTHER PIXELS (${apart(a, b)})`}, ${a.sum === b.sum ? 'made in the same way' : 'made in another way'} (${[a, b].map((g) => `${g.calls} calls, ${(g.sent / 1e6).toFixed(1)} MB, ${g.colours} colours`).join(' / ')})`);
   }
 }
 say(`load ${await load()}`);

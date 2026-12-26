@@ -170,7 +170,7 @@ Each decision names what was chosen, why, what was rejected, the trial that prov
   - (b) the player's own KaM Remake installation folder, read in the browser and checked against the published hash manifest.
 - **Cut finer since P8.2** (2026-12-25): 38 packs instead of the first five. The menu waits for four of them, 9 MB with the program; the others come while the game runs (`DESIGN.md` 7.2, `trials/downloads.md`).
 - The public site hosts code and hash manifests only, and uses (b) by default. Source (a) is for development and for any deployment that has permission to host the data.
-- Sprite atlases (`.rxa`) are generated in the browser on first run and cached in the writable overlay.
+- Sprite atlases are made in the browser at every start. Storing them, as first planned, would have saved little; making them has become quicker instead (2026-12-26, `DESIGN.md` 7.4).
 - **Why.** The hosting question (R6) becomes a deployment setting, not an architectural fork.
 - **Proven by.** T0 (sizes), T7d, T7g.
 
@@ -436,7 +436,7 @@ One small Pascal library, run in Node, Chrome, Firefox and Safari.
 
 - Sound effects, speech, music.
 - Save and settings persistence; export and import of saves, replays and maps.
-- First-run atlas generation and caching; loading screens with progress.
+- Quicker making of the atlases; loading screens with progress.
 - Cursors, notices, the two reworked dialogs, locale and fonts, time zone offset.
 - Map editor; replays; campaigns end to end.
 - Crash report: message, host stack trace, log tail, offered as a download.
@@ -507,7 +507,7 @@ Docs/WebPort/            PLAN.md, DESIGN.md, WORK.md, trials/
 | R6 | Rights to the original game's assets. | Section 9 | Player-supplied assets by default (D11). Hosting them would need the rights holder's permission. |
 | R7 | The compatibility layer cannot batch well enough. | T6, T7f | Seen only in the view of a whole large map (T7f). Sending less vertex data (`trials/G2.md`); direct batcher submission for sprites (D9). |
 | R8 | Browser shortcuts collide with game controls (function keys, Ctrl combinations, Escape in fullscreen). | T7b | Settled in T7b: no action is unreachable. The browser keeps F11, F12 and reloading; keyboard lock in fullscreen on Chromium; installed-app mode (P8.3). |
-| R9 | Memory: 4 GB address space, sprite data held in memory. | T3, T7g | Release source data after upload; cached atlases; interpolation off. |
+| R9 | Memory: 4 GB address space, sprite data held in memory. | T3, T7g | Release source data after upload; interpolation off. |
 | R10 | Safari gaps: OGG decoding, storage quotas, OffscreenCanvas defects. The owner has no Safari, so its engine is tested as WebKit on Linux through Playwright, which is not Apple's build. | T7, P8.1 | Safari is a second tier with documented workarounds; a run in Apple's Safari, on a Mac or a remote-browser service, before release. |
 | R11 | Relay: every web player appears from one address; the relay could be abused as a proxy. | T8 | Allow-list from the master server, rate limits, more than one relay. |
 | R12 | PascalScript's RTTI path misbehaves (the game calls it unstable on Delphi). | T1d, T4 | Generated trampolines (D13). |

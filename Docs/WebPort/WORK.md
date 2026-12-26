@@ -4,7 +4,7 @@ Companion to `PLAN.md` (decisions, trials, gates) and `DESIGN.md` (specification
 
 Each package says what it **does**, what it **touches**, when it is **done**, and what it **needs** first. "D" and "T" numbers refer to `PLAN.md`; "§" numbers refer to `DESIGN.md`. Nothing here is ordered by calendar: order comes from the "needs" lines and from the gates.
 
-**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25). The first part of P8.2, smaller downloads, was taken out of its turn (2026-12-25).
+**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25). The first part of P8.2, smaller downloads, was taken out of its turn (2026-12-25). **G2 was passed on 2026-12-26** (`trials/G2.md`). P7 still waits for the owner's word.
 
 Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2 WebAssembly simulation and scripting · P3 Platform layer on the native host · P4 GL compatibility layer · P5 Browser host · P6 Single-player completeness · P7 Multiplayer · P8 Hardening and release
 
@@ -368,7 +368,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 **P5.10 T7 and G2**
 - Does: sub-checks a to g of T7.
 - Done when: `Docs/WebPort/trials/T7.md` and `G2.md` are filed.
-- State (2026-12-24): both are filed. a to e and g passed in Chromium and Firefox. f and the gate wait for the speed test on the owner's PC and phone, h for the play-through by hand.
+- State (2026-12-24): both are filed. a to e and g passed in Chromium and Firefox. f and the gate wait for the speed test on the owner's PC and phone, h for the play-through by hand. **Done on 2026-12-26:** both are in, and the gate is passed.
   - Built: the page's counters and speed test (`?stats`, `?bench`; DESIGN.md 11), the checks in `tests/web/t7/` (`tools/web.sh t7`), and a test server that keeps visitors' reports (`tools/web.sh reports`).
   - Changed because of it: P6.4, the frame pacing (DESIGN.md 4), the keys (DESIGN.md 10).
   - All flavours build, two headless fixtures agree with native, and the flows `persist`, `sys`, `phone`, `question` and `voices` still pass. Three scenes of T6 (`main-menu`, `mission-start`, `late-game-zoomed-in`), captured again with both native builds, match to the same pixel counts as in T6; the others were not rerun.
@@ -419,6 +419,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
   - Not done: the replay's save points, every fifteen minutes of the game (`TKMGameSavePoints`), are still compressed inside the frame, about 0.4 s for the heaviest save on the build host. They are kept in memory until the next save, so they can go the same way.
 
 **P6.5 Atlas cache** — §7.4. Done when: the second start skips bin-packing and the scenes still match.
+- **Done another way, 2026-12-26: nothing is stored, making the atlases became quicker** (`DESIGN.md` 7.4). A stored atlas would have to be unpacked and sent to the graphics card just the same. Making them takes about half the time it did, on a first visit as well. The layout was checked against the old one with made-up sizes: the same places wherever no two sprites are of equal size, and nothing over anything else in any case. With the old order for sprites of equal size, the browser gets the very same graphics calls and pixels in the four views of `tests/web/t7/drawing.mjs`. With the new order a town close up is still the same; from far away single pixels round the other way, 325 of two million with the whole map in view.
 
 **P6.6 Export and import** — saves, replays and maps out through `sys_offer_download`; in through `sys_request_import`. Done when: a save exported from one browser profile loads in another, and a save from the native game loads (subject to P1.12).
 
