@@ -8,7 +8,7 @@
 // map, and the campaign's goals are given by the harness, as nobody fights for them here.
 //
 //   tools/web.sh t7 accept <out> [chromium|firefox] [all|campaign|map]
-import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', part = 'all'] = process.argv.slice(2);
 await serve();
@@ -31,6 +31,7 @@ async function visit() {
   });
   await page.goto('http://127.0.0.1:8080/?trace');
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
+  await pastFilms(page);
   await sleep(1500);
 }
 const click = async (at, ms = 1200) => { await page.mouse.click(...at); await sleep(ms); };
@@ -65,7 +66,7 @@ await click(START_MISSION, 0);
 check(await begins(), 'a campaign\'s first mission begins');
 check(await scene('ticks 3000; save accept-campaign; win; end 50'), 'it is won', `tick ${overAt()}`);
 await sleep(1000); await shot('2-won');
-await click(FINISH, 2500); await shot('3-results');
+await click(FINISH, 2500); await pastFilms(page); await sleep(1500); await shot('3-results');
 await click(NEXT_MISSION, 2500); await shot('4-next-mission');
 const second = await told();
 await click(START_MISSION, 0);
@@ -92,7 +93,7 @@ check(await scene(`end ${MOST_TICKS}`), 'the opponent ends it', `defeat at tick 
 const end = Number(overAt());
 await sleep(1000); await shot('10-defeat');
 check(await scene('save accept-map'), 'it is saved at its end');
-await click(FINISH, 2500); await shot('11-results');
+await click(FINISH, 2500); await pastFilms(page); await sleep(1500); await shot('11-results');
 await click(RESULTS_BACK, 2000); await shot('12-back');
 
 // --- Its replay

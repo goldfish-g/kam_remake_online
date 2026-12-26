@@ -75,7 +75,8 @@ const server = createServer(async (req, res) => {
       res.writeHead(204).end();
       return;
     }
-    const relative = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+    // A folder is its page: a second site can stand in one, for trials
+    const relative = decodeURIComponent(url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname);
     const file = resolve(join(root, relative));
     if (file !== root && !file.startsWith(root + sep)) {
       res.writeHead(403).end();
@@ -84,7 +85,7 @@ const server = createServer(async (req, res) => {
     // Kept by the browser but checked on every use: an unchanged file answers 304 (the game's site,
     // Docs/WebPort/DESIGN.md 7, fetches its packs past the browser's cache and keeps them itself)
     // What the site names by its hash never changes
-    const named = /^\/(assets|open)\/[0-9a-f]{64}$/.test(relative);
+    const named = /^(?:\/touch)?\/(?:assets|open)\/[0-9a-f]{64}$/.test(relative);
     const accepted = String(req.headers['accept-encoding'] ?? '');
     let encoding = '';
     for (const [name, end] of [['br', '.br'], ['gzip', '.gz']])

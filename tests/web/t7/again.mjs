@@ -5,7 +5,7 @@
 //   WITH=<dir> tools/web.sh t7 again <out> [browser] update [deed [times]]     the first visits, and the
 //                          next one, are to the site of a version before, in <dir>/site-before; only the
 //                          deeds whose names hold the word, each done so many times
-import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', update = '', only = '', times = '1'] = process.argv.slice(2);
 const SITE = 'http://127.0.0.1:8080/?trace';
@@ -28,6 +28,7 @@ async function open(shot) {
   page.on('dialog', (d) => d.accept().catch(() => {}));
   await page.goto(SITE);
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
+  await pastFilms(page);
   // The game's thread says what it takes in. One that hangs also takes more and more memory, so the wait
   // for it has an end; but a busy machine is slow without hanging
   const from = Date.now();
@@ -73,6 +74,7 @@ const DEEDS = {
     await campaigns();
     await click(200, 124, 2500);
     await click(760, 695, 3000);
+    await pastFilms(page); // the campaign's own
     await page.screenshot({ path: `${OUT}/${name}-campaign.png` });
     await click(...START_MISSION, 0);
     if (!check(await played(), 'it is played')) return [false];
