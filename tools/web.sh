@@ -190,7 +190,7 @@ case "${1:-}" in
   log)
     docker logs "$NAME" 2>&1 | grep -v '^GET ' ;;
   test)
-    tar -c web tests/web src/res/KM_ResKeys.pas | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+    tar -c web tests/web tests/bench/web/server.ts src/res/KM_ResKeys.pas | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x && node --no-warnings --test tests/web/*.test.ts' ;;
   back)
     docker inspect "$NAME-before" >/dev/null || exit 1

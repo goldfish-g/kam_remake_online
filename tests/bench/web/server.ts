@@ -22,6 +22,7 @@ const types: Record<string, string> = {
   '.tar': 'application/x-tar',
 };
 let counter = 0;
+let parts = 0;
 
 // A visit's report is named <kind>-<date>-<time>-<letters>
 const stampOf = (name: string) => name.replace(/^[a-z]+-/, '');
@@ -58,9 +59,10 @@ const server = createServer(async (req, res) => {
         if (!/^[a-z0-9-]{1,60}$/.test(report.session) || size > 1024 * 1024) throw new Error('bad report');
         const kept = (await readdir(reports)).filter((n) => !n.startsWith('report-')).sort((a, b) => stampOf(a).localeCompare(stampOf(b)));
         for (const old of kept.slice(0, Math.max(0, kept.length - 500))) await rm(join(reports, old));
-        // Put in place whole, so that nobody reads half a report
-        await writeFile(join(reports, `${report.session}.part`), JSON.stringify(report));
-        await rename(join(reports, `${report.session}.part`), join(reports, `${report.session}.json`));
+        // Put in place whole, so that nobody reads half a report; two of one visit can come at once
+        const part = join(reports, `${report.session}.${++parts}.part`);
+        await writeFile(part, JSON.stringify(report));
+        await rename(part, join(reports, `${report.session}.json`));
         console.log(`REPORT ${report.session} | ${report.minutes} min | ${report.renderer} | ${report.device?.userAgent}`);
         res.writeHead(204).end();
         return;
@@ -118,6 +120,7 @@ const server = createServer(async (req, res) => {
     console.log(`GET ${url.pathname} ${req.socket.remoteAddress} 200 ${body.length}`);
     res.writeHead(200, headers).end(body);
   } catch (e) {
+    if (req.method === 'POST') console.log(`${req.method} ${req.url} failed: ${e}`);
     res.writeHead((e as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500).end();
   }
 });
