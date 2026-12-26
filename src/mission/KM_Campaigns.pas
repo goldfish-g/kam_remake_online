@@ -944,6 +944,12 @@ begin
 
   if firstSpriteIndex <= SP.RXData.Count then
   begin
+    {$IFDEF KMR_BROWSER}
+    // There is only the main thread, and a scan's handler may have come here from within Synchronize.
+    // Free Pascal's cannot be nested: when the outer call passed a method and the inner one a
+    // procedure, it runs the outer one again, and again
+    SP.MakeGFX(False, firstSpriteIndex);
+    {$ELSE}
     // Make campaign sprite GFX in the main thread only
     TThread.Synchronize(TThread.CurrentThread, procedure
       begin
@@ -953,6 +959,7 @@ begin
         {$ENDIF}
       end
     );
+    {$ENDIF}
 
     SP.ClearTemp;
     fBackGroundPic.RX := rxCustom;

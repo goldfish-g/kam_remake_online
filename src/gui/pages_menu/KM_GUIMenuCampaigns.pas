@@ -173,8 +173,15 @@ begin
     cmpID := fCampaigns[ColumnBox_Camps.Rows[ColumnBox_Camps.ItemIndex].Tag].Spec.CampaignId;
     camp := fCampaigns.CampaignById(cmpID);
 
-    Image_CampsPreview.RX := camp.BackGroundPic.RX;
-    Image_CampsPreview.TexID := camp.BackGroundPic.ID;
+    {$IFDEF KMR_BROWSER}
+    // The list is also filled behind the main menu, when the game starts. Its picture has to be loaded
+    // there, maybe downloaded, so it waits until the player opens the list
+    if Panel_CampSelect.Visible then
+    {$ENDIF}
+    begin
+      Image_CampsPreview.RX := camp.BackGroundPic.RX;
+      Image_CampsPreview.TexID := camp.BackGroundPic.ID;
+    end;
 
     Memo_CampDesc.Text := camp.Spec.GetCampaignDescription;
     gGameSettings.MenuCampaignName := camp.Spec.IdStr;
@@ -228,8 +235,8 @@ end;
 
 procedure TKMMenuCampaigns.Show;
 begin
-  RefreshList;
   Panel_CampSelect.Show;
+  RefreshList; // after Show: see ListChange
 end;
 
 
