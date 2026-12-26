@@ -296,24 +296,28 @@ begin
     CheckBox_LerpRender.Hint := gResTexts[TX_SETTINGS_LERP_RENDER_HINT];
     CheckBox_LerpRender.OnClick := Change;
 
-    CheckBox_LerpAnims := TKMCheckBox.Create(Panel_GFX, 10, 50, 260, 20, gResTexts[TX_MENU_OPTIONS_LERP_ANIMS], fntMetal);
+    top := 50;
+
+    {$IFNDEF KMR_BROWSER}
+    // The pictures between the pictures are in the release's .rxa files, 213 MB, which the site does not have
+    CheckBox_LerpAnims := TKMCheckBox.Create(Panel_GFX, 10, top, 260, 20, gResTexts[TX_MENU_OPTIONS_LERP_ANIMS], fntMetal);
     CheckBox_LerpAnims.Hint := gResTexts[TX_SETTINGS_LERP_ANIMS_HINT];
     CheckBox_LerpAnims.OnClick := Change;
-
-    top := 70;
+    Inc(top, 20);
+    {$ENDIF}
 
     if IsMenu then
     begin
       {$IFDEF KMR_BROWSER}
       // The browser always waits for the display
-      CheckBox_FullScreen := TKMCheckBox.Create(Panel_GFX, 10, 70, 260, 20, gResTexts[TX_MENU_OPTIONS_FULLSCREEN], fntMetal);
+      CheckBox_FullScreen := TKMCheckBox.Create(Panel_GFX, 10, top, 260, 20, gResTexts[TX_MENU_OPTIONS_FULLSCREEN], fntMetal);
       CheckBox_FullScreen.OnClick := ApplyResolution;
       {$ELSE}
-      CheckBox_VSync := TKMCheckBox.Create(Panel_GFX, 10, 70, 260, 20, gResTexts[TX_MENU_OPTIONS_VSYNC], fntMetal);
+      CheckBox_VSync := TKMCheckBox.Create(Panel_GFX, 10, top, 260, 20, gResTexts[TX_MENU_OPTIONS_VSYNC], fntMetal);
       CheckBox_VSync.OnClick := Change;
       {$ENDIF}
 
-      CheckBox_ShadowQuality := TKMCheckBox.Create(Panel_GFX, 10, 90, 260, 20, gResTexts[TX_MENU_OPTIONS_SHADOW_QUALITY], fntMetal);
+      CheckBox_ShadowQuality := TKMCheckBox.Create(Panel_GFX, 10, top + 20, 260, 20, gResTexts[TX_MENU_OPTIONS_SHADOW_QUALITY], fntMetal);
       CheckBox_ShadowQuality.OnClick := Change;
       Inc(top, 40);
     end;
@@ -587,8 +591,10 @@ begin
 
   TrackBar_Brightness.Position  := gGameSettings.GFX.Brightness;
   CheckBox_LerpRender.Checked   := gGameSettings.GFX.InterpolatedRender;
+  {$IFNDEF KMR_BROWSER}
   CheckBox_LerpAnims.Enabled    := CheckBox_LerpRender.Checked;
   CheckBox_LerpAnims.Checked    := gGameSettings.GFX.InterpolatedAnimations;
+  {$ENDIF}
   TrackBar_ScrollSpeed.Position := Round(gGameSettings.ScrollSpeed / SCROLL_SPEED_MULTIPLIER);
   TrackBar_SFX.Position         := Round(gGameSettings.SFX.SoundFXVolume * TrackBar_SFX.MaxValue);
   TrackBar_Music.Position       := Round(gGameSettings.SFX.MusicVolume * TrackBar_Music.MaxValue);
@@ -666,9 +672,13 @@ begin
 
   gGameSettings.GFX.Brightness         := TrackBar_Brightness.Position;
   gGameSettings.GFX.InterpolatedRender := CheckBox_LerpRender.Checked;
+  {$IFNDEF KMR_BROWSER}
   gGameSettings.GFX.InterpolatedAnimations := CheckBox_LerpAnims.Checked;
+  {$ENDIF}
 
+  {$IFNDEF KMR_BROWSER}
   CheckBox_LerpAnims.Enabled       := CheckBox_LerpRender.Checked;
+  {$ENDIF}
 
   gGameSettings.ScrollSpeed        := TrackBar_ScrollSpeed.Position * SCROLL_SPEED_MULTIPLIER;
   gGameSettings.SFX.SoundFXVolume      := TrackBar_SFX.Position / TrackBar_SFX.MaxValue;

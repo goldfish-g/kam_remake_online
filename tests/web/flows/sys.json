@@ -4,7 +4,7 @@
   "steps": [
     {"eval": "new Date().toString()"},
     {"click": [512, 474]}, {"wait": 1500},
-    {"click": [90, 134]}, {"wait": 1500},
+    {"click": [90, 111]}, {"wait": 1500},
     {"eval": "!!document.fullscreenElement"}, {"shot": "fullscreen"},
     {"eval": "document.exitFullscreen().then(() => !!document.fullscreenElement)"}, {"wait": 1000},
     {"click": [211, 648]}, {"wait": 1000}, {"click": [512, 474]}, {"wait": 1500}, {"shot": "options-after"},

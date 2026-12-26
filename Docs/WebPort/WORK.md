@@ -449,7 +449,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 - **Done 2026-12-26** (`web/worker/crash.ts`, DESIGN.md 11). The page says "The game stopped with an error." with "Save report" and "Reload". The report is a text file with the error, the Pascal functions it came from, the version, the browser and the end of the game's log. It goes nowhere by itself. Checked with an exception and a processor's fault in a mission (`tests/web/t7/crash.mjs`).
 
 **P6.11 Menu pruning** — hides what version 1 does not have: videos, display resolution, LAN, local server, open-folder buttons.
-- **Built 2026-12-25.** Gone in the browser: multiplayer (until P7) and leaving the game in the main menu; resolution, refresh rate and waiting for the display in the options; the drawing's version beside the game's.
+- **Built 2026-12-25.** Gone in the browser: multiplayer (until P7) and leaving the game in the main menu; resolution, refresh rate and waiting for the display in the options; the drawing's version beside the game's. Since 2026-12-26 the option for smoother animations too: the pictures it shows between the drawn ones are only in the release's `.rxa` files (213 MB), so in the browser it did nothing.
 
 **P6.12 Acceptance** — a campaign mission, a skirmish, a replay and a map-editor session completed in Chrome and Firefox; a three-hour session shows no upward trend in memory.
 
