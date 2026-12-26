@@ -2,9 +2,10 @@
 // (tools/web.sh t7 <check>): the project's test server over the site in /w/site, whose reports the
 // game's counters send (web/shell/stats.ts), and the browsers.
 import { spawn, execFileSync } from 'node:child_process';
-import { readdir, readFile, mkdir } from 'node:fs/promises';
+import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { chromium, firefox, webkit } from 'playwright';
 
 export const OUT = '/out';
@@ -166,4 +167,38 @@ export async function until(test, ms = 180000, every = 500) {
   }
   return undefined;
 }
-export const screenshot = (file) => run('import', ['-window', 'root', file]);
+/** A PNG file of these pixels, row by row, with three or four bytes each. */
+export function png(width, height, pixels) {
+  const each = pixels.length / width / height;
+  const chunk = (type, data) => {
+    const b = Buffer.concat([Buffer.alloc(4), Buffer.from(type), data, Buffer.alloc(4)]);
+    b.writeUInt32BE(data.length, 0);
+    b.writeUInt32BE(crc32(b.subarray(4, -4)), b.length - 4);
+    return b;
+  };
+  const size = Buffer.alloc(13);
+  size.writeUInt32BE(width, 0);
+  size.writeUInt32BE(height, 4);
+  size.set([8, each === 4 ? 6 : 2, 0, 0, 0], 8);
+  const rows = Array.from({ length: height }, (_, y) => [Buffer.from([0]), pixels.subarray(y * width * each, (y + 1) * width * each)]).flat();
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', size), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** The whole screen, browser windows and all: Xvfb keeps it in a file (-fbdir, tools/web.sh), as xwd has it. */
+export async function screenshot(file) {
+  const xwd = await readFile('/tmp/Xvfb_screen0');
+  const [head, width, height, line, colours] = [0, 4, 5, 12, 19].map((n) => xwd.readUInt32BE(4 * n));
+  const pixels = Buffer.alloc(3 * width * height);
+  for (let y = 0, to = 0; y < height; y++)
+    for (let x = 0, from = head + 12 * colours + y * line; x < width; x++, from += 4)
+      for (const colour of [2, 1, 0]) pixels[to++] = xwd[from + colour];
+  await writeFile(file, png(width, height, pixels));
+}
+
+/** At a player's first visit the opening films play, where the site has them: a key leads past them. */
+export async function pastFilms(page) {
+  for (let i = 0; i < 10 && await page.evaluate(() => !!document.querySelector('video')); i++) {
+    await page.keyboard.press('Escape');
+    await sleep(400);
+  }
+}

@@ -474,7 +474,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P6.14 Films** — the original game's short films where the desktop plays them (`DESIGN.md` 8.3). They are the original's and never in the repository; `tools/films.sh` makes them for a site. Done when: opening, campaign and mission films play in Chromium and Firefox, one press skips, a film that fails holds up nothing, and the start is no slower (`tests/web/t7/films.mjs`).
 
-**P6.15 Playing offline** — who has been there once starts the game, plays what the device has and saves, all without a connection. No large download the player has not chosen. Done when: that holds behind a password too, an update of the site still reaches everyone, and the space it takes is known.
+**P6.15 Playing offline** — who has been there once starts the game, plays what the device has and saves, all without a connection. No large download the player has not chosen. Done when: that holds behind a password too, an update of the site still reaches everyone, and the space it takes is known (`DESIGN.md` 7.5, `tests/web/t7/away.mjs`).
 
 **P6.16 Better controls on the phone** — first a look at how the game is played on a phone today and a proposal with real screens, two variants at most; the owner chooses, then it is built. Editing maps on a phone stays as it is.
 

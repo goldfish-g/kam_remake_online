@@ -17,6 +17,8 @@
 #                                                       ?stats shows and sends the counters of an
 #                                                       ordinary visit; ?own takes the game's files
 #                                                       from the player's own installation
+#   tools/web.sh shell <site dir>                       makes anew what the page starts from without a
+#                                                       connection; the others do so themselves
 #   tools/web.sh films <folder> <site dir>              puts the films into a site, made by
 #                                                       tools/films.sh; they are the original game's
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
@@ -93,6 +95,19 @@ open_files() {
   git ls-files -z 'data/*.json' 'data/*.libx' 'data/*.txt' | tar -c --null -T - --transform 's,^,open/,'
 }
 
+# What the page needs to start without a connection, for its service worker (DESIGN.md 7.5): shell.json
+# in the site folder. Last, as it names what the others have written
+shell_of() {
+  list=$(mktemp) # outside of the site, whose files are being listed
+  tar -c web -C "$1" --exclude=./assets --exclude=./open --exclude='*.br' --exclude='*.gz' --exclude=./kmr.symbols --transform 's,^\.,site,' . |
+    docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+      sh -c 'mkdir -p /w && cd /w && tar -x && node --no-warnings web/tools/shell.ts site >&2 && cat site/shell.json' > "$list"
+  [ -s "$list" ] || { echo "no shell.json for $1" >&2; exit 1; }
+  cp "$list" "$1/shell.json.new"
+  rm "$list"
+  mv "$1/shell.json.new" "$1/shell.json"
+}
+
 # The site as a tar archive on standard output, as w/site. With a site in $2 from before, its players
 # keep what has not changed (web/tools/pack.ts, earlier.json)
 build_site() {
@@ -141,6 +156,7 @@ case "${1:-}" in
     OUT=${3:?site dir}
     mkdir -p "$OUT"
     build_site "$GAME" "${BEFORE:-}" | tar -x -C "$OUT" --strip-components=2
+    shell_of "$OUT"
     ;;
   code)
     OUT=${2:?usage: WEB=<dir> tools/web.sh code <site dir>}
@@ -153,6 +169,7 @@ case "${1:-}" in
     } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C /w/site .' \
       | tar -x -C "$OUT"
+    shell_of "$OUT"
     ;;
   bench)
     SAVED=${2:?usage: tools/web.sh bench <saved game folder> <site dir>}
@@ -167,6 +184,10 @@ case "${1:-}" in
     } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --add bench site "Bench/$1" >&2 && tar -c -C site .' - "$NAMED" \
       | tar -x -C "$OUT"
+    shell_of "$OUT"
+    ;;
+  shell)
+    shell_of "${2:?usage: tools/web.sh shell <site dir>}"
     ;;
   films)
     FILMS=${2:?usage: tools/web.sh films <folder> <site dir>}
@@ -178,6 +199,7 @@ case "${1:-}" in
     } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --films films site >&2 && tar -c -C site .' \
       | tar -x -C "$OUT"
+    shell_of "$OUT"
     ;;
   start)
     GAME=${2:?usage: WEB=<dir> tools/web.sh start <game folder> [port]}
@@ -247,7 +269,7 @@ case "${1:-}" in
     C=kmr-web-t7-$CHECK-$$
     trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
     docker create --name "$C" --init --shm-size=2g --network none --add-host kmr-server:127.0.0.1 --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" \
-      "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1920x1080x24" node /e2e/t7/$CHECK.mjs "$@" >/dev/null
+      "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1920x1080x24 -fbdir /tmp" node /e2e/t7/$CHECK.mjs "$@" >/dev/null
     tar -c --transform 's,^tests/web/,e2e/,' tests/web/t7 | docker cp - "$C:/"
     tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$C:/"
     [ -z "${WITH:-}" ] || tar -c -C "$WITH" --transform 's,^\.,with,' . | docker cp - "$C:/"

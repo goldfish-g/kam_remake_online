@@ -477,6 +477,8 @@ worker.onmessage = (ev: MessageEvent) => {
       sessionStorage.removeItem('kmr-again');
       status.remove();
       canvas.focus();
+      // So that the page can start without a connection (sw.ts). Not where the game is measured
+      if (!report) navigator.serviceWorker?.register('sw.js').then((r) => r.active?.postMessage('renew')).catch(() => {});
       void bench();
       break;
     case 'stats': report?.update(m); break;

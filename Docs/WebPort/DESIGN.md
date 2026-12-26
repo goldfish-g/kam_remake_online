@@ -521,6 +521,17 @@ The game lays its sprites out in atlases at every start, from the `_a.rxx` packs
 
 On the build host, both versions one after the other under the same load: a mission's sprites take 1.0 s instead of 1.8, the game's own part of the start 0.61 s instead of 0.95 (`tests/web/t7/starting.mjs`).
 
+### 7.5 Without a connection
+
+Who has been there once can start the game, play what the device has and save, without a connection (P6.15). The packs are in the browser's storage already (6.4), so what lacks is the page itself.
+
+- **The shell** is all the page needs to start: its scripts, `kmr.wasm` and `manifest.json`, about 10 MB. `web/tools/shell.ts` lists its files and their hashes in `shell.json`, as the last step of every change to a site. The service worker (`web/shell/sw.ts`) keeps one whole shell of one version in the browser's cache storage. The page registers it once the game runs, and lets it look for a new version at every start.
+- **With a connection nothing changes.** The page always asks the site first, so an update arrives at once, and the packs are fetched as before. The browser's copy is used when the site does not answer, or not within six seconds, or says that it is out of order (a status from 500 on).
+- **Never two versions at once.** A page that began with the kept shell gets everything of it, its workers' scripts too. A new version is fetched beside the old one and takes its place when it is complete and every hash is right.
+- **A password in front of the site.** Only the browser itself can ask for it, not a service worker. Any answer but a good one or an outage therefore makes the service worker take itself out and load the page once more, which is then between the site and the browser. The page puts the service worker back when the game runs.
+- **What is not there:** music, speech, the campaigns' voices, films, and the media of multiplayer maps are fetched when the game first wants them (6.4). Speech, voices and map media are kept from then on; music and films only as long as the browser's ordinary cache has them. Without a connection the game goes on without what is not there. All of it together is up to 480 MB, so nobody gets it unasked.
+- **Secure addresses only.** Browsers have service workers for HTTPS and for the machine itself, not for a plain HTTP address in the home network.
+
 ---
 
 ## 8. Audio
@@ -719,7 +730,7 @@ As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts
 - **One's own music and changed graphics** (the folders `Music` and `Modding graphics`) neither.
 - **Names in Chinese, Japanese or Korean** cannot be typed, as the game takes single keys and not what an input method composes. They are shown.
 - **A map's script and texts** are edited outside: the map saved to a file, changed, and opened again. On the desktop they lie in the folder.
-- **Without a connection** the game does not start, though most of it is stored. A game that runs goes on; what has not come yet is missing until the connection is back.
+- **Without a connection** speech is missing until it has been heard once with one, and music and films may be missing even then (7.5).
 - **One window at a time.** Two of them would write to the same storage.
 - **Some keys belong to the browser:** Ctrl+N, T, W and Tab, which the game does not use, and in Firefox Escape in full screen.
 
