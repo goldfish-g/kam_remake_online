@@ -67,8 +67,8 @@ async function visit(context, search = '', film) {
 const newContext = (locale = 'en-GB') => browser.newContext({ viewport: { width: 1024, height: 768 }, locale });
 const text = (s) => (s ? `${s.file}, ${s.at.toFixed(1)} of ${s.length?.toFixed(1)} s, ${s.width} wide${s.muted ? ', silent' : ''}, began after ${(s.begins - s.from).toFixed(0)} ms` : 'none');
 // Places on a screen of 1024 x 768
-const SINGLE_PLAYER = [512, 354], CAMPAIGNS = [512, 454], FIRST_CAMPAIGN = [200, 164], SECOND_CAMPAIGN = [200, 184], OPEN_CAMPAIGN = [754, 695];
-const NOWHERE = [20, 400];
+const SINGLE_PLAYER = [512, 354], CAMPAIGNS = [512, 454], SHATTERED_KINGDOM = [200, 124], OPEN_CAMPAIGN = [754, 695];
+const NOWHERE = [20, 400], END_MISSION = [512, 439];
 
 if (wanted('opening')) {
   const context = await newContext();
@@ -101,7 +101,7 @@ if (wanted('campaign')) {
   check(!await v.on(), 'a key skips the opening too');
   await v.click(SINGLE_PLAYER);
   await v.click(CAMPAIGNS, 2500);
-  await v.click(FIRST_CAMPAIGN);
+  await v.click(SHATTERED_KINGDOM);
   await v.shot('campaigns');
   await v.click(OPEN_CAMPAIGN, 0);
   const logo = await v.playing(2);
@@ -125,14 +125,16 @@ if (wanted('end')) {
   check((await v.shown()).length === 0, 'where the game is measured there is no opening');
   await v.click(NOWHERE, 300);
   for (const [i, [steps, file]] of [
-    ['map "Maps/Across the Desert/Across the Desert.dat"; ticks 100; win; ticks 5', /^data\/gfx\/video\/Victory/],
-    ['campaign TSK 4; ticks 100; win; ticks 5', /TSK04\/Victory/],
+    ['map "Maps/A Farmers Wish/A Farmers Wish.dat"; ticks 100; win; end 50', /^data\/gfx\/video\/Victory/],
+    ['campaign TSK 4; ticks 100; win; end 50', /TSK04\/Victory/],
   ].entries()) {
-    await v.scene(steps);
+    if (!check(await v.scene(steps), 'a mission is won')) break;
+    await sleep(500);
+    await v.click(END_MISSION, 0);
     const s = await v.playing(i + 1, 1);
     await v.shot(`victory-${i + 1}`);
-    check(file.test(s?.file), 'a mission is won: its film', text(s));
-    check(await until(async () => (await v.last()).to, 60000, 200) && (await v.last()).ended, 'it runs to its end and is gone by itself', text(await v.last()));
+    check(file.test(s?.file), 'its film', text(s));
+    check(await until(async () => (await v.last())?.to, 60000, 200) && (await v.last())?.ended, 'it runs to its end and is gone by itself', text(await v.last()));
     await sleep(1000);
     await v.shot(`after-victory-${i + 1}`);
   }
