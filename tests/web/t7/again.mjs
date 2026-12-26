@@ -12,8 +12,7 @@ let failures = 0;
 const check = (ok, text, more = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${text}${more ? ` (${more})` : ''}`); if (!ok) failures++; return ok; };
 let server;
 const site = async (before) => { server?.stop(); await sleep(300); server = await serve(8080, before ? '/with/site-before' : '/w/site'); };
-// The menu's lines have moved since: the options in the site before and in this one
-const OPTIONS = { before: [512, 514], now: [512, 474] };
+const OPTIONS = [512, 474];
 
 const browser = await engines[name].launch(LAUNCH[name]);
 let context, page, log;
@@ -79,7 +78,7 @@ const DEEDS = {
     if (!before) { // one that hangs could not go on
       await sleep(1500);
       check(await open(), 'the next visit');
-      await click(...OPTIONS.now);
+      await click(...OPTIONS);
       await click(706, 87 + 9 * 20);
       const locale = () => reader([SETTINGS, '\\bLocale="([^"]*)"']);
       check(await until(async () => await locale() !== 'eng', 20000), 'the game goes on in it', await locale());
@@ -107,7 +106,7 @@ const DEEDS = {
   },
   async 'settings were changed'(before) {
     const was = await reader([SETTINGS, '<SFX\\b[^>]*\\bVolume="([^"]*)"']);
-    await click(...(before ? OPTIONS.before : OPTIONS.now));
+    await click(...OPTIONS);
     await click(600, 109, 2000);
     const is = await reader([SETTINGS, '<SFX\\b[^>]*\\bVolume="([^"]*)"']);
     return [is !== was, async () => check(await reader([SETTINGS, '<SFX\\b[^>]*\\bVolume="([^"]*)"']) === is, 'and they are as set', is)];

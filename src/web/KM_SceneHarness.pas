@@ -21,6 +21,8 @@ unit KM_SceneHarness;
                                           HeadlessSim --replay
     editor <path.dat>                     open a map in the map editor
     ticks <n>                             play until the game's tick counter has moved on by n
+    end <n>                               play until the mission is won or lost, which has to come within n ticks
+    win                                   the player's goals are reached; the game says so at its next tick
     pictures <n>                          draw the view n times, for measuring what that takes
     reveal                                show the player the whole map
     view <x> <y>                          centre the view on this tile
@@ -170,8 +172,10 @@ end;
 
 
 // Plays until the game's tick counter has moved on by aCount. One update can play several ticks:
-// a replay applies the speed changes it recorded, and above x5 an update plays more than one
-procedure PlayTicks(aCount: Integer);
+// a replay applies the speed changes it recorded, and above x5 an update plays more than one.
+// aToEnd: only until the mission is won or lost, which has to come before aCount ticks are over; the
+// player then has the question that follows on the screen
+procedure PlayTicks(aCount: Integer; aToEnd: Boolean = False);
 var
   target, last: Cardinal;
   stuck: Integer;
@@ -186,9 +190,16 @@ begin
     TKMInlineThread.RunPending;
     if gGame = nil then
       raise EScene.Create('the game stopped');
-    // A finished mission pauses the game; play on, as HeadlessSim does
     if gGame.IsPaused then
+    begin
+      if aToEnd then
+      begin
+        HostLog(0, Format('the mission is over at tick %d', [gGame.Params.Tick]));
+        Exit;
+      end;
+      // A finished mission pauses the game; play on, as HeadlessSim does
       gGame.Hold(False, grWin);
+    end;
     if gGame.Params.Tick = last then
     begin
       Inc(stuck);
@@ -199,6 +210,8 @@ begin
       stuck := 0;
     last := gGame.Params.Tick;
   end;
+  if aToEnd then
+    raise EScene.CreateFmt('the mission is not over at tick %d', [last]);
 end;
 
 
@@ -341,6 +354,15 @@ begin
   else
   if cmd = 'ticks' then
     PlayTicks(IntArg(w, 1))
+  else
+  if cmd = 'end' then
+    PlayTicks(IntArg(w, 1), True)
+  else
+  if cmd = 'win' then
+  begin
+    NeedGame(cmd);
+    gGame.PlayerVictory(gMySpectator.HandID);
+  end
   else
   if cmd = 'pictures' then
   begin
