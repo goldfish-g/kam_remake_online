@@ -2,11 +2,12 @@
 // Then the menu has to come. (On 2026-12-25 it did not for whoever had looked at a campaign.)
 //
 //   tools/web.sh t7 again <out> [chromium|firefox]
-//   WITH=<dir> tools/web.sh t7 again <out> [browser] update     the first visits, and a second one to those
-//                          that hang, are to the site of a version before, in <dir>/site-before
-import { LAUNCH, OUT, engines, serve, sleep, until } from './lib.mjs';
+//   WITH=<dir> tools/web.sh t7 again <out> [browser] update [deed [times]]     the first visits, and the
+//                          next one, are to the site of a version before, in <dir>/site-before; only the
+//                          deeds whose names hold the word, each done so many times
+import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
 
-const [name = 'chromium', update = ''] = process.argv.slice(2);
+const [name = 'chromium', update = '', only = '', times = '1'] = process.argv.slice(2);
 const SITE = 'http://127.0.0.1:8080/?trace';
 let failures = 0;
 const check = (ok, text, more = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${text}${more ? ` (${more})` : ''}`); if (!ok) failures++; return ok; };
@@ -15,7 +16,7 @@ const site = async (before) => { server?.stop(); await sleep(300); server = awai
 const OPTIONS = [512, 474];
 
 const browser = await engines[name].launch(LAUNCH[name]);
-let context, page, log;
+let context, page, log, opened;
 
 /** Opens the site; whether the menu comes: drawn, and the game's thread answers. */
 async function open(shot) {
@@ -27,12 +28,20 @@ async function open(shot) {
   page.on('dialog', (d) => d.accept().catch(() => {}));
   await page.goto(SITE);
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
-  // The game's thread says what it takes in. One that hangs also takes more and more memory: no waiting for it
-  let x = 300;
-  const answers = await until(async () => { await page.mouse.move(++x, 700); return log.some((l) => l.startsWith('input ')); }, 8000, 250);
-  await sleep(700);
-  const picture = await page.screenshot(shot ? { path: `${OUT}/${name}-${shot}.png` } : {});
-  return !!answers && picture.length > 100000;
+  // The game's thread says what it takes in. One that hangs also takes more and more memory, so the wait
+  // for it has an end; but a busy machine is slow without hanging
+  const from = Date.now();
+  let x = 300, answered = 0;
+  const bytes = []; // of each picture until there is more on it than a plain colour
+  const comes = await until(async () => {
+    await page.mouse.move(++x, 700);
+    if (!answered && log.some((l) => l.startsWith('input '))) { answered = Date.now(); await sleep(700); }
+    if (!answered) return false;
+    bytes.push((await page.screenshot(shot ? { path: `${OUT}/${name}-${shot}.png` } : {})).length);
+    return bytes.at(-1) > 100000;
+  }, 25000, 250);
+  opened = `${answered ? `an answer after ${((answered - from) / 1000).toFixed(1)} s` : 'no answer'}, pictures of ${bytes.join(', ')} bytes, the last after ${((Date.now() - from) / 1000).toFixed(1)} s`;
+  return !!comes;
 }
 const click = async (x, y, ms = 900) => { await page.mouse.click(x, y); await sleep(ms); };
 const running = () => log.filter((l) => l.startsWith('leave warning')).pop() === 'leave warning true';
@@ -114,7 +123,7 @@ const DEEDS = {
 };
 const START_MISSION = [894, 733]; // on the campaign's own page
 
-for (const [what, deed] of Object.entries(DEEDS)) {
+for (const [what, deed] of Object.entries(DEEDS).filter(([what]) => what.includes(only)).flatMap((d) => Array(+times).fill(d))) {
   console.log(`-- ${what}`);
   context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   page = undefined;
@@ -125,7 +134,12 @@ for (const [what, deed] of Object.entries(DEEDS)) {
   await sleep(1000);
   const n = Object.keys(DEEDS).indexOf(what) + 1;
   if (update) {
-    console.log(`       the next visit to the site before: ${await open() ? 'the menu comes' : 'IT HANGS'}`);
+    const comes = await open(`${n}-before`);
+    console.log(`       the next visit to the site before: ${comes ? 'the menu comes' : 'IT HANGS'} (${opened}; load ${(await load()).split(' ')[0]})`);
+    if (!comes) {
+      console.log(log.slice(-25).map((l) => `         ${l.slice(0, 200)}`).join('\n'));
+      await page.screenshot({ path: `${OUT}/${name}-hangs-${Date.now()}.png` });
+    }
     await page.close(); page = undefined;
     await site(false);
   }
