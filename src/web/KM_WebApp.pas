@@ -73,6 +73,9 @@ function kmr_save_settings(aHidden: LongBool): LongBool;
 // starts: the end of a saved game's file, compressed as the game would have (TKMemoryStream).
 // aData is freed; the result is aOutSize bytes for the caller to free
 function kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer;
+// The point sys_compress_point gave by this number, compressed; or no data, when that has failed. The
+// host frees aData
+procedure kmr_point_compressed(aNumber: Integer; aData: Pointer; aSize: Integer);
 
 // Runs scene steps (KM_SceneHarness), UTF-8, and plays on from there; False when one failed, which
 // the log says. For the browser's speed test (trial T7 item f), not for players
@@ -342,7 +345,7 @@ begin
   if not Ready then Exit;
   try
     gMain.Frame(aNowMs, aVisible);
-    FailIfAsked;
+    DoWhatWasAsked;
     if GameView <> nil then
       if TimeGetFrozen then
         GameView.DrawnFor(aNowMs)
@@ -663,6 +666,20 @@ begin
     on E: Exception do
       HostLog(2, 'compressing a saved game failed: ' + E.Message);
   end;
+end;
+
+
+procedure kmr_point_compressed(aNumber: Integer; aData: Pointer; aSize: Integer);
+begin
+  if not Ready then Exit;
+  {$IFDEF KMR_BROWSER}
+  try
+    if gGame <> nil then
+      gGame.SavePoints.Compressed(aNumber, aData, aSize);
+  except
+    on E: Exception do Crash(E);
+  end;
+  {$ENDIF}
 end;
 
 

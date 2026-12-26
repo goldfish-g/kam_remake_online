@@ -38,6 +38,7 @@ procedure kmr_files_ready; begin KM_WebApp.kmr_files_ready; end;
 function kmr_save_settings(aHidden: LongBool): LongBool; begin Result := KM_WebApp.kmr_save_settings(aHidden); end;
 function kmr_scene(aSteps: PAnsiChar; aLen: Integer): LongBool; begin Result := KM_WebApp.kmr_scene(aSteps, aLen); end;
 function kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Pointer; begin Result := KM_WebApp.kmr_compress(aData, aSize, aOutSize); end;
+procedure kmr_point_compressed(aNumber: Integer; aData: Pointer; aSize: Integer); begin KM_WebApp.kmr_point_compressed(aNumber, aData, aSize); end;
 
 // Memory the page writes into before a call that takes a pointer (pasted text)
 function kmr_alloc(aSize: Integer): Pointer; begin Result := GetMem(aSize); end;
@@ -46,7 +47,7 @@ procedure kmr_free(aPtr: Pointer); begin FreeMem(aPtr); end;
 exports
   kmr_init, kmr_frame, kmr_frame_ahead, kmr_shown, kmr_resize, kmr_focus, kmr_shutdown, kmr_running,
   kmr_key_down, kmr_key_up, kmr_char, kmr_mouse_down, kmr_mouse_up, kmr_mouse_move, kmr_mouse_wheel,
-  kmr_paste, kmr_dialog_result, kmr_fullscreen, kmr_music_ended, kmr_files_imported, kmr_files_ready, kmr_save_settings, kmr_scene, kmr_compress,
+  kmr_paste, kmr_dialog_result, kmr_fullscreen, kmr_music_ended, kmr_files_imported, kmr_files_ready, kmr_save_settings, kmr_scene, kmr_compress, kmr_point_compressed,
   kmr_alloc, kmr_free;
 
 begin

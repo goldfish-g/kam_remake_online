@@ -17,6 +17,11 @@ unit KM_SceneHarness;
     load <name>                           load a single-player save from Saves/, to play it on, as
                                           the menu does
     save <name>                           save the game, as the menu does
+    points <n> [atonce]                   play n ticks, with a point for the replay to go back to at each
+    point [atonce] [autosave]             the game makes such a point in its next tick, as it does every
+                                          fifteen minutes; compressed in that tick (as before
+                                          2026-12-26); and saves itself a tick later, as it does then too
+    back <tick>                           in a replay: to the last point before this tick
     replay <path.sav>                     play the replay of this save from the game's start, as
                                           HeadlessSim --replay
     editor <path.dat>                     open a map in the map editor
@@ -57,8 +62,8 @@ interface
 // which step failed and why
 function RunSceneSteps(const aSteps: string; out aError: string): Boolean;
 
-// Called with every frame; does nothing but what the step "fail" asked for
-procedure FailIfAsked;
+// Called with every frame; does nothing but what the steps "fail" and "point" asked for
+procedure DoWhatWasAsked;
 
 {$IFDEF KMR_HOST_SDL}
 // Runs the steps against the started game, then writes the frame to aShotFile as PNG.
@@ -70,7 +75,7 @@ implementation
 uses
   SysUtils, Classes, TypInfo,
   KM_Defaults, KM_CommonTypes, KM_CommonUtils, KM_Points, KM_GameTypes, KM_MapTypes, KM_InterfaceTypes,
-  KM_GameApp, KM_Game, KM_GameParams, KM_GameSettings, KM_Cursor, KM_HostAPI, KM_WebThreads, KM_HandsCollection,
+  KM_GameApp, KM_Game, KM_GameSavePoints, KM_GameParams, KM_GameSettings, KM_Cursor, KM_HostAPI, KM_WebThreads, KM_HandsCollection,
   KM_HandSpectator, KM_MapEditor,
   {$IFDEF KMR_HOST_SDL}
   KM_Render, KM_IoGraphicUtils, KM_HostSDL,
@@ -86,6 +91,7 @@ var
   // mapimage: the shot is the game's whole-map export at this size, instead of the screen
   gMapImageSize: Integer = 0;
   gFailAs: string = '';
+  gAutosaveAt: Cardinal = High(Cardinal); // point: the tick
 
 
 // Splits a step into words; double quotes keep spaces in a word
@@ -377,6 +383,42 @@ begin
     gGame.Save(Arg(w, 1));
   end
   else
+  {$IFDEF KMR_BROWSER}
+  if cmd = 'points' then
+  begin
+    NeedGame(cmd);
+    SAVE_POINTS_AT_ONCE := (Length(w) > 2) and (w[2] = 'atonce');
+    for I := 1 to IntArg(w, 1) do
+    begin
+      PlayTicks(1);
+      gGame.MakeSavePoint;
+    end;
+  end
+  else
+  if cmd = 'point' then
+  begin
+    NeedGame(cmd);
+    MAKE_SAVEPT_BEFORE_TICK := gGame.Params.Tick + 2; // Made at the tick before
+    SAVE_POINTS_AT_ONCE := False;
+    for I := 1 to High(w) do
+      if w[I] = 'atonce' then
+        SAVE_POINTS_AT_ONCE := True
+      else
+      if w[I] = 'autosave' then
+        gAutosaveAt := gGame.Params.Tick + 2
+      else
+        raise EScene.Create('unknown word');
+  end
+  else
+  if cmd = 'back' then
+  begin
+    NeedGame(cmd);
+    if not gGameApp.TryLoadSavePoint(gGame.SavePoints.GetPreviousAvailableTick(IntArg(w, 1))) then
+      raise EScene.Create('no such point');
+    HostLog(0, Format('back at tick %d', [gGame.Params.Tick]));
+  end
+  else
+  {$ENDIF}
   if cmd = 'reveal' then
   begin
     NeedGame(cmd);
@@ -600,11 +642,16 @@ end;
 {$ENDIF}
 
 
-procedure FailIfAsked;
+procedure DoWhatWasAsked;
 var
   how: string;
   zero: Integer;
 begin
+  if (gGame <> nil) and (gGame.Params.Tick >= gAutosaveAt) then
+  begin
+    gAutosaveAt := High(Cardinal);
+    gGame.AutoSave(UTCNow);
+  end;
   if gFailAs = '' then Exit;
   how := gFailAs;
   gFailAs := '';

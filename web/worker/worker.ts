@@ -52,6 +52,7 @@ interface GameExports {
   kmr_files_ready(): void;
   kmr_save_settings(hidden: number): number;
   kmr_scene(ptr: number, len: number): number;
+  kmr_point_compressed(number: number, ptr: number, size: number): void;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
 }
@@ -121,6 +122,14 @@ let stats: FrameStats | undefined;
 let echo: EchoCheck | undefined;
 let backend: GLBackend | undefined;
 let compressor: SaveCompressor | undefined;
+// Between two pictures: the answers of the second worker come as messages
+function givePoint(number: number, data = new Uint8Array(0)): void {
+  if (!running || !game) return;
+  const ptr = game.kmr_alloc(Math.max(data.length, 1));
+  new Uint8Array(game.memory.buffer, ptr >>> 0, data.length).set(data);
+  game.kmr_point_compressed(number, ptr, data.length);
+  game.kmr_free(ptr);
+}
 let files: MemFS | undefined;
 let revision = '';
 let presented = false;
@@ -179,7 +188,7 @@ const own = (key: string) => persister!.kept.has(key) || files!.changes.has(key)
 async function sendDownload(made: () => Promise<{ name: string; blob: Blob }>): Promise<void> {
   post('downloadComes');
   try {
-    await compressor?.done;
+    await compressor?.finish();
     post('download', await made());
   } catch (e) {
     post('downloadFailed', { why: e instanceof Error ? e.message : String(e) });
@@ -328,6 +337,9 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     sys_fullscreen: (enable: number) => post('fullscreen', { enable: enable !== 0 }),
     // A saved game to compress while the game plays on (compress.ts; work package P6.4)
     sys_compress_later: (ptr: number, len: number, tail: number) => compressor?.later(text(ptr, len), tail >>> 0),
+    // A point its replay can go back to, and the files that hold it
+    sys_compress_point: (number: number, ptr: number, size: number) => compressor!.point(number, new Uint8Array(game!.memory.buffer, ptr >>> 0, size).slice()),
+    sys_point_in_file: (number: number, ptr: number, len: number, at: number) => compressor!.pointInFile(number, text(ptr, len), at >>> 0),
     sys_leave_warning: (enable: number) => post('leaveWarning', { enable: enable !== 0 }),
     // One save or map to a file, or with no name all of the player's; and files to open (KM_WebFiles)
     sys_offer_download: (ptr: number, len: number) => {
@@ -711,7 +723,7 @@ async function start(m: StartMessage): Promise<void> {
   mark('module compiled');
   post('status', { text: 'Starting' });
 
-  compressor = new SaveCompressor(fs, inWorker(module), (t) => console.log(`[files] ${t}`));
+  compressor = new SaveCompressor(fs, inWorker(module), (t) => console.log(`[files] ${t}`), givePoint);
 
   const wasi = new Wasi({
     fs,

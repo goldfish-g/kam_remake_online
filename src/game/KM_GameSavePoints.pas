@@ -9,18 +9,30 @@ uses
   {$ENDIF}
   ;
 
+const
+  // Web port: compressed data (zlib) never begins with this byte. A save point that does holds the game
+  // as it is after it: the browser version compresses it in a second worker, and until then the point is
+  // valid in this form, in memory and in the .spt file
+  SAVE_POINT_NOT_COMPRESSED = 0;
+
 type
   TKMSavePoint = class
   private
     fStreamCompressed: TKMemoryStreamBinary; // Compressed stream of a game save (save point)
     fTick: Cardinal;
     fCursor: Integer;
+    {$IFDEF KMR_BROWSER}
+    fNumber: Integer; // Its number with the host, while that has it to compress; otherwise 0
+    {$ENDIF}
     // Opened spectator menu, viewports position etc...
+    function GetIsCompressed: Boolean;
   public
     constructor Create(aStream: TKMemoryStreamBinary; aTick: Cardinal; aCursor: Integer);
     destructor Destroy; override;
 
-    property StreamCompressed: TKMemoryStreamBinary read fStreamCompressed;
+    property IsCompressed: Boolean read GetIsCompressed;
+    // The game as it was saved
+    procedure UnpackTo(aStream: TKMemoryStream);
     property Tick: Cardinal read fTick;
     property Cursor: Integer read fCursor;
   end;
@@ -31,6 +43,12 @@ type
     fWaitCS: TCriticalSection;
     fSaveCS: TCriticalSection;
     fSavePoints: TObjectDictionary<Cardinal, TKMSavePoint>;
+    {$IFDEF KMR_BROWSER}
+    fBeingCompressed: array of record // Points that were with the host in the last Save, and where their size stands
+      Number: Integer;
+      Place: Cardinal;
+    end;
+    {$ENDIF}
     //Properties to restore after load saved replay
     fLastTick: Cardinal;
 
@@ -41,6 +59,9 @@ type
     function GetLastTick: Cardinal;
     procedure SetLastTick(const aLastTick: Cardinal);
     procedure NewSavePoint(aStream: TKMemoryStream; aTick: Cardinal; aCursor: Integer);
+    {$IFDEF KMR_BROWSER}
+    procedure CompressLater(aSavePoint: TKMSavePoint);
+    {$ENDIF}
   public
     constructor Create;
     destructor Destroy; override;
@@ -59,14 +80,31 @@ type
     procedure Save(aSaveStream: TKMemoryStream);
     procedure Load(aLoadStream: TKMemoryStream);
 
+    {$IFDEF KMR_BROWSER}
+    // The host has compressed the point it knows by this number; without data it could not
+    procedure Compressed(aNumber: Integer; aData: Pointer; aSize: Integer);
+    {$ENDIF}
+
     procedure SaveToFileAsync(const aFileName: UnicodeString; aWorkerThread: TKMWorkerThread);
     procedure LoadFromFile(const aFileName: UnicodeString);
   end;
 
+{$IFDEF KMR_BROWSER}
+var
+  // Compress save points at once, as before, for the speed test to compare (KM_SceneHarness)
+  SAVE_POINTS_AT_ONCE: Boolean = False;
+{$ENDIF}
+
 
 implementation
 uses
-  SysUtils, Classes;
+  SysUtils, Classes{$IFDEF KMR_BROWSER}, KM_HostAPI{$ENDIF};
+
+{$IFDEF KMR_BROWSER}
+var
+  // Never given twice, so an answer that comes after its game has ended finds no point
+  gLastNumber: Integer = 0;
+{$ENDIF}
 
 
 { TKMSavePoint }
@@ -85,6 +123,28 @@ begin
   fStreamCompressed.Free;
 
   inherited;
+end;
+
+
+function TKMSavePoint.GetIsCompressed: Boolean;
+begin
+  Result := (fStreamCompressed.Size = 0) or (PByte(fStreamCompressed.Memory)^ <> SAVE_POINT_NOT_COMPRESSED);
+end;
+
+
+procedure TKMSavePoint.UnpackTo(aStream: TKMemoryStream);
+begin
+  if IsCompressed then
+  begin
+    fStreamCompressed.Position := 0;
+    aStream.LoadFromStreamCompressed(fStreamCompressed);
+  end
+  else
+  begin
+    aStream.Size := fStreamCompressed.Size - 1;
+    Move((PByte(fStreamCompressed.Memory) + 1)^, aStream.Memory^, aStream.Size);
+    aStream.Position := 0;
+  end;
 end;
 
 
@@ -254,6 +314,19 @@ begin
   Lock;
   try
     S := TKMemoryStreamBinary.Create;
+    {$IFDEF KMR_BROWSER}
+    if not SAVE_POINTS_AT_ONCE then
+    begin
+      // Compressing takes most of the time, a third of a second in a long game, and would hold the
+      // picture for as long
+      S.Size := aStream.Size + 1;
+      PByte(S.Memory)^ := SAVE_POINT_NOT_COMPRESSED;
+      Move(aStream.Memory^, (PByte(S.Memory) + 1)^, aStream.Size);
+      fSavePoints.Add(aTick, TKMSavePoint.Create(S, aTick, aCursor));
+      CompressLater(fSavePoints[aTick]);
+      Exit;
+    end;
+    {$ENDIF}
     aStream.SaveToStreamCompressed(S);
 
     fSavePoints.Add(aTick, TKMSavePoint.Create(S, aTick, aCursor));
@@ -261,6 +334,49 @@ begin
     Unlock;
   end;
 end;
+
+
+{$IFDEF KMR_BROWSER}
+procedure TKMSavePointCollection.CompressLater(aSavePoint: TKMSavePoint);
+begin
+  Inc(gLastNumber);
+  aSavePoint.fNumber := gLastNumber;
+  sys_compress_point(aSavePoint.fNumber, PByte(aSavePoint.fStreamCompressed.Memory) + 1, aSavePoint.fStreamCompressed.Size - 1);
+end;
+
+
+procedure TKMSavePointCollection.Compressed(aNumber: Integer; aData: Pointer; aSize: Integer);
+var
+  savePoint: TKMSavePoint;
+  S: TKMemoryStreamBinary;
+  game: TKMemoryStream;
+begin
+  if Self = nil then Exit;
+
+  for savePoint in fSavePoints.Values do
+    if savePoint.fNumber = aNumber then
+    begin
+      S := TKMemoryStreamBinary.Create;
+      if aSize > 0 then
+        S.WriteBuffer(aData^, aSize)
+      else
+      begin
+        // They would take several times the memory
+        game := TKMemoryStreamBinary.Create;
+        try
+          savePoint.UnpackTo(game);
+          game.SaveToStreamCompressed(S);
+        finally
+          game.Free;
+        end;
+      end;
+      savePoint.fStreamCompressed.Free;
+      savePoint.fStreamCompressed := S;
+      savePoint.fNumber := 0;
+      Exit;
+    end;
+end;
+{$ENDIF}
 
 
 {$IFDEF FPC}
@@ -281,6 +397,9 @@ var
   keyArray : TArray<Cardinal>;
   key: Cardinal;
   savePoint: TKMSavePoint;
+  {$IFDEF KMR_BROWSER}
+  place, room: Int64;
+  {$ENDIF}
 begin
   if Self = nil then Exit;
 
@@ -298,6 +417,16 @@ begin
     // this sorts like the Delphi branch (Docs/WebPort/trials/T2.md)
     TArrayHelper<Cardinal>.Sort(keyArray);
     {$ENDIF}
+    {$IFDEF KMR_BROWSER}
+    SetLength(fBeingCompressed, 0);
+    // Room for all of them at once: growing step by step copies what is there again and again
+    place := aSaveStream.Position;
+    room := place;
+    for savePoint in fSavePoints.Values do
+      Inc(room, savePoint.fStreamCompressed.Size + 64);
+    aSaveStream.Size := room;
+    aSaveStream.Position := place;
+    {$ENDIF}
 
     //todo -cComplicated: potential OutOfMemory error in this cycle?
     for key in keyArray do
@@ -306,9 +435,20 @@ begin
       aSaveStream.Write(key);
       savePoint := fSavePoints.Items[key];
       aSaveStream.Write(savePoint.fCursor);
+      {$IFDEF KMR_BROWSER}
+      if savePoint.fNumber <> 0 then
+      begin
+        SetLength(fBeingCompressed, Length(fBeingCompressed) + 1);
+        fBeingCompressed[High(fBeingCompressed)].Number := savePoint.fNumber;
+        fBeingCompressed[High(fBeingCompressed)].Place := aSaveStream.Position;
+      end;
+      {$ENDIF}
       aSaveStream.Write(Cardinal(savePoint.fStreamCompressed.Size));
       aSaveStream.CopyFrom(savePoint.fStreamCompressed, 0);
     end;
+    {$IFDEF KMR_BROWSER}
+    aSaveStream.Size := aSaveStream.Position;
+    {$ENDIF}
   finally
     Unlock;
   end;
@@ -319,6 +459,9 @@ procedure TKMSavePointCollection.SaveToFileAsync(const aFileName: UnicodeString;
 {$IFNDEF WDC}
 var
   localStream: TKMemoryStream;
+  {$IFDEF KMR_BROWSER}
+  I: Integer;
+  {$ENDIF}
 {$ENDIF}
 begin
   if Self = nil then Exit;
@@ -347,6 +490,11 @@ begin
     try
       Save(localStream);
       localStream.SaveToFile(aFileName);
+      {$IFDEF KMR_BROWSER}
+      // They will be put into the file too
+      for I := 0 to High(fBeingCompressed) do
+        HostPointInFile(fBeingCompressed[I].Number, aFileName, fBeingCompressed[I].Place);
+      {$ENDIF}
     finally
       localStream.Free;
     end;
@@ -438,6 +586,11 @@ begin
       savePoint := TKMSavePoint.Create(stream, tick, cursor);
 
       fSavePoints.Add(tick, savePoint);
+      {$IFDEF KMR_BROWSER}
+      // The page was closed before it was compressed
+      if not savePoint.IsCompressed then
+        CompressLater(savePoint);
+      {$ENDIF}
     end;
   finally
     Unlock;

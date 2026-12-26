@@ -66,6 +66,11 @@ const
 // kmr_compress do that in a second worker, and puts the result in its place (WORK.md P6.4). The SDL
 // host does nothing: the file is valid as it is
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);
+// The same for a point of the game to go back to in its replay (KM_GameSavePoints), which is in the
+// game's memory: the page answers with kmr_point_compressed. And a file just written that holds this
+// point as it is, its size at byte aPlace and the point after that: it gets the compressed one too
+procedure sys_compress_point(aNumber: Integer; aData: Pointer; aSize: Integer);
+procedure sys_point_in_file(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aPlace: Cardinal);
 
 // Export and import (work package P6.6; KM_WebFiles). The host packs a folder of the game, one save or
 // map, or with no path everything of the player's, into a file for the player to keep
@@ -83,6 +88,7 @@ procedure HostNotice(aKind: Integer; const aText: string);
 procedure HostOpenURL(const aUrl: string);
 procedure HostOpenDocument(const aPath: string);
 procedure HostCompressLater(const aFileName: string; aTail: Cardinal);
+procedure HostPointInFile(aNumber: Integer; const aFileName: string; aPlace: Cardinal);
 procedure HostOfferDownload(const aPath: string);
 procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
 procedure HostLoading(aStep, aTotal: Integer; const aText: string);
@@ -176,6 +182,14 @@ procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);
 begin
 end;
 
+procedure sys_compress_point(aNumber: Integer; aData: Pointer; aSize: Integer);
+begin
+end;
+
+procedure sys_point_in_file(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aPlace: Cardinal);
+begin
+end;
+
 procedure sys_step_begin;
 begin
 end;
@@ -209,6 +223,8 @@ procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer); 
 procedure sys_fullscreen(aEnable: LongBool); external 'sys' name 'sys_fullscreen';
 procedure sys_leave_warning(aEnable: LongBool); external 'sys' name 'sys_leave_warning';
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal); external 'sys' name 'sys_compress_later';
+procedure sys_compress_point(aNumber: Integer; aData: Pointer; aSize: Integer); external 'sys' name 'sys_compress_point';
+procedure sys_point_in_file(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aPlace: Cardinal); external 'sys' name 'sys_point_in_file';
 procedure sys_step_begin; external 'sys' name 'sys_step_begin';
 procedure sys_step_end(aTicks: Integer); external 'sys' name 'sys_step_end';
 procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_offer_download';
@@ -303,6 +319,15 @@ var
 begin
   s := UTF8String(aFileName);
   sys_compress_later(PAnsiChar(s), Length(s), aTail);
+end;
+
+
+procedure HostPointInFile(aNumber: Integer; const aFileName: string; aPlace: Cardinal);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aFileName);
+  sys_point_in_file(aNumber, PAnsiChar(s), Length(s), aPlace);
 end;
 
 

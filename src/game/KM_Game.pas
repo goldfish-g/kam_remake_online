@@ -2766,7 +2766,6 @@ end;
 
 procedure TKMGame.LoadSavePoint(aTick: Cardinal; const aSaveFile: UnicodeString);
 var
-  spStream: TKMemoryStreamBinary;
   decompStream: TKMemoryStream;
   lastReplayTick: Cardinal;
   skipReplayEndCheck: Boolean;
@@ -2779,12 +2778,9 @@ begin
     lastReplayTick := fLastReplayTickLocal;
     skipReplayEndCheck := fSkipReplayEndCheck;
 
-    spStream := fSavePoints[aTick].StreamCompressed;
-    spStream.Position := 0;
-
     decompStream := TKMemoryStreamBinary.Create;
     try
-      decompStream.LoadFromStreamCompressed(spStream);
+      fSavePoints[aTick].UnpackTo(decompStream);
       LoadFromStream(decompStream);
     finally
       decompStream.Free;
