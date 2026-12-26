@@ -115,6 +115,7 @@ uses
   SysUtils, Math, StrUtils,
   Forms, ExtCtrls,
   KM_GameApp, {$IFDEF KMR_BROWSER}KM_Game, {$ENDIF}KM_Log, KM_CommonUtils, KM_System, KM_Video, KM_WebThreads, KM_KeysSettings, KM_MapTypes
+  {$IFDEF KMR_BROWSER}, KM_GameSettings{$ENDIF}
   {$IFNDEF KMR_HEADLESS}, KM_HostAPI{$ENDIF};
 
 const
@@ -242,8 +243,7 @@ begin
   if gMainSettings.FullScreen then
     sys_fullscreen(True);
   {$ENDIF}
-  // Videos are not part of the web build (DESIGN.md 12)
-  gVideoPlayer := TKMVideoPlayer.Create(False);
+  gVideoPlayer := TKMVideoPlayer.Create({$IFDEF KMR_BROWSER}True{$ELSE}False{$ENDIF});
   {$IFNDEF KMR_HEADLESS}
   HostSetTitle('KaM Remake - ' + UnicodeString(GAME_VERSION));
   {$ENDIF}
@@ -271,6 +271,20 @@ begin
   fLastRenderTime := fTickSchedule;
 
   gLog.AddTime('Game Load Done in ' + IntToStr(TimeSince(time)));
+
+  {$IFDEF KMR_BROWSER}
+  // The opening, as the desktop's TFormMain has it. A page is opened far more often than a program is
+  // started, so the films come by themselves only once; who wants them each time says so in the settings
+  if (GetEnvironmentVariable('KMR_OPENING') <> '') and gGameSettings.Video.PlayOnStartup then
+  begin
+    gVideoPlayer.AddVideo(CAMPAIGNS_FOLDER_NAME + PathDelim + 'The Peasants Rebellion' + PathDelim + 'Logo', vfkStarting);
+    gVideoPlayer.AddVideo('KaM', vfkStarting);
+    if gVideoPlayer.IsActive and not gGameSettings.Video.OpeningShown then
+      gGameSettings.Video.PlayOnStartup := False;
+    gGameSettings.Video.OpeningShown := True;
+    gVideoPlayer.Play;
+  end;
+  {$ENDIF}
 end;
 
 

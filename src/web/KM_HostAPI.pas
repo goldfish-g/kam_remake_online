@@ -50,6 +50,13 @@ procedure sys_step_begin;
 procedure sys_step_end(aTicks: Integer);
 
 const
+  // What to do with the film that is shown; back and forward go by a second
+  KMR_FILM_STOP = 0;
+  KMR_FILM_PAUSE = 1;
+  KMR_FILM_RESUME = 2;
+  KMR_FILM_BACK = 3;
+  KMR_FILM_FORWARD = 4;
+
   // The folder something came into (kmr_files_imported)
   KMR_FOLDER_SAVES = 0;
   KMR_FOLDER_SAVES_MP = 1;
@@ -75,6 +82,11 @@ procedure sys_point_in_file(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; a
 // Export and import (work package P6.6; KM_WebFiles). The host packs a folder of the game, one save or
 // map, or with no path everything of the player's, into a file for the player to keep
 procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);
+// Shows one of the game's films above its picture (KM_Video): the page answers with kmr_film_ended and
+// the same number when it has ended, or cannot be shown. aStretch: as large as the window allows
+procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool);
+// aDo is KMR_FILM_*
+procedure sys_film_do(aNumber, aDo: Integer);
 // The host asks the player for files, checks them, puts them into the game's folders and calls
 // kmr_files_imported
 procedure sys_request_import;
@@ -205,6 +217,14 @@ end;
 procedure sys_request_import;
 begin
 end;
+
+procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool);
+begin
+end;
+
+procedure sys_film_do(aNumber, aDo: Integer);
+begin
+end;
 {$ELSE}
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_log';
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_set_title';
@@ -229,6 +249,8 @@ procedure sys_step_begin; external 'sys' name 'sys_step_begin';
 procedure sys_step_end(aTicks: Integer); external 'sys' name 'sys_step_end';
 procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_offer_download';
 procedure sys_request_import; external 'sys' name 'sys_request_import';
+procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool); external 'sys' name 'sys_film_play';
+procedure sys_film_do(aNumber, aDo: Integer); external 'sys' name 'sys_film_do';
 {$ENDIF}
 
 

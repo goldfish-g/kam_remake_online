@@ -12,6 +12,9 @@
 //                                               who have those make the new ones without fetching them
 //        node --no-warnings web/tools/pack.ts --add <folder> <site folder> <path in the game folder>
 //                                               adds a folder's files to a site, as on-demand files
+//        node --no-warnings web/tools/pack.ts --films <folder> <site folder>
+//                                               the films as tools/films.sh makes them, in place of
+//                                               all the site has
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -266,6 +269,22 @@ export function addFiles(folder: string, site: string, at: string): Manifest {
   return manifest;
 }
 
+/** Puts the films of `folder` into a site, at their places in the game folder, and takes out all it has. */
+export function putFilms(folder: string, site: string): Manifest {
+  const file = join(site, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
+  manifest.lazy = manifest.lazy.filter((f) => !/\.(avi|mp4|mkv|mpg|webm)$/i.test(f.path));
+  mkdirSync(join(site, 'assets'), { recursive: true });
+  for (const path of [...walk(folder)].filter((p) => p.endsWith('.webm')).sort()) {
+    const data = readFileSync(join(folder, path));
+    const sha256 = hash(data);
+    writeFileSync(join(site, 'assets', sha256), data);
+    manifest.lazy.push({ path, size: data.length, sha256 });
+  }
+  writeList(file, manifest);
+  return manifest;
+}
+
 const MB = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
 
 if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--add') {
@@ -276,6 +295,14 @@ if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--ad
   }
   const added = addFiles(folder, site, at).lazy.filter((f) => f.path.startsWith(`${at}/`));
   for (const f of added) console.log(`added ${f.path} (${MB(f.size)})`);
+} else if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--films') {
+  const [folder, site] = process.argv.slice(3);
+  if (!folder || !site || !existsSync(folder) || !existsSync(join(site, 'manifest.json'))) {
+    console.error('usage: node pack.ts --films <folder> <site folder>');
+    process.exit(2);
+  }
+  const films = putFilms(folder, site).lazy.filter((f) => f.path.endsWith('.webm'));
+  console.log(`${films.length} films, ${MB(films.reduce((n, f) => n + f.size, 0))}`);
 } else if (import.meta.url === `file://${process.argv[1]}`) {
   const [game, site, revision, before] = process.argv.slice(2);
   if (!game || !site || !revision || !existsSync(game)) {

@@ -37,6 +37,8 @@
     // The game in the browser, with the page as its host: not the headless simulation, nor the native
     // build on SDL
     {$IFDEF CPUWASM32}{$IFNDEF KMR_HEADLESS}{$DEFINE KMR_BROWSER}{$ENDIF}{$ENDIF}
+    // The page plays the films (DESIGN.md 8.3)
+    {$IFDEF KMR_BROWSER}{$DEFINE VIDEOS}{$ENDIF}
   {$ENDIF}
 
   // Currently FPC does not define UNICODE define because in Delphi it means more than just a

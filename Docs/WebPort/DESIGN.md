@@ -604,6 +604,18 @@ As built (P6.3; `src/web/shim/bass.pas`, `web/shell/music.ts`, `mp2.ts`, `mp2-wo
 
 ---
 
+### 8.3 Films
+
+The original game's short films, at the places where the desktop version plays them: two when the game starts, logo and introduction when a campaign is opened for the first time, and one at a mission's victory or defeat.
+
+- **The game chooses, the page plays.** `src/web/KM_Video.web.inc` is the browser's version of `KM_Video`. It finds the file as the desktop does, the player's language first, and calls `sys_film_play`. The page (`web/shell/film.ts`) lays a `<video>` over the canvas and answers with `kmr_film_ended`. Input goes to the game as always: a press, a letter, Space, Enter or Escape skips the film, P pauses it, the arrows go a second back or forward. A press during the opening leads straight to the menu.
+- **A film never holds up the game.** If it cannot be fetched or played, it is over at once. If it does not come, or stands still, it is over after four seconds, and so are those that were to follow it.
+- **Fetched when it is played,** as an on-demand file (6.4). The browser streams it. The start of the game waits for none.
+- **The opening comes by itself once.** A page is opened far more often than a program is started. After that the game's own setting for it is off, and who turns it on has the opening at every start. A visit that is measured (`?stats`, `?bench`) has none.
+- **Sound.** Browsers let no page be heard before the first press or key, unless the player comes often. The opening is then silent.
+- **On at first,** unlike on the desktop. The settings have the desktop's switches for films, on a site that has any.
+- **The files.** The release has them as H.264, MPEG-4 and MP3 in AVI and MP4, which not every browser plays. `tools/films.sh` makes WebM of them, VP9 and Opus, and a file for each language where one film holds several. `tools/web.sh films` puts them into a site. They are the original game's and are not in the repository. A site without them never mentions films.
+
 ## 9. Networking
 
 ### 9.1 Client transport
@@ -698,7 +710,6 @@ As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts
 
 **Left out, and it can be seen or heard**
 
-- **The films.** The release has twelve short ones: the opening, victory and defeat, and those of the two original campaigns, six of them at the end of a mission. The campaigns' briefings with their voices are there.
 - **The smoother animations.** The desktop has an option, off at first, that shows drawn steps between the steps of a movement. Its pictures are 213 MB. Movement over the ground is as smooth as on the desktop.
 
 **Not possible, or only in another way**

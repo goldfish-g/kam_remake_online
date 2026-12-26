@@ -162,7 +162,8 @@ async function gather(want: Manifest, sources: Source[], before: Bundle[], cache
   const own = { manifest: { ...want, packs: [], lazy: [] } as Manifest, blobs: new Map<string, Blob>() };
   const bundles: Bundle[] = [];
   const cached = new Set(await cache.keys());
-  const onDemand = want.lazy.filter((f) => !/^bench\//i.test(f.path)); // the speed test's saves are the site's
+  // The speed test's saves and the films as browsers play them are the site's
+  const onDemand = want.lazy.filter((f) => !/^bench\/|\.webm$/i.test(f.path));
   const total = [...want.packs, ...onDemand].reduce((n, f) => n + f.size, 0);
   let done = 0;
 

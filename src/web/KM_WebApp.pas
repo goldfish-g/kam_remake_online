@@ -76,6 +76,8 @@ function kmr_compress(aData: Pointer; aSize: Integer; aOutSize: PInteger): Point
 // The point sys_compress_point gave by this number, compressed; or no data, when that has failed. The
 // host frees aData
 procedure kmr_point_compressed(aNumber: Integer; aData: Pointer; aSize: Integer);
+// The film sys_film_play named by this number has ended, or cannot be shown. aLate: it did not come in time
+procedure kmr_film_ended(aNumber: Integer; aLate: LongBool);
 
 // Runs scene steps (KM_SceneHarness), UTF-8, and plays on from there; False when one failed, which
 // the log says. For the browser's speed test (trial T7 item f), not for players
@@ -89,7 +91,7 @@ uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
   KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_GameAppSettings, KM_SceneHarness,
-  KM_Game, KM_Viewport;
+  KM_Game, KM_Viewport{$IFDEF KMR_BROWSER}, KM_Video{$ENDIF};
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -666,6 +668,19 @@ begin
     on E: Exception do
       HostLog(2, 'compressing a saved game failed: ' + E.Message);
   end;
+end;
+
+
+procedure kmr_film_ended(aNumber: Integer; aLate: LongBool);
+begin
+  if not Ready then Exit;
+  {$IFDEF KMR_BROWSER}
+  try
+    gVideoPlayer.Ended(aNumber, aLate);
+  except
+    on E: Exception do Crash(E);
+  end;
+  {$ENDIF}
 end;
 
 

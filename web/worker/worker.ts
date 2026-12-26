@@ -54,6 +54,7 @@ interface GameExports {
   kmr_save_settings(hidden: number): number;
   kmr_scene(ptr: number, len: number): number;
   kmr_point_compressed(number: number, ptr: number, size: number): void;
+  kmr_film_ended(number: number, late: number): void;
   kmr_alloc(size: number): number;
   kmr_free(ptr: number): void;
 }
@@ -353,6 +354,14 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       void sendDownload(() => (path ? exportOne(files!, path) : exportAll(files!, own)));
     },
     sys_request_import: () => post('openFiles'),
+    // The films, above the game's picture (web/shell/film.ts). The page fetches what the browser lacks
+    sys_film_play: (number: number, ptr: number, len: number, volume: number, stretch: number) => {
+      const node = files!.resolve(files!.root, text(ptr, len));
+      const lazy = node?.kind === 'file' ? node.lazy : undefined;
+      const data = lazy?.blob ?? (node?.kind === 'file' && !lazy ? new Blob([node.data.slice(0, node.size) as BlobPart]) : undefined);
+      post('film', { op: 'play', number, volume, stretch: stretch !== 0, data, url: lazy && new URL(`assets/${lazy.sha256}`, SITE).href });
+    },
+    sys_film_do: (number: number, what: number) => post('film', { op: ['stop', 'pause', 'resume', 'back', 'forward'][what], number }),
     // The game's step within a frame, for the counters
     sys_step_begin: () => {
       stepFrom = performance.now();
@@ -736,7 +745,8 @@ async function start(m: StartMessage): Promise<void> {
     args: ['/kmr/kmr.wasm'],
     // TZ: the player's time zone, as the runtime reads it (tz.ts). KMR_LOCALE: the language while there
     // are no settings yet (KM_GameSettings)
-    env: { HOME: '/kmr', TZ: posixTZ(), KMR_LOCALE: language },
+    // KMR_OPENING: the game may begin with its films (KM_Main), but not where it is measured
+    env: { HOME: '/kmr', TZ: posixTZ(), KMR_LOCALE: language, ...(m.stats ? {} : { KMR_OPENING: '1' }) },
     stdout: (line) => console.log(`[out] ${line}`),
     stderr: (line) => console.warn(`[err] ${line}`),
   });
@@ -870,6 +880,9 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'segment':
         if (stats) post('segmentDone', { summary: stats.begin(m.name, performance.now()) });
+        break;
+      case 'filmEnded':
+        if (running && game) game.kmr_film_ended(m.number, m.late ? 1 : 0);
         break;
       case 'dialogResult':
         if (running && game) game.kmr_dialog_result(m.dialog, m.answer);

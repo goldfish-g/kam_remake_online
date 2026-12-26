@@ -12,6 +12,7 @@ import type { StatsReport } from './stats.ts';
 import type { SoundMeter } from './meter.ts';
 import { asking, question } from './box.ts';
 import { Files, dropped } from './files.ts';
+import { film } from './film.ts';
 import { MOST_FILES, OwnWindow } from './own.ts';
 import { Pictures } from './pictures.ts';
 
@@ -483,6 +484,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'cursorDefine': cursors.set(m.id, cursorCss(m.width, m.height, m.hotX, m.hotY, m.rgba)); break;
     case 'cursor': canvas.style.cursor = cursors.get(m.id) ?? 'default'; break;
     case 'notice': showNotice(m.text, m.kind, m.reload && [RELOAD]); break;
+    case 'film': film(m, (number, late) => worker.postMessage({ type: 'filmEnded', number, late })); break;
     case 'openUrl': openTab(m); break;
     case 'clipboard': writeClipboard(m.text); break;
     case 'audio':

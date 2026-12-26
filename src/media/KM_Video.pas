@@ -1,5 +1,8 @@
 unit KM_Video;
 {$I KaM_Remake.inc}
+{$IFDEF KMR_BROWSER}
+  {$I KM_Video.web.inc} // the browser's version of this unit, in src/web
+{$ELSE}
 interface
 uses
   SysUtils, SyncObjs, Types, Classes,
@@ -720,4 +723,5 @@ end;
 
 
 end.
+{$ENDIF}
 

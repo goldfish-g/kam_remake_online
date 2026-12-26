@@ -51,6 +51,9 @@ type
     Enabled: Boolean;
     VideoStretch: Boolean;
     PlayOnStartup: Boolean;
+    {$IFDEF KMR_BROWSER}
+    OpeningShown: Boolean; // Then PlayOnStartup is what the player has chosen (KM_Main)
+    {$ENDIF}
     property VideoVolume: Single read fVideoVolume write SetVideoVolume;
   end;
 
@@ -429,7 +432,13 @@ begin
 
   // Video
   nVideo := nGameSettings.AddOrFindChild('Video');
+    {$IFDEF KMR_BROWSER}
+    // By another name: until the browser had films, its settings said False for everyone
+    Video.Enabled      := nVideo.Attributes['Films'].AsBoolean(True);
+    Video.OpeningShown := nVideo.Attributes['OpeningShown'].AsBoolean(False);
+    {$ELSE}
     Video.Enabled      := nVideo.Attributes['Enabled'].AsBoolean(False); //Disabled by default
+    {$ENDIF}
     Video.VideoStretch := nVideo.Attributes['Stretch'].AsBoolean(True);
     Video.PlayOnStartup := nVideo.Attributes['Startup'].AsBoolean(True);
     Video.VideoVolume  := nVideo.Attributes['Volume'].AsFloat(1);
@@ -635,7 +644,12 @@ begin
 
   // Video
   nVideo := nGameSettings.AddOrFindChild('Video');
+    {$IFDEF KMR_BROWSER}
+    nVideo.Attributes['Films']    := Video.Enabled;
+    nVideo.Attributes['OpeningShown'] := Video.OpeningShown;
+    {$ELSE}
     nVideo.Attributes['Enabled']  := Video.Enabled;
+    {$ENDIF}
     nVideo.Attributes['Stretch']  := Video.VideoStretch;
     nVideo.Attributes['Startup']  := Video.PlayOnStartup;
     nVideo.Attributes['Volume']   := Video.VideoVolume;

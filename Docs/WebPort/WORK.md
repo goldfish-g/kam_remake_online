@@ -4,7 +4,7 @@ Companion to `PLAN.md` (decisions, trials, gates) and `DESIGN.md` (specification
 
 Each package says what it **does**, what it **touches**, when it is **done**, and what it **needs** first. "D" and "T" numbers refer to `PLAN.md`; "§" numbers refer to `DESIGN.md`. Nothing here is ordered by calendar: order comes from the "needs" lines and from the gates.
 
-**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25). The first part of P8.2, smaller downloads, was taken out of its turn (2026-12-25). **G2 was passed on 2026-12-26** (`trials/G2.md`). P7 still waits for the owner's word.
+**Gates.** No package in P3 or later starts before G1 is passed. No package in P6 or P7 starts before G2. The owner has made exceptions: the sound (2026-12-22), P6.6 (2026-12-25), and P6.13, which G2 itself waits for (2026-12-25). The first part of P8.2, smaller downloads, was taken out of its turn (2026-12-25). **G2 was passed on 2026-12-26** (`trials/G2.md`). The owner gave the word for P7 on the same day; P6.14 to P6.17 come before it.
 
 Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2 WebAssembly simulation and scripting · P3 Platform layer on the native host · P4 GL compatibility layer · P5 Browser host · P6 Single-player completeness · P7 Multiplayer · P8 Hardening and release
 
@@ -470,9 +470,21 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P6.13 Heavy maps on the phone** — before G2; being built since the owner's answer of 2026-12-25. The owner decided on 2026-12-25 that maps with heavy scripts must be smooth on the phone too, at the bar of G2 (55 frames a second in the big battle of T7f). The remedy belongs in the game: how it runs scripts, what the functions cost that scripts call, and how a long tick is spread over time. No map's script is changed, no map is treated specially, and scripts give exactly the same results. It starts with measuring and a proposal to the owner. **Measured 2026-12-25** ([trials/heavy-scripts.md](trials/heavy-scripts.md)): 88% of the big battle's tick is the script, and nearly all of that is overhead in how scripts are run, not work they ask for. The proposal was a cheaper way of running them with the same results. **The owner agreed on 2026-12-25**: the browser version may run map scripts by a faster route with the same results, which replaces that part of the decision of 2026-12-19 (T3). Three steps, each a commit of its own: units, houses and groups are found through an index; calls go straight to the function; a short path for the interpreter's common instructions. The last two are for the browser version only, and the PC build stays the reference. Nothing goes live before the whole comparison has passed. **Built and checked 2026-12-25:** the comparison found no difference, and the big battle's tick went from 16.5 to 6.3 ms on the build host. **The phone (2026-12-25)** takes 2.6 times less for a tick when its processor is kept busy, but slows it down by as much when it is not: 51.9 frames a second, still under 55 (T7.md f). So the next step is that a slow tick no longer holds up a picture: pictures drawn before their time (DESIGN.md 4), or a processor woken shortly before each tick. Both were built behind switches of the speed test. **The phone decided (2026-12-25): two pictures ahead**, 59.9 frames a second in the big battle with no more work for the processor than before (T7.md f). The game now switches it on by itself where its steps are too long for the device, and ordinary missions stay as they were; the waking stays behind its switch. **Done on the phone:** 60.0 frames a second in the short test with the game that does it by itself, 52.9 with it off, and Town Defence and a campaign mission by hand, "Both good" (2026-12-25). Built before the decision, since it did not touch it: long texts that scripts put on the screen no longer cost a tick of 40 to 50 ms (Furious Warriors; now 14 ms). The tools for checking the proposal are ready too (`tools/scripts.sh`, and `WRONG=1` for `tools/scriptapi.sh`); they found four faults in how scripts ran before any change, three of which are fixed ([T4.md](trials/T4.md), findings 9 to 12).
 
+**P6.14 to P6.17** are what the owner chose on 2026-12-26 from the list of what single player lacks (`DESIGN.md` 12.1), in this order, each live before the next.
+
+**P6.14 Films** — the original game's short films where the desktop plays them (`DESIGN.md` 8.3). They are the original's and never in the repository; `tools/films.sh` makes them for a site. Done when: opening, campaign and mission films play in Chromium and Firefox, one press skips, a film that fails holds up nothing, and the start is no slower (`tests/web/t7/films.mjs`).
+
+**P6.15 Playing offline** — who has been there once starts the game, plays what the device has and saves, all without a connection. No large download the player has not chosen. Done when: that holds behind a password too, an update of the site still reaches everyone, and the space it takes is known.
+
+**P6.16 Better controls on the phone** — first a look at how the game is played on a phone today and a proposal with real screens, two variants at most; the owner chooses, then it is built. Editing maps on a phone stays as it is.
+
+**P6.17 Own campaigns, music and graphics** — players bring them in as they bring in maps (P6.9), and can take them out again.
+
 ---
 
 ## P7. Multiplayer → T8, T5 → G3
+
+The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of our own only. Nothing is announced to the official master server, and no player reaches official servers, before the owner has chosen between playing with desktop players and rooms for browser players only. The relay reaches nothing else in the network it stands in.
 
 **P7.1 WebSocket transport** — `TKMNetClientWS` and the `net` imports (§9.1). Done when: the client connects to a local dedicated server through a local relay and enters the lobby.
 

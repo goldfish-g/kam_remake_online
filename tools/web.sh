@@ -17,6 +17,8 @@
 #                                                       ?stats shows and sends the counters of an
 #                                                       ordinary visit; ?own takes the game's files
 #                                                       from the player's own installation
+#   tools/web.sh films <folder> <site dir>              puts the films into a site, made by
+#                                                       tools/films.sh; they are the original game's
 #   WEB=<dir> tools/web.sh start <game folder> [port]   serves the site (default port 8767); open
 #                                                       http://<this machine>:<port>/
 #                                                       The server it replaces is kept, stopped, as
@@ -164,6 +166,17 @@ case "${1:-}" in
       tar -c -C "$OUT" --transform 's,^,site/,' manifest.json
     } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --add bench site "Bench/$1" >&2 && tar -c -C site .' - "$NAMED" \
+      | tar -x -C "$OUT"
+    ;;
+  films)
+    FILMS=${2:?usage: tools/web.sh films <folder> <site dir>}
+    OUT=${3:?site dir}
+    {
+      tar -c web/tools
+      tar -c -C "$FILMS" --transform 's,^\.,films,' .
+      tar -c -C "$OUT" --transform 's,^,site/,' manifest.json
+    } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+        sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --films films site >&2 && tar -c -C site .' \
       | tar -x -C "$OUT"
     ;;
   start)
