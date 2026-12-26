@@ -333,6 +333,7 @@ for (const name of names.split(',')) {
     // The page of a small screen would be over the map
     const nothing = () => !t.selected && !t.drop && (!t.small || !t.panel);
     await scene('view 27 40; zoom 0.8'); await sleep(400); t = await tell();
+    if (t.drop) { await tap(t.drop, 500); t = await tell(); } // from the part before
     check(!t.selected && !t.drop, 'with nothing chosen the button is not there', [t.selected, t.drop]);
     await choose(); await shot('letgo-soldiers');
     const place = t.drop;
@@ -445,10 +446,12 @@ for (const name of names.split(',')) {
       await scene(`pan ${((at[0] - middle()[0]) / 40 / t.view[2]).toFixed(2)} ${((at[1] - middle()[1] + 90) / 40 / t.view[2]).toFixed(2)}`); await sleep(400); t = await tell();
       at = t.houses.find((h) => /barracks/i.test(h[2]));
       await tap(at); t = was = await tell();
-      const from = t.small ? [Math.max(middle()[0], 260), middle()[1] + 40] : [middle()[0], middle()[1] + 60];
-      await held(from, [from[0] + 30, from[1] + 70]);
+      // Down the way before its door, where people can walk
+      at = t.houses.find((h) => /barracks/i.test(h[2]));
+      await held([at[0] + 40, at[1] + 60], [at[0] + 10, at[1] + 140]);
       check(t.selected === was.selected && !!t.flag && !same(was, t, 'flag'), 'its gathering place is carried by holding', [was.flag, t.flag]);
     }
+    await scene('campaign TSK 4; ticks 200; reveal; view 27 40; zoom 0.8'); await sleep(1500);
   }
 
   if (parts.includes('rest')) {
