@@ -26,11 +26,15 @@ export async function serve(port = 8080, site = '/w/site') {
   const server = spawn('node', ['--no-warnings', '/w/server.ts', site, String(port), REPORTS], { stdio: ['ignore', 'pipe', 'inherit'] });
   const log = [], requests = [];
   server.stdout.on('data', (d) => { for (const l of String(d).split('\n')) if (l) (l.startsWith('GET ') ? requests : log).push(l); });
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false)) break;
-    await sleep(100);
+  let up = false, gone = false;
+  const end = new Promise((ok) => server.once('exit', () => { gone = true; ok(); }));
+  for (let i = 0; i < 300 && !up && !gone; i++) {
+    up = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false);
+    if (!up) await sleep(100);
   }
-  return { log, requests, stop: () => server.kill() };
+  if (!up || gone) throw new Error(`no test server on port ${port}`);
+  // Another server can have the port once this one is gone
+  return { log, requests, stop: () => { server.kill(); return end; } };
 }
 
 /** A line of `mbit` Mbit/s and 30 ms each way between browser and server, shared by all connections. */

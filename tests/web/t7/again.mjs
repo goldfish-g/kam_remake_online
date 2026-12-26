@@ -12,7 +12,7 @@ const SITE = 'http://127.0.0.1:8080/?trace';
 let failures = 0;
 const check = (ok, text, more = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${text}${more ? ` (${more})` : ''}`); if (!ok) failures++; return ok; };
 let server;
-const site = async (before) => { server?.stop(); await sleep(300); server = await serve(8080, before ? '/with/site-before' : '/w/site'); };
+const site = async (before) => { await server?.stop(); server = await serve(8080, before ? '/with/site-before' : '/w/site'); };
 const OPTIONS = [512, 474];
 
 const browser = await engines[name].launch(LAUNCH[name]);
