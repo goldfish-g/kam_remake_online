@@ -9,11 +9,13 @@ uses
 
 type
   TKMFingerPhase = (fpStart, fpMove, fpEnd, fpCancel);
-  TKMFingerSign = (fsTick, fsPause, fsGoOn);
+  TKMFingerSign = (fsTick, fsPause, fsGoOn, fsNoSign);
 
   TKMSignButton = class(TKMButton)
   public
     Sign: TKMFingerSign;
+    Small: Boolean; // the sign stands in the corner, beside the button's picture
+    Number: string; // in the other corner
     procedure Paint; override;
   end;
 
@@ -24,7 +26,7 @@ var
 
 implementation
 uses
-  Math, KromOGLUtils, dglOpenGL, KM_Controls, KM_ControlsTypes, KM_Render;
+  Math, KromOGLUtils, dglOpenGL, KM_Controls, KM_ControlsTypes, KM_Render, KM_RenderUI, KM_ResFonts;
 
 const
   SIGN_W = 26;
@@ -101,6 +103,9 @@ var
   shade: TKMSignShade;
 begin
   inherited;
+  if Number <> '' then
+    TKMRenderUI.WriteText(AbsLeft + 4, AbsTop + 2, 20, Number, fntOutline, taLeft);
+  if Sign = fsNoSign then Exit;
   if not gSignsMade then
     MakeSigns;
 
@@ -108,6 +113,12 @@ begin
   size := Width / 36;
   atX := AbsLeft + (Width - SIGN_W * size) / 2;
   atY := AbsTop + (Height - SIGN_H * size) / 2 + size;
+  if Small then
+  begin
+    size := size * 0.55;
+    atX := AbsLeft + Width - 4 - SIGN_W * size;
+    atY := AbsTop + Height - 3 - SIGN_H * size;
+  end;
   if (csOver in State) and (csDown in State) then
   begin
     atX := atX + 1;

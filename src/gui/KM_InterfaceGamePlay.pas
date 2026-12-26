@@ -106,6 +106,13 @@ type
     procedure FingerPauseClick(Sender: TObject);
     procedure FingerSpeedClick(Sender: TObject);
     procedure FingerArmyClick(Sender: TObject);
+    procedure FingerNextClick(Sender: TObject);
+    procedure FingerKeptClick(Sender: TObject);
+    procedure FingerKeptHeld(Sender: TObject; const aX, aY: Integer);
+    procedure ShowChosen;
+    function KeptIcon(aObject: TObject): Word;
+    function KeptObject(aId: Integer): TKMHandEntity;
+    procedure LayoutKept(aTool, aAsked: Boolean);
     function FingersBlocked: Boolean;
     function FreeView: TKMRect;
     function ScreenToMap(X, Y: Single): TKMPointF;
@@ -122,6 +129,8 @@ type
     procedure LayNext;
     procedure FingerDoneClick(Sender: TObject);
     procedure FingerDropClick(Sender: TObject);
+    procedure LetGo;
+    function BesideButton(X, Y: Integer): Boolean;
     procedure BeQuietAt(X, Y: Integer);
     procedure FingerClick(aButton: TMouseButton; X, Y: Integer);
     function HasArmy: Boolean;
@@ -278,6 +287,8 @@ type
       Button_Strip: array [tbBuild..tbMenu] of TKMButton;
     Button_FingerPause, Button_FingerDone: TKMSignButton;
     Button_FingerSpeed, Button_FingerArmy, Button_FingerDrop: TKMButton;
+    Button_FingerNext: TKMSignButton;
+    Button_FingerKept: array [0..9] of TKMSignButton;
     Image_FingerFlag: TKMImage;
     {$ENDIF}
 

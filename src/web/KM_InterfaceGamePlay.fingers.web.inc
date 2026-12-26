@@ -13,6 +13,7 @@ const
   NEAR_STEPS = 3;        // how far beside a soldier, a citizen or a house a tap still means them
   NEAR_STEP = 8;
   SAME_PLACE = 32;
+  BESIDE = 10;           // a tap this near to a button on the map was meant for the button
   QUIET = 400;           // milliseconds after a choice in which a tap at the same place gives no order
   WAIT = 250;            // an order waits for this long: a second tap or a zoom may follow, and then it is none
   WAIT_FRAMES = 3;       // and for as many pictures: what the fingers did during a slow one is heard first
@@ -59,6 +60,25 @@ begin
   Button_FingerArmy := TKMButton.Create(Panel_Main, 0, 0, 48, 42, 0, rxGui, bsGame);
   Button_FingerArmy.OnClick := FingerArmyClick;
   Button_FingerArmy.Hide;
+
+  // The next house, citizen or group of the kind that is chosen
+  Button_FingerNext := TKMSignButton.Create(Panel_Main, 0, 0, 48, 42, 0, rxGui, bsGame);
+  Button_FingerNext.Sign := fsGoOn;
+  Button_FingerNext.Small := True;
+  Button_FingerNext.OnClick := FingerNextClick;
+  Button_FingerNext.Hide;
+
+  // What the keys 1 to 0 remember
+  for I := Low(Button_FingerKept) to High(Button_FingerKept) do
+  begin
+    Button_FingerKept[I] := TKMSignButton.Create(Panel_Main, 0, 0, 44, 38, 0, rxGui, bsGame);
+    Button_FingerKept[I].Sign := fsNoSign;
+    Button_FingerKept[I].Number := IntToStr((I + 1) mod 10);
+    Button_FingerKept[I].Tag := I;
+    Button_FingerKept[I].OnClick := FingerKeptClick;
+    Button_FingerKept[I].OnClickRight := FingerKeptHeld;
+    Button_FingerKept[I].Hide;
+  end;
 
   // As the button in the side panel that goes back
   Button_FingerDrop := TKMButton.Create(Panel_Main, 0, 0, 56, 48, 443, rxGui, bsGame);
@@ -300,6 +320,135 @@ end;
 procedure TKMGamePlayInterface.FingerArmyClick(Sender: TObject);
 begin
   ShowSidePanel(not fPanelOpen);
+end;
+
+
+// On a small screen the page of what was chosen by a button opens; soldiers are seen
+procedure TKMGamePlayInterface.ShowChosen;
+begin
+  if fSmall then
+    ShowSidePanel((gMySpectator.Selected <> nil) and not (gMySpectator.Selected is TKMUnitGroup));
+end;
+
+
+procedure TKMGamePlayInterface.FingerNextClick(Sender: TObject);
+begin
+  SelectNextGameObjWSameType;
+  ShowChosen;
+end;
+
+
+// What lives of what was remembered
+function TKMGamePlayInterface.KeptObject(aId: Integer): TKMHandEntity;
+begin
+  Result := nil;
+  if fSelection[aId] = -1 then Exit;
+  Result := gHands.GetUnitByUID(fSelection[aId]);
+  if (Result <> nil) and TKMUnit(Result).IsDeadOrDying then Exit(nil);
+  if Result <> nil then Exit;
+  Result := gHands.GetHouseByUID(fSelection[aId]);
+  if (Result <> nil) and TKMHouse(Result).IsDestroyed then Exit(nil);
+  if Result <> nil then Exit;
+  Result := gHands.GetGroupByUID(fSelection[aId]);
+  if (Result <> nil) and TKMUnitGroup(Result).IsDead then Result := nil;
+end;
+
+
+function TKMGamePlayInterface.KeptIcon(aObject: TObject): Word;
+begin
+  if aObject is TKMUnitGroup then
+    Result := gRes.Units[TKMUnitGroup(aObject).UnitType].GUIIcon
+  else
+  if aObject is TKMUnit then
+    Result := gRes.Units[TKMUnit(aObject).UnitType].GUIIcon
+  else
+  if aObject is TKMHouse then
+    Result := gRes.Houses[TKMHouse(aObject).HouseType].GUIIcon
+  else
+    Result := 0;
+end;
+
+
+// As the key does: once it is chosen, twice it is gone to. The free one remembers what is chosen
+procedure TKMGamePlayInterface.FingerKeptClick(Sender: TObject);
+var
+  id: Integer;
+begin
+  id := TKMSignButton(Sender).Tag;
+  if KeptObject(id) = nil then
+    Selection_Assign(id, gMySpectator.Selected)
+  else
+  begin
+    Selection_Select(id);
+    ShowChosen;
+  end;
+end;
+
+
+// Held it remembers what is chosen instead; with nothing chosen it forgets
+procedure TKMGamePlayInterface.FingerKeptHeld(Sender: TObject; const aX, aY: Integer);
+begin
+  Selection_Assign(TKMSignButton(Sender).Tag, gMySpectator.Selected);
+end;
+
+
+// Those that remember something, and a free one while something is chosen that none of them knows
+procedure TKMGamePlayInterface.LayoutKept(aTool, aAsked: Boolean);
+var
+  I, N, rows, free: Integer;
+  kept: TKMHandEntity;
+  known, show: Boolean;
+begin
+  show := (fUIMode in [umSP, umMP]) and not aAsked and gCursor.Fingers and not HasLostMPGame;
+  known := (gMySpectator.Selected = nil) or not gMySpectator.IsSelectedMyObj;
+  free := -1;
+  for I := Low(Button_FingerKept) to High(Button_FingerKept) do
+  begin
+    kept := KeptObject(I);
+    if kept = nil then
+    begin
+      if free = -1 then free := I;
+    end
+    else
+      known := known or (kept = gMySpectator.Selected);
+    Button_FingerKept[I].Visible := show and (kept <> nil);
+    Button_FingerKept[I].TexID := KeptIcon(kept);
+  end;
+  if show and not known and not aTool and (free <> -1) then
+    Button_FingerKept[free].Show;
+
+  // Down the right edge, from the top
+  rows := Max((Button_FingerDone.Top - 8) div 42, 1);
+  N := 0;
+  for I := Low(Button_FingerKept) to High(Button_FingerKept) do
+    if Button_FingerKept[I].Visible then
+    begin
+      Button_FingerKept[I].Left := Panel_Main.Width - 44 - 8 - (N div rows) * 48;
+      Button_FingerKept[I].Top := 8 + (N mod rows) * 42;
+      Inc(N);
+    end;
+
+  show := show and not aTool and (gMySpectator.Selected <> nil) and gMySpectator.IsSelectedMyObj;
+  if show then
+  begin
+    if gMySpectator.Selected is TKMUnitGroup then
+      show := gHands.GetNextGroupWSameType(TKMUnitGroup(gMySpectator.Selected)) <> nil
+    else
+    if gMySpectator.Selected is TKMUnit then
+      show := gHands.GetNextUnitWSameType(TKMUnit(gMySpectator.Selected)) <> nil
+    else
+    if gMySpectator.Selected is TKMHouse then
+      show := gHands.GetNextHouseWSameType(TKMHouse(gMySpectator.Selected)) <> nil
+    else
+      show := False;
+  end;
+  Button_FingerNext.Visible := show;
+  Button_FingerNext.TexID := KeptIcon(gMySpectator.Selected);
+  Button_FingerNext.Left := Max(GetToolbarWidth, IfThen(fSmall and fPanelOpen, 224, 0)) + 36 + IfThen(Button_FingerArmy.Visible, 56, 0);
+  Button_FingerNext.Top := Button_FingerArmy.Top;
+  // Beside the open panel of a small screen there is no room for it but above the button that lets go
+  if Button_FingerNext.Left + 48 + 12 > Button_FingerDrop.Left then
+    Button_FingerNext.Top := Button_FingerDrop.Top - 42 - 16;
 end;
 
 
@@ -560,14 +709,46 @@ begin
 end;
 
 
-// What is drawn goes first, then the tool
+// What is drawn goes first, then the tool, then what is chosen
 procedure TKMGamePlayInterface.FingerDropClick(Sender: TObject);
 begin
   BeQuietAt(Button_FingerDrop.Left + Button_FingerDrop.Width div 2, Button_FingerDrop.Top + Button_FingerDrop.Height div 2);
   if gCursor.Draft <> nil then
     gCursor.Draft := nil
   else
-    fGuiGameBuild.NoTool;
+  if gCursor.Mode <> cmNone then
+    fGuiGameBuild.NoTool
+  else
+    LetGo;
+end;
+
+
+// As one of the four pages does it when it opens: nothing is chosen any more, and nobody is told anything
+procedure TKMGamePlayInterface.LetGo;
+begin
+  fOrderAt := 0;
+  gMySpectator.Selected := nil;
+  SwitchPage(nil);
+  ShowSidePanel(False);
+end;
+
+
+function TKMGamePlayInterface.BesideButton(X, Y: Integer): Boolean;
+
+  function By(aButton: TKMControl): Boolean;
+  begin
+    Result := aButton.Visible
+              and InRange(X, aButton.AbsLeft - BESIDE, aButton.AbsRight + BESIDE)
+              and InRange(Y, aButton.AbsTop - BESIDE, aButton.AbsBottom + BESIDE);
+  end;
+
+var
+  I: Integer;
+begin
+  Result := By(Button_FingerDone) or By(Button_FingerDrop) or By(Button_FingerArmy) or By(Button_FingerNext)
+            or By(Button_FingerPause) or By(Button_FingerSpeed);
+  for I := Low(Button_FingerKept) to High(Button_FingerKept) do
+    Result := Result or By(Button_FingerKept[I]);
 end;
 
 
@@ -696,14 +877,18 @@ begin
 end;
 
 
-// Another finger comes down while an order is about to go out. On a button the order goes first; on the map
-// it was the beginning of a zoom, or tapped twice, and is none
+// Another finger comes down while an order is about to go out. On a button the order goes first, but the one
+// that lets go of the soldiers calls it off; on the map it was the beginning of a zoom, or tapped twice, and
+// is none
 procedure TKMGamePlayInterface.FingerLands(aOnMap: Boolean; X, Y: Integer);
 begin
   if fOrderAt = 0 then Exit;
   if not aOnMap then
   begin
-    GiveOrder;
+    if fMyControls.HitControl(X, Y, True) = Button_FingerDrop then
+      fOrderAt := 0
+    else
+      GiveOrder;
     Exit;
   end;
   fOrderAt := 0;
@@ -734,7 +919,7 @@ var
   entity: TKMHandEntity;
   atX, atY: Integer;
 begin
-  if FingersBlocked or IsQuietAt(X, Y) then Exit;
+  if FingersBlocked or IsQuietAt(X, Y) or BesideButton(X, Y) then Exit;
 
   case gCursor.Mode of
     cmHouses: begin
@@ -817,7 +1002,8 @@ begin
   case aPhase of
     fpStart:  begin
                 fHeld := hhNothing;
-                if FingersBlocked or (gCursor.Mode <> cmNone) or fPlacingBeacon or fGuiGameUnit.JoiningGroups then Exit;
+                if FingersBlocked or (gCursor.Mode <> cmNone) or fPlacingBeacon or fGuiGameUnit.JoiningGroups
+                or BesideButton(X, Y) then Exit;
                 if HasArmy then
                 begin
                   fHeld := hhOrder;
@@ -1064,7 +1250,12 @@ begin
     gCursor.Cell := fPlan;
   end;
   Button_FingerDone.Visible := tool;
-  Button_FingerDrop.Visible := tool and not gMySpectator.Hand.NeedToChooseFirstStorehouseInGame;
+  asked := Panel_PlayMore.Visible or Panel_MPPlayMore.Visible or Panel_NetWait.Visible;
+  // Joining two groups has a button of its own that calls it off
+  if tool then
+    Button_FingerDrop.Visible := not gMySpectator.Hand.NeedToChooseFirstStorehouseInGame
+  else
+    Button_FingerDrop.Visible := gCursor.Fingers and (gMySpectator.Selected <> nil) and not asked and not fGuiGameUnit.JoiningGroups;
   if tool then
     Button_FingerDone.Enabled := not FingersBlocked
                                  and (((gCursor.Mode = cmHouses) and PlanIsAllowed)
@@ -1077,7 +1268,6 @@ begin
     GiveOrder;
 
   // Buttons
-  asked := Panel_PlayMore.Visible or Panel_MPPlayMore.Visible or Panel_NetWait.Visible;
   for T := tbBuild to tbMenu do
     Button_Strip[T].Enabled := Button_Main[T].Enabled and not asked;
   if fSmall and fPanelOpen and (fOpenedMenu = tbNone) and (gMySpectator.Selected = nil) then
@@ -1085,6 +1275,12 @@ begin
   Button_FingerArmy.Visible := fSmall and (gMySpectator.Selected is TKMUnitGroup) and not fPanelOpen and not tool;
   if Button_FingerArmy.Visible then
     Button_FingerArmy.TexID := gRes.Units[TKMUnitGroup(gMySpectator.Selected).UnitType].GUIIcon;
+  // Above an open message
+  I := Panel_Main.Height - 42 - 8;
+  if fSmall and Panel_Message.Visible then
+    I := Panel_Message.Top - 42 - 6;
+  Button_FingerArmy.Top := I;
+  LayoutKept(tool or fGuiGameUnit.JoiningGroups, asked);
   if gGame.IsPaused then
     Button_FingerPause.Sign := fsGoOn
   else
@@ -1192,6 +1388,15 @@ begin
       Add('tab' + IntToStr(Ord(T)), Middle(Button_Strip[T]))
     else
       Add('tab' + IntToStr(Ord(T)), Middle(Button_Main[T]));
+  Add('next', Middle(Button_FingerNext));
+  groups := '';
+  for I := Low(Button_FingerKept) to High(Button_FingerKept) do
+    if Button_FingerKept[I].Visible then
+    begin
+      if groups <> '' then groups := groups + ',';
+      groups := groups + '[' + IntToStr(Button_FingerKept[I].AbsLeft + 22) + ',' + IntToStr(Button_FingerKept[I].AbsTop + 19) + ',' + IntToStr(Ord(KeptObject(I) <> nil)) + ']';
+    end;
+  Add('kept', '[' + groups + ']');
   Add('message', IntToStr(Ord(Panel_Message.Visible)));
   Add('scroll', Middle(Image_Message[0]));
   Add('close', Middle(Image_MessageClose));
@@ -1218,6 +1423,32 @@ begin
       groups := groups + Pair(P.X, P.Y);
     end;
   Add('groups', '[' + groups + ']');
+  groups := '';
+  for I := 0 to gMySpectator.Hand.UnitGroups.Count - 1 do
+    if not gMySpectator.Hand.UnitGroups[I].IsDead then
+    begin
+      if groups <> '' then groups := groups + ',';
+      groups := groups + IntToStr(gMySpectator.Hand.UnitGroups[I].Count);
+    end;
+  Add('men', '[' + groups + ']');
+  groups := '';
+  for I := 0 to gMySpectator.Hand.UnitGroups.Count - 1 do
+  begin
+    G := gMySpectator.Hand.UnitGroups[I];
+    if G.IsDead then Continue;
+    if groups <> '' then groups := groups + ',';
+    groups := groups + Format('[%d,%d,%d,%d]', [Ord(G.Order), G.OrderLoc.Loc.X, G.OrderLoc.Loc.Y, Ord(G.OrderLoc.Dir)]);
+  end;
+  Add('orders', '[' + groups + ']');
+  groups := '';
+  for I := 0 to gMySpectator.Hand.Units.Count - 1 do
+    if not (gMySpectator.Hand.Units[I] is TKMUnitWarrior) and gMySpectator.Hand.Units[I].Visible and not gMySpectator.Hand.Units[I].IsDeadOrDying then
+    begin
+      P := OnScreen(gMySpectator.Hand.Units[I].PositionF);
+      if groups <> '' then groups := groups + ',';
+      groups := groups + Pair(P.X, P.Y);
+    end;
+  Add('people', '[' + groups + ']');
   groups := '';
   for atX := 0 to gHands.Count - 1 do
     if gMySpectator.Hand.Alliances[atX] = atEnemy then

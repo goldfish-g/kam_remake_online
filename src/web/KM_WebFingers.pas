@@ -35,6 +35,7 @@ type
     fOnMouse: TKMFingerMouse;
     function Play: TKMGamePlayInterface;
     procedure View(aStart: Boolean);
+    procedure OnControl(aUp: Boolean; X, Y: Integer);
     procedure At(aNow: Double);
   public
     constructor Create(aOnMouse: TKMFingerMouse);
@@ -48,7 +49,7 @@ type
 
 implementation
 uses
-  Math, KM_HostAPI, KM_WebControls, KM_GameApp, KM_Cursor, KM_Controls, KM_ControlsMinimapView;
+  Classes, Controls, Math, KM_HostAPI, KM_WebControls, KM_GameApp, KM_Cursor, KM_Controls, KM_ControlsMinimapView;
 
 const
   SLOP = 10;              // how far a finger may wander and still tap or hold
@@ -83,6 +84,21 @@ begin
                      Max(Hypot(fFingers[0].X - fFingers[1].X, fFingers[0].Y - fFingers[1].Y), 20))
   else
     Play.FingersView(PHASE[aStart], fFingers[0].X, fFingers[0].Y, 1);
+end;
+
+
+// A finger that began on a control never means the map, wherever it goes: with a mouse the game would click
+// there, or take plans back on the way
+procedure TKMFingers.OnControl(aUp: Boolean; X, Y: Integer);
+begin
+  if not Play.IsMap(Play.MyControls.HitControl(X, Y, True)) then
+    fOnMouse(False, aUp, False, X, Y)
+  else
+  begin
+    Play.MyControls.MouseMove(X, Y, [ssLeft]);
+    if aUp then
+      Play.MyControls.MouseUp(X, Y, [ssLeft], mbLeft);
+  end;
 end;
 
 
@@ -189,7 +205,7 @@ begin
                         fOnMouse(True, False, False, fFingers[0].X0, fFingers[0].Y0);
                       end;
                       if not fLate then
-                        fOnMouse(False, False, False, X, Y);
+                        OnControl(False, X, Y);
                     end;
         fgHolds:    Play.FingerHold(fpMove, X, Y);
         fgPulls:    Play.FingerPull(fpMove, X, Y);
@@ -231,7 +247,7 @@ begin
                     if fLate and not aCancelled then
                       fOnMouse(True, False, False, finger.X, finger.Y);
                     if not fLate or not aCancelled then
-                      fOnMouse(False, True, False, IfThen(aCancelled, -1, finger.X), IfThen(aCancelled, -1, finger.Y));
+                      OnControl(True, IfThen(aCancelled, -1, finger.X), IfThen(aCancelled, -1, finger.Y));
                     fGesture := fgOver;
                   end;
       fgWaits:    begin

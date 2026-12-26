@@ -2,12 +2,12 @@
 // folds: opened, closed, and closed on its side. What is looked at moves; nothing is built or commanded that
 // the player has not confirmed or meant.
 //
-//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,rest,mouse] [sharp] [/touch/]
+//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,letgo,hold,rest,mouse] [sharp] [/path/]
 import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 // sharp: in as many pixels as the phone has, for looking at; a machine without a graphics card is slow at it
-const [names = 'open,closed,turned', parts = 'build,roads,army,rest,mouse', ...more] = process.argv.slice(2);
-const sharp = more.includes('sharp'), path = more.find((a) => a.startsWith('/')) ?? '/?touch';
+const [names = 'open,closed,turned', parts = 'build,roads,army,letgo,hold,rest,mouse', ...more] = process.argv.slice(2);
+const sharp = more.includes('sharp'), path = more.find((a) => a.startsWith('/')) ?? '/';
 const SIZES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
 const server = await serve();
 const browser = await engines.chromium.launch(LAUNCH.chromium);
@@ -231,9 +231,14 @@ for (const name of names.split(',')) {
     // Taking plans back
     await openBuild(); await tap(toolAt('erase'), 500); t = was = await tell();
     check(t.tool === 1, 'taking back is chosen');
-    for (let i = 0; i < 6 && t.draft === 0; i++) { await pull([line[0] - 20, line[1] - 30 * i + 20], [line[0] + 140, line[1] - 30 * i + 20]); t = await tell(); }
+    let row = 0;
+    for (let i = 0; i < 6 && t.draft === 0; i++) { row = line[1] - 30 * i + 20; await pull([line[0] - 20, row], [line[0] + 140, row]); t = await tell(); }
     await shot('marked-to-take-back');
     if (check(t.draft > 0 && t.fieldPlans <= was.fieldPlans, 'plans are marked and still there', [t.draft, t.fieldPlans])) {
+      // One may have been begun meanwhile
+      const marked = t;
+      await press(1, ...t.drop); for (let i = 0; i <= 10; i++) { await move([1, line[0] + 140 - 16 * i, row]); await sleep(25); } await lift(1); await sleep(500); t = await tell();
+      check(t.fieldPlans >= marked.fieldPlans - 1 && t.draft === marked.draft && t.tool === 1, 'a finger that slides off a button over them takes nothing back', [marked.fieldPlans, t.fieldPlans, t.draft]);
       await tap(t.done, 1200); t = await tell();
       check(t.fieldPlans < was.fieldPlans, 'confirming takes them back', [was.fieldPlans, t.fieldPlans]);
     }
@@ -308,6 +313,141 @@ for (const name of names.split(',')) {
       was = t;
       await tap([at[0] + 10, at[1] - 4], 900); t = await tell(); await shot('attack');
       check(t.order[0] !== was.order[0] || !same(was, t, 'order'), 'a tap on an enemy attacks', [was.order, t.order]);
+    }
+  }
+
+  // Letting go of what is chosen, with the button that also drops a plan
+  if (parts.includes('letgo')) {
+    const by = (list, [x, y]) => [...list].sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y))[0];
+    const bring = async ([x, y]) => { await scene(`pan ${((x - middle()[0]) / 40 / t.view[2]).toFixed(2)} ${((y - middle()[1]) / 40 / t.view[2]).toFixed(2)}`); await sleep(300); t = await tell(); };
+    const choose = async () => {
+      for (let i = 0; i < 5; i++) {
+        t = await tell(); await bring(by(t.groups, middle()));
+        const at = by(t.groups, middle()); await tap([at[0] + 6, at[1] - 8], 600); t = await tell();
+        if (t.selected === 'TKMUnitGroup') return true;
+      }
+      return check(false, 'soldiers are chosen', t.selected);
+    };
+    // Nobody was sent: who arrives meanwhile has no order any more, but the same goal
+    const unsent = (a, b) => a.orders.length === b.orders.length && a.orders.every((o, i) => String(o.slice(1)) === String(b.orders[i].slice(1)) && [o[0], 0].includes(b.orders[i][0]));
+    // The page of a small screen would be over the map
+    const nothing = () => !t.selected && !t.drop && (!t.small || !t.panel);
+    await scene('view 27 40; zoom 0.8'); await sleep(400); t = await tell();
+    check(!t.selected && !t.drop, 'with nothing chosen the button is not there', [t.selected, t.drop]);
+    await choose(); await shot('letgo-soldiers');
+    const place = t.drop;
+    check(!!place && !t.done && place[0] > t.size[0] / 2 && place[1] > t.size[1] / 2, 'with soldiers chosen it is at the lower right', place);
+    was = t; await tap(place); t = await tell(); await shot('letgo-gone');
+    check(nothing() && unsent(was, t) && same(was, t, 'view'), 'one press lets go, and nobody is sent', [t.selected, t.drop]);
+    await choose(); was = t; await tap(place, 60); await tap(place, 900); t = await tell();
+    check(nothing() && unsent(was, t) && same(was, t, 'view'), 'pressed twice it is the same');
+    // An order that waits is called off; the same order goes out when it is left alone
+    let goal;
+    for (const [dx, dy] of [[70, 80], [-70, 60], [60, -80], [-80, -90], [0, 110], [90, 0]]) {
+      await choose(); was = t; goal = [middle()[0] + dx, middle()[1] + dy];
+      if (t.small && Math.hypot(goal[0] - place[0], goal[1] - place[1]) < 50) continue;
+      await tap(goal, 50); await tap(place, 900); t = await tell();
+      const off = nothing() && unsent(was, t);
+      await choose(); const before = t;
+      await tap(goal, 900); t = await tell();
+      if (t.selected !== 'TKMUnitGroup' || unsent(before, t)) continue; // somebody stands there, or nobody can
+      check(off, 'let go right after a tap that would send them, they stay', [was.orders, t.orders]);
+      was = t; await tap(place, 900); t = await tell();
+      check(nothing() && unsent(was, t), 'let go after the order went out, they go on with it');
+      goal = null; break;
+    }
+    check(goal === null, 'there was a place to send them to');
+    // Missed by a little, or slid off
+    await choose(); was = t;
+    for (const [dx, dy] of [[-34, 0], [0, -30], [34, 0]]) await tap([place[0] + dx, place[1] + dy], 700);
+    t = await tell();
+    check(unsent(was, t) && same(was, t, 'uid') && !!t.drop, 'a tap that misses it by a little sends nobody');
+    await pull(place, [place[0] - 60, place[1] - 90]); await sleep(600); t = await tell();
+    check(unsent(was, t) && same(was, t, 'uid', 'view'), 'nor does a finger that slides off it', [was.orders, t.orders]);
+    // In a pause
+    await tap(t.pause, 500); await tap(place, 500); t = await tell();
+    check(nothing() && t.paused === 1, 'in a pause it lets go too', [t.selected, t.paused]);
+    await tap(t.pause, 500); await choose();
+    // Joining two groups has its own
+    if (t.small) { await tap(t.army, 500); t = await tell(); }
+    check(!!t.drop, 'it is there beside their open page');
+    await tap([t.controls[0] + 99, t.controls[1] + 359], 500); t = await tell(); await shot('letgo-joining');
+    check(!t.drop && t.selected === 'TKMUnitGroup', 'joining keeps its own cancel', [t.drop, t.selected]);
+    await tap([t.controls[0] + 100, t.controls[1] + 314], 500); t = await tell();
+    check(!!t.drop, 'and then the button is back');
+    await tap(t.drop, 500); t = await tell();
+    check(nothing(), 'with their page open it lets go and puts the page away', [t.selected, t.panel]);
+    // A house and a citizen
+    for (const [what, list, kind] of [['a house', 'houses', /^TKMHouse/], ['a citizen', 'people', /^TKMUnit(?!Group)/]]) {
+      for (let i = 0; i < 6; i++) {
+        t = await tell(); await bring(by(t[list], middle()));
+        const at = by(t[list], middle()); await tap([at[0], at[1] - (list === 'people' ? 8 : 0)], 600); t = await tell();
+        if (kind.test(t.selected)) break;
+        if (t.drop) await tap(t.drop, 500);
+        await scene('pan 4 3');
+      }
+      if (!check(kind.test(t.selected), `${what} is chosen`, t.selected)) continue;
+      await shot(`letgo-${list}`);
+      check(t.panel === 1 && same({ drop: place }, t, 'drop'), 'its page is open, the button at the same place', [t.panel, t.drop]);
+      check(!t.next || Math.abs(t.next[0] - t.drop[0]) >= 56 || Math.abs(t.next[1] - t.drop[1]) >= 50, 'and clear of the next one', [t.next, t.drop]);
+      was = t; await tap(t.drop, 600); t = await tell();
+      check(nothing() && same(was, t, 'view'), 'one press lets go', [t.selected, t.panel]);
+    }
+    // With a tool it is the tool's
+    await openBuild(); await tap(toolAt('road'), 500); t = await tell();
+    check(t.tool === 2 && same({ drop: place }, t, 'drop'), 'a plan or a drawing has it at the same place', [t.tool, t.drop]);
+    await tap(t.drop, 500); t = await tell();
+    check(t.tool === 0, 'and it drops that');
+  }
+
+  if (parts.includes('hold')) {
+    const held = async ([x, y], [toX, toY] = [x, y]) => {
+      await press(1, x, y); await sleep(700);
+      for (let i = 1; i <= 5 && (toX !== x || toY !== y); i++) { await move([1, x + (toX - x) * i / 5, y + (toY - y) * i / 5]); await sleep(30); }
+      if (toX !== x || toY !== y) await shot('held');
+      await lift(1); await sleep(900); t = await tell();
+    };
+    // The button that splits a group, held, takes one soldier; joining takes the group beside the finger
+    await scene('view 27 40; zoom 0.8'); await sleep(400); t = await tell();
+    const near = (list, [x, y]) => [...list].sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y))[0];
+    const one = near(t.groups, middle());
+    await tap([one[0] + 6, one[1] - 8]); t = await tell();
+    if (t.small) { await tap(t.army, 600); t = await tell(); }
+    was = t;
+    await held([t.controls[0] + 37, t.controls[1] + 359]);
+    await shot('split');
+    check(t.groups.length === was.groups.length + 1, 'the split button held splits', [was.groups.length, t.groups.length]);
+    check(Math.min(...t.men) === 1, 'one soldier', t.men);
+    // The numbers: a free one while something new is chosen
+    check(t.kept.length === 1 && !t.kept[0][2], 'one free number is offered', t.kept);
+    if (t.kept.length) {
+      const first = t.uid;
+      await tap(t.kept[0].slice(0, 2)); t = await tell(); await shot('kept');
+      check(t.kept.length === 1 && t.kept[0][2] === 1, 'a tap remembers the group, and no other number is offered', t.kept);
+      if (check(!!t.next, 'there is a next one of the kind', t.next)) {
+        was = t; await tap(t.next); t = await tell(); await shot('next');
+        check(t.uid !== first && !same(was, t, 'view') && t.kept.length === 2, 'it is chosen and gone to, and a second number is offered', [first, t.uid, t.kept]);
+      }
+      await scene('view 60 60'); was = await tell();
+      await tap(t.kept[0].slice(0, 2)); t = await tell();
+      check(t.uid === first && same(was, t, 'view'), 'its number chooses the first again', [first, t.uid]);
+      await sleep(800);
+      await tap(t.kept[0].slice(0, 2), 150); await tap(t.kept[0].slice(0, 2)); t = await tell();
+      check(t.uid === first && !same(was, t, 'view'), 'and twice goes there', [was.view, t.view]);
+    }
+    // Houses with a gathering place
+    let at;
+    for (const n of [5, 6, 7, 8, 9, 10, 12, 14]) {
+      await scene(`campaign TSK ${n}; ticks 20; reveal; zoom 0.8`); await sleep(1500); t = await tell();
+      if ((at = t.houses.find((h) => /barracks/i.test(h[2])))) break;
+    }
+    if (check(!!at, 'there are barracks')) {
+      await scene(`pan ${((at[0] - middle()[0]) / 40 / t.view[2]).toFixed(2)} ${((at[1] - middle()[1] + 90) / 40 / t.view[2]).toFixed(2)}`); await sleep(400); t = await tell();
+      at = t.houses.find((h) => /barracks/i.test(h[2]));
+      await tap(at); t = was = await tell();
+      const from = t.small ? [Math.max(middle()[0], 260), middle()[1] + 40] : [middle()[0], middle()[1] + 60];
+      await held(from, [from[0] + 30, from[1] + 70]);
+      check(t.selected === was.selected && !!t.flag && !same(was, t, 'flag'), 'its gathering place is carried by holding', [was.flag, t.flag]);
     }
   }
 

@@ -60,9 +60,7 @@ let fixedSize: { width: number; height: number } | undefined; // the speed test'
 // hit, and gets them as they are (KM_WebFingers). The game draws that in as many pixels as the display
 // has, or nearly. Its menus and results are pages for 1024 x 768, where touch.ts makes a mouse of them
 const ADDRESS = new URLSearchParams(location.search);
-// On trial (P6.16): only at an address of its own, /touch/ or ?touch, until the owner has found it good
-const TRIAL = location.pathname.includes('/touch/') || ADDRESS.has('touch');
-const FINGERS = TRIAL && matchMedia('(pointer: coarse)').matches && !ADDRESS.has('bench');
+const FINGERS = matchMedia('(pointer: coarse)').matches && !ADDRESS.has('bench');
 const MISSION = 1; // KMR_VIEW_MISSION
 let view = 0;
 let dense = 1; // pixels of the canvas to one of the game's
@@ -521,8 +519,7 @@ worker.onmessage = (ev: MessageEvent) => {
       status.remove();
       canvas.focus();
       // So that the page can start without a connection (sw.ts). Not where the game is measured
-      // Nor in the trial beside the normal page, which has one
-      if (!report && !location.pathname.includes('/touch/')) navigator.serviceWorker?.register('sw.js').then((r) => r.active?.postMessage('renew')).catch(() => {});
+      if (!report) navigator.serviceWorker?.register('sw.js').then((r) => r.active?.postMessage('renew')).catch(() => {});
       void bench();
       break;
     case 'stats': report?.update(m); break;

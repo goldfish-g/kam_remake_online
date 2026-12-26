@@ -75,6 +75,7 @@ type
 
 implementation
 uses
+  {$IFDEF KMR_BROWSER}KM_Cursor,{$ENDIF}
   Math,
   KM_System, 
   KM_Game, KM_GameInputProcess,
@@ -493,7 +494,9 @@ begin
 
   if Sender = Button_Army_Split then
   begin
-    if ssCtrl in Shift then
+    if (ssCtrl in Shift)
+    {$IFDEF KMR_BROWSER}or (gCursor.Fingers and (ssRight in Shift)){$ENDIF} // held with a finger
+    then
       gGame.GameInputProcess.CmdArmy(gicArmySplitSingle, group)
     else
       gGame.GameInputProcess.CmdArmy(gicArmySplit, group);
