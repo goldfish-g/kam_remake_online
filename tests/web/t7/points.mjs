@@ -157,9 +157,10 @@ if (wanted('cut')) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   const looks = await context.newPage();
   await looks.goto('http://127.0.0.1:8080/manifest.json');
-  /** The automatic saves the browser has: the files of each, and the milliseconds between them. */
+  // The files of each automatic save the browser has, and the milliseconds between them. The .bas is a copy of
+  // the game's beginning and as old as that
   const stored = () => looks.evaluate(async () => {
-    const open = indexedDB.open('kmr-fs-bench');
+    const open = indexedDB.open('kmr-fs');
     const db = await new Promise((ok) => { open.onsuccess = () => ok(open.result); });
     const files = db.transaction('files').objectStore('files');
     const saves = {};
@@ -172,23 +173,29 @@ if (wanted('cut')) {
       };
     });
     db.close();
-    return Object.entries(saves).map(([folder, list]) => ({ folder, files: list.map((l) => l.file).sort().join(' '), apart: Math.max(...list.map((l) => l.when)) - Math.min(...list.map((l) => l.when)) }));
+    return Object.entries(saves).map(([folder, list]) => {
+      const times = list.filter((l) => l.file !== '.bas').map((l) => l.when);
+      return { folder, files: list.map((l) => l.file).sort().join(' '), apart: Math.max(...times) - Math.min(...times) };
+    });
   });
   for (const [i, after] of [1950, 2050, 2150, 2300, 150, 2500].entries()) {
-    const { page, scene, log } = await visit(context);
-    if (i === 0) await scene('points 12 atonce; ticks 30');
-    // Four saves, then a fifth that is cut
-    if (i === 0) for (let n = 0; n < 4; n++) { await scene('point autosave'); await sleep(2500); }
-    await scene(i === 0 ? 'point autosave' : 'points 12 atonce; ticks 30; point autosave');
+    const { page, scene, log } = await visit(context, undefined, '?stats');
+    // A long game on a large map with four automatic saves; then a fifth, whose storing is cut
+    if (i === 0) {
+      await scene('map "MapsMP/W12/W12.dat" -1 Advanced; ticks 3000; points 12 atonce; ticks 30; save Long');
+      for (let n = 0; n < 4; n++) { await scene('point autosave'); await sleep(2500); }
+      await sleep(3000);
+    } else await scene('load Long; ticks 30');
+    await scene('point autosave');
     await until(() => log.some((l) => l.includes('compressed a point')), 20000);
     await sleep(Math.max(0, after - 500));
     if (i % 2) await page.close(); else await page.goto('about:blank');
     await sleep(1500);
     if (i % 2 === 0) await page.close();
     const saves = await stored();
-    check(saves.length > 0 && saves.every((s) => s.files === saves[0].files && s.files.split(' ').length >= 4 && s.apart < 2000), `cut ${after} ms after a save: ${saves.length} whole ones (${saves[0]?.files}; ${Math.max(...saves.map((s) => s.apart))} ms at most between their files)`);
+    check(saves.length >= 4 && saves.every((s) => s.files === '.bas .rpl .sav .spt' && s.apart < 2000), `cut ${after} ms after a save: ${saves.length} saves, all whole (${saves.map((s) => `${s.folder} ${s.files}, ${s.apart} ms apart`).join('; ')})`);
   }
-  const { page, scene } = await visit(context);
+  const { page, scene } = await visit(context, undefined, '?stats');
   const r = await scene('load autosave01; ticks 200');
   check(r.ok, 'and the newest is loaded and played on');
   await page.close();
