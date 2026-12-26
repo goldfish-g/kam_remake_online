@@ -40,6 +40,10 @@ test('a second site in a folder is served as the first one is', async () => {
     const text = async (path: string, headers = {}) => { const r = await fetch(at + path, { headers }); return `${r.status} ${await r.text()} ${r.headers.get('content-type')?.split(';')[0]}`; };
     assert.equal(await text(''), '200 first text/html');
     assert.equal(await text('touch/'), '200 second text/html');
+    // Typed without the slash
+    const led = await fetch(`${at}touch?own`, { redirect: 'manual' });
+    assert.deepEqual([led.status, led.headers.get('location')], [302, '/touch/?own']);
+    assert.equal(await text('touch'), '200 second text/html');
     assert.equal(await text(`touch/assets/${file}`, { range: 'bytes=2-' }), '206 pack application/octet-stream');
     assert.match((await fetch(`${at}touch/assets/${file}`)).headers.get('cache-control') ?? '', /immutable/);
     assert.equal((await fetch(`${at}other/`)).status, 404);

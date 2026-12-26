@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { Socket } from 'node:net';
 import { readFile, readdir, rename, rm, writeFile, mkdir, access, stat } from 'node:fs/promises';
-import { join, extname, resolve, sep } from 'node:path';
+import { join, extname, relative as within, resolve, sep } from 'node:path';
 
 const root = resolve(process.argv[2]);
 const port = Number(process.argv[3] ?? 8080);
@@ -80,6 +80,12 @@ const server = createServer(async (req, res) => {
     const file = resolve(join(root, relative));
     if (file !== root && !file.startsWith(root + sep)) {
       res.writeHead(403).end();
+      return;
+    }
+    // Typed without the slash at its end, a folder leads to its page
+    if (!url.pathname.endsWith('/') && (await stat(file).then((s) => s.isDirectory(), () => false))) {
+      const folder = within(root, file).split(sep).map(encodeURIComponent).join('/');
+      res.writeHead(302, { location: `/${folder}/${url.search}`, 'cache-control': 'no-cache' }).end();
       return;
     }
     // Kept by the browser but checked on every use: an unchanged file answers 304 (the game's site,
