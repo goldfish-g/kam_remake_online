@@ -684,3 +684,36 @@ Measured in T1 (`trials/T1.md` has the full table). These are properties of the 
 - **A single player's automatic save is made one frame after its tick** (section 4), before the next tick. The state saved is the same.
 - **Files may still be on their way** (P8.2, `KMR_BROWSER` only). A campaign's pictures are loaded when it is first shown, not at the start (`TKMCampaign.GetBackGroundPic`), and stay on the graphics card only then. The credits load the one font they need in full (`TKMResFonts.LoadFull`), where the desktop loads all. If the sprites of a mission cannot be downloaded, the game shows its own error page and goes on (`TKMGameApp.LoadGameAssets`). Campaigns are then shown without a picture, and the credits without Asian letters.
 - **Mono OGG sounds have their true length.** The desktop game takes every OGG for stereo (`KM_Sound`, `ov_pcm_total * 4`), so it counts a mono one as playing for twice its length, the second half silent. The web build reads the length from the file.
+
+### 12.1 What single player lacks against the desktop game
+
+As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts, saves, replays and the map editor are the desktop's own code and are not in this list.
+
+**Left out, and it can be seen or heard**
+
+- **The films.** The release has twelve short ones: the opening, victory and defeat, and those of the two original campaigns, six of them at the end of a mission. The campaigns' briefings with their voices are there.
+- **The smoother animations.** The desktop has an option, off at first, that shows drawn steps between the steps of a movement. Its pictures are 213 MB. Movement over the ground is as smooth as on the desktop.
+
+**Not possible, or only in another way**
+
+- **Saves of the official release** (r16397) do not open. Nor do they on the desktop with this version of the game: a save belongs to its version. Its maps do.
+- **A campaign of one's own** cannot be brought in, only single maps, saves and the progress in the campaigns that are there.
+- **One's own music and changed graphics** (the folders `Music` and `Modding graphics`) neither.
+- **Names in Chinese, Japanese or Korean** cannot be typed, as the game takes single keys and not what an input method composes. They are shown.
+- **A map's script and texts** are edited outside: the map saved to a file, changed, and opened again. On the desktop they lie in the folder.
+- **Without a connection** the game does not start, though most of it is stored. A game that runs goes on; what has not come yet is missing until the connection is back.
+- **One window at a time.** Two of them would write to the same storage.
+- **Some keys belong to the browser:** Ctrl+N, T, W and Tab, which the game does not use, and in Firefox Escape in full screen.
+
+**Weaker than on the desktop**
+
+- **What is saved lies in the browser,** which may delete it when space runs short, or with the browsing data. Saving to a file is the way to be sure.
+- **A short stop every fifteen minutes of a long game,** when the replay's save point is packed: about 0.4 s on the build host with the heaviest save.
+- **The first time a kind of unit speaks,** the game waits for the sound to arrive.
+- **If the browser takes the graphics away,** after a driver's fault for example, the game ends and has to be loaded again from its last save.
+- **On a phone** the controls are the desktop's, made smaller.
+
+**Not known**
+
+- **Safari,** on a Mac or an iPhone: never tried, as the test's own version of it cannot start the game.
+- **Edge and Firefox on the owner's Windows PC** with the speed test. Firefox passes the checks on the build host.
