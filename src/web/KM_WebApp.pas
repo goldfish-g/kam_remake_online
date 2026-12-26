@@ -216,6 +216,18 @@ begin
 end;
 
 
+var
+  gPreviousRaiseProc: TExceptProc;
+
+
+procedure NoteRaised(aObject: TObject; aAddress: CodePointer; aFrameCount: LongInt; aFrames: PCodePointer);
+begin
+  sys_raised;
+  if Assigned(gPreviousRaiseProc) then
+    gPreviousRaiseProc(aObject, aAddress, aFrameCount, aFrames);
+end;
+
+
 function ToShift(aShift: Integer): TShiftState;
 begin
   Result := [];
@@ -277,6 +289,8 @@ end;
 procedure kmr_init(aWidth, aHeight: Integer);
 begin
   if gCrashed or (gMain <> nil) then Exit;
+  gPreviousRaiseProc := RaiseProc;
+  RaiseProc := NoteRaised;
   try
     Screen.SetSize(aWidth, aHeight);
     Application.Active := True;
@@ -328,6 +342,7 @@ begin
   if not Ready then Exit;
   try
     gMain.Frame(aNowMs, aVisible);
+    FailIfAsked;
     if GameView <> nil then
       if TimeGetFrozen then
         GameView.DrawnFor(aNowMs)

@@ -28,6 +28,9 @@ procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
 // Shows one of the game's files that the browser can show: the description of a map, a PDF
 procedure sys_open_document(aPath: PAnsiChar; aLen: Integer);
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
+// An exception is being raised: the host remembers where, for a crash report (work package P6.10). When
+// it arrives at sys_crash, the calls that led to it are gone
+procedure sys_raised;
 // A question for the player, one the game asks with a choice of buttons (work package P5.8).
 // aButtons has the bit 1 shl Ord(b) set for each TMsgDlgBtn b offered. The answer, the chosen
 // button's modal result (mrYes ...), comes back through kmr_dialog_result with the same aDialog
@@ -139,6 +142,11 @@ begin
   SDLHostOpenURL(aPath, aLen);
 end;
 
+procedure sys_raised;
+begin
+  // A debugger shows it here
+end;
+
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 begin
   SDLHostCrash(aText, aLen);
@@ -194,6 +202,7 @@ procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer); external 'sys' n
 procedure sys_notice(aKind: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_notice';
 procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer); external 'sys' name 'sys_open_url';
 procedure sys_open_document(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_open_document';
+procedure sys_raised; external 'sys' name 'sys_raised';
 procedure sys_crash(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_crash';
 procedure sys_question(aDialog, aButtons: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_question';
 procedure sys_loading(aStep, aTotal: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_loading';

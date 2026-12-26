@@ -443,6 +443,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 **P6.9 Map editor** — every editor function that used a desktop file dialog or opened a folder works through in-game lists or the import and export calls. Done when: a map is created, saved, reloaded, exported and played.
 
 **P6.10 Crash report** — §11. Done when: a forced exception produces a downloadable report naming the Pascal function.
+- **Done 2026-12-26** (`web/worker/crash.ts`, DESIGN.md 11). The page says "The game stopped with an error." with "Save report" and "Reload". The report is a text file with the error, the Pascal functions it came from, the version, the browser and the end of the game's log. It goes nowhere by itself. Checked with an exception and a processor's fault in a mission (`tests/web/t7/crash.mjs`).
 
 **P6.11 Menu pruning** — hides what version 1 does not have: videos, display resolution, LAN, local server, open-folder buttons.
 

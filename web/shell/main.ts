@@ -413,16 +413,20 @@ function cursorCss(width: number, height: number, hotX: number, hotY: number, rg
   return `url(${c.toDataURL('image/png')}) ${hotX} ${hotY}, default`;
 }
 
-function showNotice(text: string, kind: number, reload = false): void {
+function showNotice(text: string, kind: number, buttons?: [string, () => void][]): void {
   const box = document.createElement('div');
   box.className = `notice notice-${kind}`;
   box.textContent = text;
-  const close = document.createElement('button');
-  close.textContent = reload ? 'Reload' : 'OK';
-  close.onclick = () => (reload ? location.reload() : box.remove());
-  box.append(close);
+  for (const [label, press] of buttons ?? [['OK', () => box.remove()] as const]) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = press;
+    box.append(button);
+  }
   notices.append(box);
 }
+const RELOAD: [string, () => void] = ['Reload', () => location.reload()];
+const REPORT: [string, () => void] = ['Save report', () => worker.postMessage({ type: 'crashReport' })];
 
 // A link of the game's, or one of its files
 function openTab({ url, file, name }: { url?: string; file?: Blob; name?: string }): void {
@@ -478,7 +482,7 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'title': document.title = m.text; break;
     case 'cursorDefine': cursors.set(m.id, cursorCss(m.width, m.height, m.hotX, m.hotY, m.rgba)); break;
     case 'cursor': canvas.style.cursor = cursors.get(m.id) ?? 'default'; break;
-    case 'notice': showNotice(m.text, m.kind, m.reload); break;
+    case 'notice': showNotice(m.text, m.kind, m.reload && [RELOAD]); break;
     case 'openUrl': openTab(m); break;
     case 'clipboard': writeClipboard(m.text); break;
     case 'audio':
@@ -511,13 +515,12 @@ worker.onmessage = (ev: MessageEvent) => {
       if (m.enable) window.addEventListener('beforeunload', holdPage);
       else window.removeEventListener('beforeunload', holdPage);
       break;
-    case 'crash': showNotice(`The game stopped with an error: ${m.text}`, 2); break;
-    case 'stopped': showNotice(`The game has stopped: ${m.reason}.`, 0); started = false; break;
-    case 'error':
+    case 'crash':
       started = false;
-      showNotice(`The game could not run: ${m.message}`, 2, true);
-      console.error(m.message);
+      window.removeEventListener('beforeunload', holdPage); // there is nothing left to lose
+      showNotice(m.started ? 'The game stopped with an error.' : `The game could not start: ${m.text}`, 2, [REPORT, RELOAD]);
       break;
+    case 'stopped': showNotice(`The game has stopped: ${m.reason}.`, 0); started = false; break;
   }
 };
 

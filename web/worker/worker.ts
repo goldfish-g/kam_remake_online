@@ -11,6 +11,8 @@ import { GLBackend } from './gl.ts';
 import { openAssetCache, openStore } from './idb.ts';
 import { posixTZ } from './tz.ts';
 import { SaveCompressor, inWorker } from './compress.ts';
+import { Raised, reportText, stamp, withNames } from './crash.ts';
+import type { Fault } from './crash.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
 import { Need, NextStep, Slots } from './ahead.ts';
 import { beside } from './download.ts';
@@ -71,20 +73,37 @@ const SITE = new URL('../', import.meta.url);
 const describe = (e: unknown): string =>
   e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e);
 
-// The module comes without its functions' names, which would add a tenth to it (tools/build.sh). They
-// are fetched when there is a stack trace to put them into
-async function withNames(trace: string): Promise<string> {
-  if (!trace.includes('wasm-function[')) return trace;
-  try {
-    const r = await fetch(new URL('kmr.symbols', SITE));
-    if (!r.ok) return trace;
-    const names = new Map((await r.text()).split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)] as const));
-    return trace.replace(/wasm-function\[(\d+)\]/g, (all, n) => (names.has(n) ? `${names.get(n)} ${all}` : all));
-  } catch {
-    return trace;
-  }
+// The game ends with an error: an exception it did not handle, a fault of the module, or anything here.
+// The page says so and offers a report (crash.ts), which is made when the player wants it
+(Error as { stackTraceLimit?: number }).stackTraceLimit = 50;
+const raised = new Raised();
+let fault: Fault | undefined;
+function crashed(what: string, traces: string[]): void {
+  if (fault) return; // what follows from the first
+  running = false;
+  fault = { what, traces, when: new Date(), about: [`Version ${revision}`, navigator.userAgent] };
+  console.error(`[game crashed] ${what}\n${traces[0] ?? ''}`);
+  try { persister?.flush(); } catch { /* it has failed already */ }
+  post('crash', { started: game !== undefined && begun, text: what });
 }
-const failed = (e: unknown) => void withNames(describe(e)).then((message) => post('error', { message }));
+const failed = (e: unknown): void =>
+  crashed(e instanceof Error ? `${e.name === 'Error' ? '' : `${e.name}: `}${e.message}` : String(e), [describe(e), ...raised.traces(performance.now())]);
+
+async function crashReport(): Promise<{ name: string; blob: Blob }> {
+  const { traces, when } = fault!;
+  let named = traces;
+  if (traces.some((t) => t.includes('wasm-function['))) {
+    const r = await fetch(new URL('kmr.symbols', SITE)).catch(() => undefined);
+    if (r?.ok) {
+      const symbols = await r.text();
+      named = traces.map((t) => withNames(t, symbols));
+    }
+  }
+  const logs = files?.resolve(files.root, '/kmr/Logs');
+  const last = logs?.kind === 'dir' ? [...logs.children.values()].filter((f) => f.kind === 'file').map((f) => f.name).sort().at(-1) : undefined;
+  const log = last ? decoder.decode(files!.readFile(`/kmr/Logs/${last}`)) : '';
+  return { name: `KaM Remake error ${stamp(when)}.txt`, blob: new Blob([reportText({ ...fault!, traces: named }, log)], { type: 'text/plain' }) };
+}
 
 const post = (type: string, data: Record<string, unknown> = {}, transfer: Transferable[] = []) =>
   self.postMessage({ type, ...data }, transfer);
@@ -93,6 +112,7 @@ let game: GameExports | undefined;
 let canvas: OffscreenCanvas | undefined;
 let persister: Persister | undefined;
 let running = false;
+let begun = false; // it has run
 let visible = true;
 let scheduled = false;
 // Counters, when the page asks for them (stats.ts)
@@ -293,13 +313,8 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       const data = files!.readFile(path);
       if (data) post('openUrl', { file: new Blob([data as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), name: path.split('/').pop() });
     },
-    sys_crash: (ptr: number, len: number) => {
-      const message = text(ptr, len);
-      console.error(`[game crashed] ${message}`);
-      post('crash', { text: message });
-      running = false;
-      persister?.flush();
-    },
+    sys_crash: (ptr: number, len: number) => crashed(text(ptr, len), raised.traces(performance.now())),
+    sys_raised: () => raised.note(performance.now()),
     // A question with buttons; the page answers with 'dialogResult' (work package P5.8)
     sys_question: (dialog: number, buttons: number, ptr: number, len: number) =>
       post('question', { dialog, buttons, text: text(ptr, len) }),
@@ -429,8 +444,12 @@ function frame(now: number, cover = false): void {
   scheduled = false;
   if (!running || !game) return;
   if (!ahead && visible && now < resumeAt) return schedule(); // the canvas has a later picture
-  if (stats) countedFrame(stats, now, cover);
-  else playFrame(now, cover);
+  try {
+    if (stats) countedFrame(stats, now, cover);
+    else playFrame(now, cover);
+  } catch (e) {
+    return failed(e); // a division by zero, for one, is no exception the game could catch
+  }
   if (running && game.kmr_running() === 0) {
     stop('the game has quit');
     return;
@@ -721,6 +740,7 @@ async function start(m: StartMessage): Promise<void> {
     if (e instanceof WasiExit) throw new Error(`the game exited during start-up (${e.code})`);
     throw e;
   }
+  if (fault) return;
   if (game.kmr_running() === 0) {
     stop('the game did not start');
     return;
@@ -731,7 +751,7 @@ async function start(m: StartMessage): Promise<void> {
     if (!visible) stats.setVisible(false, performance.now());
     if (m.stats.echo) echo = new EchoCheck(m.stats.echo);
   }
-  running = true;
+  running = begun = true;
   post('started');
   schedule();
   const from = performance.now();
@@ -822,6 +842,9 @@ self.onmessage = (ev: MessageEvent) => {
           stats?.shownAhead(m.at - performance.timeOrigin, m.gap);
         }
         fill();
+        break;
+      case 'crashReport':
+        if (fault) void sendDownload(crashReport);
         break;
       case 'segment':
         if (stats) post('segmentDone', { summary: stats.begin(m.name, performance.now()) });

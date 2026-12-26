@@ -218,6 +218,7 @@ procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                  
 procedure sys_request_import;                                                            // host asks for files, checks and stores them, calls kmr_files_imported
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
+procedure sys_raised;                                // added in P6.10: an exception is being raised, the host notes where
 procedure sys_leave_warning(aEnable: LongBool);       // added in P5.8: a game in progress would be lost
 procedure sys_compress_later(aPath: PAnsiChar; aLen: Integer; aTail: Cardinal);   // added in P6.4: a save whose end is not compressed yet (6.3)
 procedure sys_step_begin;                             // added with the short speed test (T7f): a frame's game ticks, for the page's counters
@@ -653,7 +654,7 @@ Captured on the page's main thread and forwarded to the worker in order.
 ## 11. Diagnostics
 
 - **Log.** `gLog` writes to `/kmr/Logs` as today. Development builds mirror each line to `sys_log`.
-- **Crash.** The export wrapper (3.1 rule 7) sends the exception class and message. The host adds its own stack trace, in which it names the Pascal functions from `kmr.symbols`, fetched only then (1.5), appends the end of the log, and offers the result as a download.
+- **Crash** (P6.10, `web/worker/crash.ts`). The export wrapper (3.1 rule 7) sends the exception's class and message. Where it was raised is gone by then, so the module tells the host each time one is raised (`sys_raised`, from the runtime's `RaiseProc`), and the host keeps the last three places. A fault, such as a division by zero, reaches the host as an error of its own with its stack trace (12). Either way the game stops, and the page says "The game stopped with an error." with two buttons: "Save report" and "Reload". The report is a text file made when the button is pressed: the error, the traces with the Pascal functions named from `kmr.symbols`, fetched only then (1.5), version and browser, and the last 200 lines of the game's log. It is sent nowhere.
 - **Counters.** As built in T7 (`web/worker/stats.ts`, `web/shell/stats.ts`), loaded only when the address asks for them:
   - `?stats` shows a line at the bottom right with the frames of the last second and the longest time between two of them. It also sends a report of the visit to the server the page came from, after three seconds, every fifteen seconds and when the page is hidden: frame times and work per frame, automatic saves, draw calls, game and texture memory, the steps of the start with their times, hidden stretches, and the browser, screen and graphics card. The project's test server keeps the reports (`tools/web.sh reports <dir>`). Any other server refuses the first one, and the page stops sending.
   - `?bench` is the speed test: it loads the heavy saved game that `tools/web.sh bench` puts on a test site, shows it six ways in about a minute and a half, measures each and sends the result. The first part is the first seconds after loading, until all sounds of the battle have come; the others begin then.

@@ -35,6 +35,8 @@ unit KM_SceneHarness;
     idle <n>                              n rounds of UpdateState and UpdateStateIdle(100)
     pointer                               write into the log where on the map the pointer is, and the
                                           view it was found with
+    fail <exception|fault>                the next frame ends the game with an error: one that Pascal
+                                          raises, or a division by zero, which the processor does
     mapimage <size>                       the shot is the game's whole-map image (SaveGameWholeMapToImage,
                                           drawn into a framebuffer object), at most size pixels
 
@@ -52,6 +54,9 @@ interface
 // Runs the steps against the started game, which then plays on in real time. On failure aError says
 // which step failed and why
 function RunSceneSteps(const aSteps: string; out aError: string): Boolean;
+
+// Called with every frame; does nothing but what the step "fail" asked for
+procedure FailIfAsked;
 
 {$IFDEF KMR_HOST_SDL}
 // Runs the steps against the started game, then writes the frame to aShotFile as PNG.
@@ -78,6 +83,7 @@ type
 var
   // mapimage: the shot is the game's whole-map export at this size, instead of the screen
   gMapImageSize: Integer = 0;
+  gFailAs: string = '';
 
 
 // Splits a step into words; double quotes keep spaces in a word
@@ -427,6 +433,9 @@ begin
         SeenPosition.X, SeenPosition.Y, Position.X, Position.Y]));
   end
   else
+  if cmd = 'fail' then
+    gFailAs := Arg(w, 1)
+  else
   if cmd = 'mapimage' then
   begin
     NeedGame(cmd);
@@ -567,6 +576,21 @@ end;
 
 
 {$ENDIF}
+
+
+procedure FailIfAsked;
+var
+  how: string;
+  zero: Integer;
+begin
+  if gFailAs = '' then Exit;
+  how := gFailAs;
+  gFailAs := '';
+  if how = 'exception' then
+    raise EScene.Create('asked to fail');
+  zero := Length(how) - Length(Trim(how));
+  HostLog(0, IntToStr(Length(how) div zero));
+end;
 
 
 function RunSceneSteps(const aSteps: string; out aError: string): Boolean;
