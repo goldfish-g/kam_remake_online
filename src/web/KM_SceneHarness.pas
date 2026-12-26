@@ -42,6 +42,7 @@ unit KM_SceneHarness;
     idle <n>                              n rounds of UpdateState and UpdateStateIdle(100)
     pointer                               write into the log where on the map the pointer is, and the
                                           view it was found with
+    fingers                               write into the log what the fingers have made of the game, as JSON
     fail <exception|fault>                the next frame ends the game with an error: one that Pascal
                                           raises, or a division by zero, which the processor does
     mapimage <size>                       the shot is the game's whole-map image (SaveGameWholeMapToImage,
@@ -489,6 +490,14 @@ begin
     kmr_key_up(IntArg(w, 1), 0);
   end
   else
+  {$IFDEF KMR_BROWSER}
+  if cmd = 'fingers' then
+  begin
+    NeedGame(cmd);
+    HostLog(0, 'fingers ' + gGame.GamePlayInterface.FingersTell);
+  end
+  else
+  {$ENDIF}
   if cmd = 'pointer' then
   begin
     NeedGame(cmd);

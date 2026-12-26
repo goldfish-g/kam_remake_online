@@ -45,6 +45,8 @@ interface GameExports {
   kmr_mouse_up(button: number, shift: number, x: number, y: number): void;
   kmr_mouse_move(shift: number, x: number, y: number): void;
   kmr_mouse_wheel(shift: number, steps: number, x: number, y: number): void;
+  kmr_fingers(on: number): void;
+  kmr_finger(phase: number, id: number, x: number, y: number, now: number): void;
   kmr_paste(ptr: number, len: number): void;
   kmr_dialog_result(dialog: number, answer: number): void;
   kmr_fullscreen(active: number): void;
@@ -68,6 +70,7 @@ export type InputEvent =
   | { kind: 'mouseMove'; shift: number; x: number; y: number }
   | { kind: 'wheel'; shift: number; steps: number; x: number; y: number }
   | { kind: 'paste'; text: string }
+  | { kind: 'finger'; phase: number; id: number; x: number; y: number; at: number }
   | { kind: 'focus'; active: boolean };
 
 // The site's root: this file is in its worker/ folder
@@ -361,6 +364,8 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       const data = lazy?.blob ?? (node?.kind === 'file' && !lazy ? new Blob([node.data.slice(0, node.size) as BlobPart]) : undefined);
       post('film', { op: 'play', number, volume, stretch: stretch !== 0, data, url: lazy && new URL(`assets/${lazy.sha256}`, SITE).href });
     },
+    sys_view: (view: number, typing: number) => post('view', { view, typing: typing !== 0 }),
+    sys_vibrate: (ms: number) => post('vibrate', { ms }),
     sys_film_do: (number: number, what: number) => post('film', { op: ['stop', 'pause', 'resume', 'back', 'forward'][what], number }),
     // The game's step within a frame, for the counters
     sys_step_begin: () => {
@@ -401,6 +406,12 @@ function applyInput(e: InputEvent): void {
     case 'mouseUp': g.kmr_mouse_up(e.button, e.shift, e.x, e.y); break;
     case 'mouseMove': g.kmr_mouse_move(e.shift, e.x, e.y); break;
     case 'wheel': g.kmr_mouse_wheel(e.shift, e.steps, e.x, e.y); break;
+    case 'finger': {
+      // When the finger did it, not when the game gets to it: that tells a tap from holding
+      const now = performance.now();
+      g.kmr_finger(e.phase, e.id, e.x, e.y, Math.max(now - 1000, Math.min(now, e.at - performance.timeOrigin)));
+      break;
+    }
     case 'focus': g.kmr_focus(e.active ? 1 : 0); break;
     case 'paste': withText(e.text, (ptr, len) => g.kmr_paste(ptr, len)); break;
   }
@@ -652,6 +663,7 @@ interface StartMessage {
   canvas: OffscreenCanvas;
   width: number;
   height: number;
+  fingers?: boolean; // a screen for fingers: missions are laid out for them
   own?: string; // the game's files are the player's own; 'again': ask for them even if they are here
   // Counters, and for tests: an echo server's address, the speed test, draw calls left out, and steps
   // as long as a phone's
@@ -661,7 +673,7 @@ interface StartMessage {
 async function start(m: StartMessage): Promise<void> {
   mark('start message');
   canvas = m.canvas;
-  canvas.width = m.width;
+  canvas.width = m.width; // the menu comes first, one pixel for one of the game's
   canvas.height = m.height;
   // The game clears and draws every pixel each frame; alpha would only let the page show through
   const gl = canvas.getContext('webgl2', {
@@ -766,6 +778,7 @@ async function start(m: StartMessage): Promise<void> {
 
   try {
     game._initialize();
+    if (m.fingers) game.kmr_fingers(1);
     game.kmr_init(m.width, m.height);
     mark('game initialised');
   } catch (e) {
@@ -826,8 +839,9 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'resize':
         if (canvas && running && game) {
-          canvas.width = m.width;
-          canvas.height = m.height;
+          backend!.dense = m.dense ?? 1;
+          canvas.width = m.width * backend!.dense;
+          canvas.height = m.height * backend!.dense;
           game.kmr_resize(m.width, m.height);
         }
         break;

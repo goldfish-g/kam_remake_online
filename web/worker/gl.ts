@@ -27,6 +27,7 @@ class Table<T> {
 }
 
 export class GLBackend {
+  dense = 1; // pixels of the canvas to one of the game's
   gl: WebGL2RenderingContext;
   memory: WebAssembly.Memory | undefined;
   private shaders = new Table<WebGLShader>();
@@ -179,8 +180,8 @@ export class GLBackend {
       stencilOp: (fail: number, zfail: number, zpass: number) => gl.stencilOp(fail, zfail, zpass),
       colorMask: (r: number, g: number, b: number, a: number) => gl.colorMask(r !== 0, g !== 0, b !== 0, a !== 0),
       cullFace: (mode: number) => gl.cullFace(mode),
-      scissor: (x: number, y: number, w: number, h: number) => gl.scissor(x, y, w, h),
-      viewport: (x: number, y: number, w: number, h: number) => gl.viewport(x, y, w, h),
+      scissor: (x: number, y: number, w: number, h: number) => gl.scissor(x * this.dense, y * this.dense, w * this.dense, h * this.dense),
+      viewport: (x: number, y: number, w: number, h: number) => gl.viewport(x * this.dense, y * this.dense, w * this.dense, h * this.dense),
       clearColor: (r: number, g: number, b: number, a: number) => gl.clearColor(r, g, b, a),
       clearStencil: (s: number) => gl.clearStencil(s),
       clear: (mask: number) => gl.clear(mask),

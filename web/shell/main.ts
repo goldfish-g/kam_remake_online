@@ -2,7 +2,7 @@
 // game's worker, captures input on the main thread and forwards it in order, and carries out what
 // the game asks of the page: title, cursors, notices, links, clipboard.
 import { KEY_CODES, isBrowserKey } from './keys.ts';
-import { TouchInput, onScreenKeyboard } from './touch.ts';
+import { TouchInput, onScreenKeyboard, sign } from './touch.ts';
 import { AudioEngine } from './audio.ts';
 import type { AudioOp } from './audio.ts';
 import { MusicPlayer } from './music.ts';
@@ -56,13 +56,35 @@ let scale = 1; // backing pixels per CSS pixel
 let gameSize = { width: MIN_WIDTH, height: MIN_HEIGHT };
 let fixedSize: { width: number; height: number } | undefined; // the speed test's
 
+// A screen for fingers: a phone, a tablet. There the game lays out a mission for them, large enough to be
+// hit, and gets them as they are (KM_WebFingers). The game draws that in as many pixels as the display
+// has, or nearly. Its menus and results are pages for 1024 x 768, where touch.ts makes a mouse of them
+const ADDRESS = new URLSearchParams(location.search);
+// On trial (P6.16): only at an address of its own, /touch/ or ?touch, until the owner has found it good
+const TRIAL = location.pathname.includes('/touch/') || ADDRESS.has('touch');
+const FINGERS = TRIAL && matchMedia('(pointer: coarse)').matches && !ADDRESS.has('bench');
+const MISSION = 1; // KMR_VIEW_MISSION
+let view = 0;
+let dense = 1; // pixels of the canvas to one of the game's
+const inFingers = () => FINGERS && view === MISSION && !fixedSize;
+const NEED = 576, NEED_TURNED = 384; // what the side panel needs, and beside the small map (LayoutFingers)
+const MOST_PIXELS = 2.4e6;
+
 function fitCanvas(): { width: number; height: number } {
   const cssWidth = Math.max(window.innerWidth, 1);
   const cssHeight = Math.max(window.innerHeight, 1);
   scale = Math.max(1, MIN_WIDTH / cssWidth, MIN_HEIGHT / cssHeight);
+  dense = 1;
+  if (inFingers()) {
+    const small = cssWidth < 590 || cssHeight < 480;
+    scale = Math.max(0.95, (small ? (cssWidth > cssHeight ? NEED_TURNED : 0) : NEED) / cssHeight);
+    // Whole ones: the game's pictures stay even
+    dense = Math.max(1, Math.floor(Math.min(devicePixelRatio / scale + 0.25, Math.sqrt(MOST_PIXELS / (cssWidth * cssHeight)) / scale)));
+  }
   canvas.style.width = `${cssWidth}px`;
   canvas.style.height = `${cssHeight}px`;
   gameSize = fixedSize ?? { width: Math.round(cssWidth * scale), height: Math.round(cssHeight * scale) };
+  for (const c of document.querySelectorAll<HTMLElement>('.pictures')) c.style.cssText = canvas.style.cssText;
   return gameSize;
 }
 
@@ -74,7 +96,6 @@ const gameY = (e: { offsetY: number }) => toGame(e.offsetY);
 // --- input, in order, sent in batches at most once a task ---
 let queue: unknown[] = [];
 // ?trace in the address logs every event sent to the game, to see what a gesture becomes
-const ADDRESS = new URLSearchParams(location.search);
 const TRACE = ADDRESS.has('trace');
 function send(event: unknown): void {
   if (TRACE) {
@@ -274,7 +295,9 @@ const touchBar = document.getElementById('touch-bar') as HTMLDivElement;
 touchBar.append(onScreenKeyboard(send, () => {}));
 if (document.fullscreenEnabled) {
   const full = document.createElement('button');
-  full.textContent = '⛶';
+  full.id = 'full';
+  // Four corners
+  full.append(sign('M2 2h8v3h-5v5h-3z M16 2h8v8h-3v-5h-5z M2 14h3v5h5v3h-8z M21 14h3v8h-8v-3h5z'));
   full.title = 'Full screen';
   full.addEventListener('pointerdown', (e) => e.preventDefault());
   full.addEventListener('click', () => {
@@ -287,6 +310,16 @@ if (document.fullscreenEnabled) {
   touchBar.append(full);
 }
 
+// In a mission on a screen for fingers
+const FINGER_DOWN = 0, FINGER_MOVE = 1, FINGER_UP = 2, FINGER_LOST = 3;
+const fingers = new Set<number>();
+const finger = (phase: number, e: { pointerId: number; offsetX: number; offsetY: number; timeStamp: number }) =>
+  send({ kind: 'finger', phase, id: e.pointerId, x: gameX(e), y: gameY(e), at: performance.timeOrigin + e.timeStamp });
+function loseFingers(): void {
+  for (const id of fingers) finger(FINGER_LOST, { pointerId: id, offsetX: 0, offsetY: 0, timeStamp: performance.now() });
+  fingers.clear();
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   if (!started) return;
   playerInput();
@@ -294,6 +327,11 @@ canvas.addEventListener('pointerdown', (e) => {
     // No focus change: the on-screen keyboard stays up while the player taps the game
     e.preventDefault();
     document.body.classList.add('touch');
+    if (inFingers()) {
+      fingers.add(e.pointerId);
+      finger(FINGER_DOWN, e);
+      return;
+    }
     touch.down(e.pointerId, e.offsetX, e.offsetY);
     return;
   }
@@ -310,6 +348,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (!started) return;
   // On touch, browsers count the release as the player's action that may start audio
   audio.start();
+  if (fingers.delete(e.pointerId)) return finger(FINGER_UP, e);
   if (e.pointerType === 'touch') return touch.up(e.pointerId, false);
   const button = buttonOf(e.button);
   if (button < 0 || (buttons & maskOf(e.button)) === 0) return;
@@ -318,11 +357,14 @@ canvas.addEventListener('pointerup', (e) => {
 });
 
 canvas.addEventListener('pointercancel', (e) => {
-  if (started && e.pointerType === 'touch') touch.up(e.pointerId, true);
+  if (!started) return;
+  if (fingers.delete(e.pointerId)) finger(FINGER_LOST, e);
+  else if (e.pointerType === 'touch') touch.up(e.pointerId, true);
 });
 
 canvas.addEventListener('pointermove', (e) => {
   if (!started) return;
+  if (fingers.has(e.pointerId)) return finger(FINGER_MOVE, e);
   if (e.pointerType === 'touch') return touch.move(e.pointerId, e.offsetX, e.offsetY);
   send({ kind: 'mouseMove', shift: shiftOf(e), x: gameX(e), y: gameY(e) });
 });
@@ -346,6 +388,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 // Losing focus releases every held key and button first (DESIGN.md 10)
 function releaseAll(): void {
   touch.cancel();
+  loseFingers();
   for (const vk of heldKeys) send({ kind: 'keyUp', vk, shift: 0 });
   heldKeys.clear();
   for (const [mask, button] of [[LEFT, BUTTON_LEFT], [RIGHT, BUTTON_RIGHT], [MIDDLE, BUTTON_MIDDLE]]) {
@@ -368,7 +411,7 @@ document.addEventListener('visibilitychange', () => {
 });
 function resized(): { width: number; height: number } {
   const s = fitCanvas();
-  if (started) worker.postMessage({ type: 'resize', ...s });
+  if (started) worker.postMessage({ type: 'resize', ...s, dense });
   return s;
 }
 window.addEventListener('resize', resized);
@@ -478,7 +521,8 @@ worker.onmessage = (ev: MessageEvent) => {
       status.remove();
       canvas.focus();
       // So that the page can start without a connection (sw.ts). Not where the game is measured
-      if (!report) navigator.serviceWorker?.register('sw.js').then((r) => r.active?.postMessage('renew')).catch(() => {});
+      // Nor in the trial beside the normal page, which has one
+      if (!report && !location.pathname.includes('/touch/')) navigator.serviceWorker?.register('sw.js').then((r) => r.active?.postMessage('renew')).catch(() => {});
       void bench();
       break;
     case 'stats': report?.update(m); break;
@@ -486,6 +530,15 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'cursorDefine': cursors.set(m.id, cursorCss(m.width, m.height, m.hotX, m.hotY, m.rgba)); break;
     case 'cursor': canvas.style.cursor = cursors.get(m.id) ?? 'default'; break;
     case 'notice': showNotice(m.text, m.kind, m.reload && [RELOAD]); break;
+    case 'view': {
+      const was = inFingers();
+      view = m.view;
+      document.body.classList.toggle('mission', inFingers());
+      document.body.classList.toggle('typing', m.typing);
+      if (was !== inFingers()) { releaseAll(); resized(); }
+      break;
+    }
+    case 'vibrate': navigator.vibrate?.(m.ms); break;
     case 'film': film(m, (number, late) => worker.postMessage({ type: 'filmEnded', number, late })); break;
     case 'openUrl': openTab(m); break;
     case 'clipboard': writeClipboard(m.text); break;
@@ -537,7 +590,7 @@ worker.onerror = (e) => { if (!started && !e.message) again(); };
 await count();
 const offscreen = canvas.transferControlToOffscreen();
 worker.postMessage({
-  type: 'start', canvas: offscreen, ...fitCanvas(), own: ADDRESS.get('own') ?? undefined,
+  type: 'start', canvas: offscreen, ...fitCanvas(), fingers: FINGERS, own: ADDRESS.get('own') ?? undefined,
   stats: report && {
     bench: !!BENCH, dry: BENCH?.has('dry'), slow: BENCH?.has('slow'),
     // ?echo: a connection to the server that lives as long as the page (trial T7 item a)

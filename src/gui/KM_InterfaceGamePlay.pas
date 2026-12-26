@@ -17,7 +17,8 @@ uses
   KM_GUIGameResultsSP,
   KM_GUIGameResultsMP,
   KM_GUIGameAllies, KM_GUIGameBuild, KM_GUIGameChat, KM_GUIGameHouse, KM_GUIGameUnit, KM_GUIGameRatios, KM_GUIGameStats,
-  KM_GUIGameSpectator;
+  KM_GUIGameSpectator
+  {$IFDEF KMR_BROWSER}, KM_Cursor, KM_WebControls{$ENDIF};
 
 const
   MAX_VISIBLE_MSGS = 32;
@@ -72,6 +73,66 @@ type
     fLastSaveName: UnicodeString; // The file name we last used to save this file (used as default in Save menu)
     fMessageStack: TKMMessageStack;
     fSelection: array [0..SELECTION_HOTKEY_COUNT - 1] of Integer;
+
+    {$IFDEF KMR_BROWSER}
+    // Fingers (KM_InterfaceGamePlay.fingers.web.inc)
+    fSmall, fTurned: Boolean;         // the side panel has no room of its own; the screen lies on its side
+    fPanelOpen, fPanelLess: Boolean;
+    fTool: TKMCursorMode;             // the one a plan or a draft was made with
+    fToolHouse: Word;
+    fPlan: TKMPoint;                  // where the chosen house would be
+    fStroke: (skDraw, skTakeBack, skUndraw);
+    fStrokeBefore: TKMDraft;
+    fStrokeLast: TKMPoint;
+    fLay: array of record             // confirmed, and on its way into the game
+      Loc: TKMPoint;
+      Back: Boolean;
+      Kind: TKMFieldType;
+    end;
+    fFingersNow, fFrameAt, fStrokeAt, fQuietUntil, fOrderAt: Double; // milliseconds
+    fOrderFrames: Integer;
+    fQuietX, fQuietY, fOrderX, fOrderY, fHeldX, fHeldY, fPullX, fPullY, fGripX, fGripY: Integer;
+    fHeld: (hhNothing, hhOrder, hhFlag);
+    fPull: (puNothing, puMap, puPlan, puStroke);
+    fViewHeld: TKMPointF;
+    fViewZoom, fViewApart: Single;
+
+    procedure Create_Fingers;
+    procedure FitFingers(var X, Y: Word);
+    procedure LayoutFingers;
+    procedure LayoutMessage;
+    procedure ShowSidePanel(aShow: Boolean);
+    procedure StripClick(Sender: TObject);
+    procedure FingerPauseClick(Sender: TObject);
+    procedure FingerSpeedClick(Sender: TObject);
+    procedure FingerArmyClick(Sender: TObject);
+    function FingersBlocked: Boolean;
+    function FreeView: TKMRect;
+    function ScreenToMap(X, Y: Single): TKMPointF;
+    function ScreenToCell(X, Y: Single): TKMPoint;
+    function PlanOnScreen(const aLoc: TKMPoint): TKMRect;
+    function PlanBeyond(const aPlan: TKMRect): TKMPoint;
+    procedure KeepPlanInView;
+    function PlanIsAllowed: Boolean;
+    function DraftType: TKMFieldType;
+    function DraftFind(const aLoc: TKMPoint): Integer;
+    procedure StrokeBegins(const aLoc: TKMPoint);
+    procedure StrokeTile(const aLoc: TKMPoint);
+    procedure StrokeGoesTo(const aLoc: TKMPoint);
+    procedure LayNext;
+    procedure FingerDoneClick(Sender: TObject);
+    procedure FingerDropClick(Sender: TObject);
+    procedure BeQuietAt(X, Y: Integer);
+    procedure FingerClick(aButton: TMouseButton; X, Y: Integer);
+    function HasArmy: Boolean;
+    function HasFlag: Boolean;
+    function FingerFinds(X, Y: Integer; out aX, aY: Integer): TKMHandEntity;
+    procedure OrderSoon(X, Y: Integer);
+    procedure GiveOrder;
+    procedure FlagOver(X, Y: Integer);
+    procedure PlanFollows(X, Y: Integer);
+    procedure ScrollAtEdge(aMs: Single);
+    {$ENDIF}
 
     procedure Create_Controls;
     procedure Create_Replay;
@@ -210,6 +271,15 @@ type
     Image_DirectionCursor: TKMImage;
 
     Label_TeamName: TKMLabel;
+
+    {$IFDEF KMR_BROWSER}
+    Panel_Strip: TKMPanel;            // the row of buttons of a small screen
+      Image_Strip: array [0..5] of TKMImage;
+      Button_Strip: array [tbBuild..tbMenu] of TKMButton;
+    Button_FingerPause, Button_FingerDone: TKMSignButton;
+    Button_FingerSpeed, Button_FingerArmy, Button_FingerDrop: TKMButton;
+    Image_FingerFlag: TKMImage;
+    {$ENDIF}
 
     Panel_Controls: TKMPanel;
       Button_Main: array [tbBuild..tbMenu] of TKMButton; // 4 common buttons + Return
@@ -376,6 +446,21 @@ type
     procedure UpdateState(aGlobalTickCount: Cardinal); override;
     procedure UpdateStateIdle(aFrameTime: Cardinal); override;
     procedure Paint; override;
+
+    {$IFDEF KMR_BROWSER}
+    // What the fingers on the screen do (KM_WebFingers)
+    function IsMap(aControl: TKMControl): Boolean;
+    function IsQuietAt(X, Y: Integer): Boolean;
+    procedure FingerLands(aOnMap: Boolean; X, Y: Integer);
+    procedure FingerTap(X, Y: Integer);
+    function FingerHold(aPhase: TKMFingerPhase; X, Y: Integer): Boolean;
+    procedure FingerPull(aPhase: TKMFingerPhase; X, Y: Integer);
+    procedure FingersView(aPhase: TKMFingerPhase; X, Y, aApart: Single);
+    procedure FingersGone;
+    procedure FingersFrame(aNow: Double);
+    property FingersNow: Double read fFingersNow write fFingersNow;
+    function FingersTell: string;
+    {$ENDIF}
   end;
 
 
@@ -385,7 +470,7 @@ uses
   KM_Pics, KM_Terrain, KM_UnitWarrior, KM_ResFonts,
   KM_Main, KM_System,
   KM_Entity,
-  KM_GameInputProcess, KM_GameInputProcess_Multi, KM_AI, KM_RenderUI, KM_Cursor, KM_Maps,
+  KM_GameInputProcess, KM_GameInputProcess_Multi, KM_AI, KM_RenderUI, {$IFNDEF KMR_BROWSER}KM_Cursor,{$ENDIF} KM_Maps,
   KM_HandsCollection, KM_Hand,
   KM_RenderPool, KM_ResTexts, KM_Game, KM_GameApp, KM_HouseBarracks, KM_HouseTownHall,
   KM_ScriptingEvents, KM_AIFields, KM_GameAppSettings, KM_GameSettings,
@@ -401,6 +486,9 @@ uses
 const
   PANEL_TRACK_TOP = 285;
   REPLAYBAR_DEFAULT_WIDTH = 400;
+  {$IFDEF KMR_BROWSER}
+  ROSE = 3; // how much larger the rose for the soldiers' direction is under a finger
+  {$ENDIF}
 
   KEY_FUNCS_ALLOWED_ON_PAUSE: TKMKeyFunctionSet = [
     kfMusicPrevTrack, kfMusicNextTrack, kfMusicDisable, kfMusicShuffle, kfMusicVolumeUp, kfMusicVolumeDown,  kfMusicMute,
@@ -896,6 +984,9 @@ begin
   fGuiMenuOptions := TKMGUICommonGameOptions.Create(Panel_Controls, gResTexts[TX_MENU_SETTINGS_GAME], UpdateHotkeys);
   fGuiMenuOptions.GUICommonOptions.OnOptionsChange := GameOptionsChanged;
 
+  {$IFDEF KMR_BROWSER}
+  Create_Fingers;
+  {$ENDIF}
   Create_PlayMore; // Must be created last, so that all controls behind are blocked
   Create_MPPlayMore;
 
@@ -977,7 +1068,10 @@ const
 var
   showSwords: Boolean;
 begin
-  inherited;
+  {$IFDEF KMR_BROWSER}
+  FitFingers(X, Y);
+  {$ENDIF}
+  inherited Resize(X, Y);
 
   // Show swords filler if screen height allows
   showSwords := (Panel_Main.Height >= PANEL_MIN_HEIGHT);
@@ -1003,6 +1097,10 @@ begin
 
   UpdateReplayBar;
 
+  {$IFDEF KMR_BROWSER}
+  fViewport.ToolbarTakes := GetToolbarWidth;
+  LayoutFingers;
+  {$ENDIF}
   fViewport.Resize(X, Y);
 end;
 
@@ -2777,6 +2875,15 @@ begin
 
   overlayTop := Max(overlayTop, IfThen(Label_Time.Visible, 20, 0) + IfThen(Image_Clock.Visible, Image_Clock.Bottom, 0) + 5);
 
+  {$IFDEF KMR_BROWSER}
+  if gFingerScreen then
+  begin
+    overlayLeft := GetToolbarWidth + 34;
+    if not fSmall then
+      overlayTop := Max(overlayTop, 52); // below the buttons for pause and speed
+  end;
+  {$ENDIF}
+
   Label_ScriptedOverlay.Top := overlayTop + 19;
   Button_ScriptedOverlay.Top := overlayTop + 1;
   Label_OverlayShow.Top := overlayTop + 2;
@@ -2832,6 +2939,23 @@ begin
   Image_DirectionCursor.Left    := X + gRes.Cursors.CursorOffset(aDir).X;
   Image_DirectionCursor.Top     := Y + gRes.Cursors.CursorOffset(aDir).Y;
   Image_DirectionCursor.TexID   := gRes.Cursors.CursorTexID(aDir);
+  {$IFDEF KMR_BROWSER}
+  if gCursor.Fingers then
+  begin
+    // Seen beside a finger
+    Image_DirectionCursor.Width := 35 * ROSE;
+    Image_DirectionCursor.Height := 36 * ROSE;
+    Image_DirectionCursor.Left := X - 35 * ROSE div 2;
+    Image_DirectionCursor.Top := Y - 36 * ROSE div 2;
+    Image_DirectionCursor.ImageStretch;
+  end
+  else
+  begin
+    Image_DirectionCursor.Width := 35;
+    Image_DirectionCursor.Height := 36;
+    Image_DirectionCursor.ImageAnchors := [anLeft, anTop];
+  end;
+  {$ENDIF}
 end;
 
 
@@ -3274,6 +3398,9 @@ function TKMGamePlayInterface.GetToolbarWidth: Integer;
 begin
   // Don't render toolbar when SAVE_MAP_TO_FBO is set
   if SAVE_MAP_TO_FBO_RENDER then Exit(0);
+  {$IFDEF KMR_BROWSER}
+  if fSmall then Exit(0);
+  {$ENDIF}
 
   Result := TOOLBAR_WIDTH;
 end;
@@ -4658,5 +4785,9 @@ begin
 end;
 
 
-end.
+{$IFDEF KMR_BROWSER}
+{$I KM_InterfaceGamePlay.fingers.web.inc}
+{$ENDIF}
 
+
+end.

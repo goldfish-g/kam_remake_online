@@ -141,6 +141,18 @@ export class TouchInput {
 // The on-screen keyboard: a button (for the page to place) that focuses a hidden text field. What is typed there goes to
 // the game as characters; Backspace and Enter as keys. The field always holds one space, so that
 // Backspace has something to delete and keyboards report it.
+/** A sign cut into a stone button as the game's own are: light, with its shade to the lower right */
+export function sign(path: string): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 26 24');
+  for (const [fill, at] of [['#2c261c', 'translate(1 1)'], ['#fffffc', '']]) {
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', path); p.setAttribute('fill', fill); p.setAttribute('transform', at);
+    svg.append(p);
+  }
+  return svg;
+}
+
 export function onScreenKeyboard(send: (e: unknown) => void, backToGame: () => void): HTMLButtonElement {
   const field = document.createElement('input');
   field.type = 'text';
@@ -172,7 +184,8 @@ export function onScreenKeyboard(send: (e: unknown) => void, backToGame: () => v
 
   const button = document.createElement('button');
   button.id = 'keyboard';
-  button.textContent = '⌨';
+  // Three rows of keys
+  button.append(sign('M1 4h4v4h-4z M7 4h4v4h-4z M13 4h4v4h-4z M19 4h4v4h-4z M1 10h4v4h-4z M7 10h4v4h-4z M13 10h4v4h-4z M19 10h4v4h-4z M5 16h14v4h-14z'));
   button.title = 'Keyboard';
   button.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the canvas's focus until the field takes it
   button.addEventListener('click', () => {

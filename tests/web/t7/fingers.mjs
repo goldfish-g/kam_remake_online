@@ -1,0 +1,359 @@
+// Fingers in a mission (Docs/WebPort/DESIGN.md 10), with real touch events on the screens of a phone that
+// folds: opened, closed, and closed on its side. What is looked at moves; nothing is built or commanded that
+// the player has not confirmed or meant.
+//
+//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,rest,mouse] [sharp] [/touch/]
+import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
+
+// sharp: in as many pixels as the phone has, for looking at; a machine without a graphics card is slow at it
+const [names = 'open,closed,turned', parts = 'build,roads,army,rest,mouse', ...more] = process.argv.slice(2);
+const sharp = more.includes('sharp'), path = more.find((a) => a.startsWith('/')) ?? '/?touch';
+const SIZES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
+const server = await serve();
+const browser = await engines.chromium.launch(LAUNCH.chromium);
+let failures = 0;
+
+for (const name of names.split(',')) {
+  const [width, height] = SIZES[name];
+  const check = (ok, text, more) => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${text}${more === undefined ? '' : ` (${JSON.stringify(more)})`}`); if (!ok) failures++; return ok; };
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: sharp ? 2.625 : 1, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  const log = [];
+  page.on('console', (m) => { const t = m.text(); log.push(t); if (/PAGE ERROR|crashed|scene failed|Assert/i.test(t)) console.log('  ', t.slice(0, 300)); });
+  page.on('pageerror', (e) => check(false, `no error in the page: ${e.message}`));
+  page.on('dialog', (d) => d.accept().catch(() => {}));
+  await page.addInitScript(() => {
+    const W = globalThis.Worker;
+    globalThis.Worker = class extends W { constructor(...a) { super(...a); globalThis.theWorker ??= this; } };
+  });
+  await page.goto(`http://127.0.0.1:8080${path}`);
+  await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
+  await pastFilms(page);
+  await sleep(500);
+  let pictures = 0;
+  const shot = (what) => page.screenshot({ path: `${OUT}/${name}-${String(++pictures).padStart(2, '0')}-${what}.png` });
+  const scene = (steps) => page.evaluate((steps) => new Promise((ok) => {
+    const take = (e) => { if (e.data.type === 'sceneDone') { theWorker.removeEventListener('message', take); ok(e.data.ok); } };
+    theWorker.addEventListener('message', take);
+    theWorker.postMessage({ type: 'scene', steps });
+  }), steps);
+  await shot('menu');
+
+  // --- the fingers. Places are the game's; k makes the page's of them
+  const cdp = await context.newCDPSession(page);
+  let k = 1;
+  const down = new Map();
+  const points = () => [...down].map(([id, [x, y]]) => ({ id, x: x * k, y: y * k }));
+  const press = async (id, x, y) => { down.set(id, [x, y]); await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points() }); };
+  const move = async (...to) => { for (const [id, x, y] of to) down.set(id, [x, y]); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points() }); };
+  const lift = async (id) => { down.delete(id); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: points() }); };
+  const lose = async () => { down.clear(); await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); };
+  const tap = async ([x, y], ms = 700) => { await press(1, x, y); await sleep(40); await lift(1); await sleep(ms); };
+  const pull = async ([x0, y0], [x1, y1], { steps = 8, up = true } = {}) => {
+    await press(1, x0, y0);
+    for (let i = 1; i <= steps; i++) { await move([1, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps]); await sleep(25); }
+    await sleep(80);
+    if (up) { await lift(1); await sleep(250); }
+  };
+  const pinch = async ([x, y], from, to, steps = 8) => {
+    await press(1, x - from, y); await press(2, x + from, y);
+    for (let i = 1; i <= steps; i++) { const d = from + (to - from) * i / steps; await move([1, x - d, y], [2, x + d, y]); await sleep(25); }
+    await lift(2); await sleep(30); await lift(1); await sleep(300);
+  };
+
+  const tell = async () => {
+    log.length = 0;
+    await scene('fingers');
+    const line = await until(() => log.find((l) => l.startsWith('[game] fingers {')), 4000, 20);
+    if (!line) throw new Error('the game does not answer');
+    const t = JSON.parse(line.slice('[game] fingers '.length));
+    k = width / (t.size[0] + (t.small && width > height ? 48 : 0));
+    return t;
+  };
+  const near = (a, b, d) => Math.abs(a - b) <= d;
+  const same = (a, b, ...keys) => keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+
+  check(await scene('campaign TSK 4; ticks 200; reveal; zoom 0.8; pan -3 0'), 'a mission runs');
+  await sleep(1500);
+  let t = await tell(), was = t;
+  await sleep(700); t = await tell();
+  check(same(was, t, 'view'), 'the map stays where it is', [was.view, t.view]);
+  await shot('mission');
+  check(!!t.small === (name !== 'open'), 'it is laid out for the screen', t.size);
+  // The middle of what is seen of the map, and a place beside a plan that stands there
+  const left = () => (t.small ? (t.panel ? 224 : 0) : 224);
+  const middle = () => [(left() + t.size[0]) / 2, t.size[1] / 2];
+  const HOUSE = (i) => [t.controls[0] + 9 + ((i - 1) % 5) * 37 + 16, t.controls[1] + 164 + Math.floor((i - 1) / 5) * 37 + 16];
+  const TOOL = { road: 0, field: 37, wine: 74, erase: 148 };
+  const toolAt = (what) => [t.controls[0] + 9 + TOOL[what] + 16, t.controls[1] + 124 + 16];
+  // Where there is room for the panel its tabs are away while a page is open
+  const openPage = async (n) => {
+    t = await tell();
+    if (t.panel && t.page === n && !(n === 0 && t.tool)) return;
+    for (let i = 0; i < 3 && !t[`tab${n}`] && t.back; i++) { await tap(t.back, 400); t = await tell(); } // a page within a page goes back to it
+    await tap(t[`tab${n}`], 500); t = await tell();
+  };
+  const openBuild = () => openPage(0);
+
+  let pick = 1; // the first house the mission allows
+  if (parts.includes('build')) {
+    await openBuild();
+    await shot('building-page');
+    check(t.page === 0 && t.tool === 0 && t.panel === 1, 'the building page opens with no tool on', [t.page, t.tool]);
+    was = t;
+    for (const i of [1, 2, 3, 4, 5, 6]) { pick = i; await tap(HOUSE(i), 500); t = await tell(); if (t.tool) break; await openBuild(); }
+    await shot('house-chosen');
+    if (!check(t.tool === 5, 'a house is chosen', t.tool)) continue;
+    const inView = () => t.planAt[0] >= left() - 2 && (t.planAt[1] >= -2 || t.planAt[3] - t.planAt[1] > t.done[1] - 24 - (t.planAt[3] - t.planAt[1]) / 4) && t.planAt[2] <= t.size[0] + 2 && t.planAt[3] <= t.done[1] - 24 + 2;
+    check(inView(), 'its plan stands on the free map', t.planAt);
+
+    // Tapping and pulling only move it
+    was = t;
+    await tap([middle()[0] + 60, middle()[1] + 40]); t = await tell();
+    check(!same(was, t, 'plan') && t.housePlans === was.housePlans, 'a tap moves the plan and builds nothing', t.plan);
+    check(inView(), 'it is in view', t.planAt);
+    await tap([middle()[0] - 40, middle()[1] - 30], 60); await tap([middle()[0] - 40, middle()[1] - 30]); t = await tell();
+    check(t.housePlans === was.housePlans && t.tool === 5, 'two quick taps build nothing');
+    await tap([middle()[0], middle()[1] + 50]); t = was = await tell();
+    const on = () => [(t.planAt[0] + t.planAt[2]) / 2, t.planAt[3] - 20];
+    let from = on();
+    await pull(from, [from[0] + 50, from[1] + 10], { up: false }); t = await tell();
+    await shot('plan-pulled');
+    check(t.planAt[3] <= from[1] + 10 - 25, 'a pulled plan stands above the finger', [t.planAt[3], from[1] + 10]);
+    check(same(was, t, 'view'), 'the map stays under it');
+    await lift(1); await sleep(300); t = await tell();
+    check(t.housePlans === was.housePlans && t.tool === 5, 'letting go builds nothing');
+    // Taken where the finger was, it goes on without a jump
+    was = t; from = [(t.planAt[0] + t.planAt[2]) / 2, t.planAt[3] + 50];
+    await pull(from, [from[0] + 34, from[1]]); t = await tell();
+    check(t.plan[1] === was.plan[1] && t.plan[0] > was.plan[0], 'taken below it does not jump', [was.plan, t.plan]);
+    // To the edge: the map moves along
+    was = t; from = on();
+    await pull(from, [t.size[0] - 4, from[1]], { up: false }); await sleep(600); t = await tell();
+    check(t.view[0] > was.view[0] + 1 && inView(), 'at the edge the map moves along', [was.view, t.view]);
+    await lift(1); await sleep(300);
+    // The map moves and zooms meanwhile
+    t = was = await tell();
+    const beside = [t.planAt[0] - 40 > left() + 10 ? t.planAt[0] - 40 : t.planAt[2] + 40, Math.max(t.planAt[1] + 20, 80)];
+    const by = beside[0] > t.size[0] / 2 ? -50 : 50;
+    await pull(beside, [beside[0] + by, beside[1] + 40]); t = await tell();
+    check(Math.sign(was.view[0] - t.view[0]) === Math.sign(by) && t.housePlans === was.housePlans, 'a finger beside the plan moves the map', [was.view, t.view]);
+    check(inView(), 'the plan is still in view', t.planAt);
+    was = t;
+    await pinch(middle(), 40, 90); t = await tell();
+    check(t.view[2] > was.view[2] * 1.5 && t.housePlans === was.housePlans && t.tool === 5, 'two fingers zoom', [was.view[2], t.view[2]]);
+    check(inView(), 'the plan is still in view', t.planAt);
+    await pinch(middle(), 90, 40);
+    t = await tell();
+    // To where it is allowed
+    for (let i = 0; i < 12 && !t.allowed; i++) {
+      if (!t.room) break;
+      const tile = (t.planAt[2] - t.planAt[0]) / 4;
+      const a = on(), step = [Math.max(-90, Math.min(90, t.room[0] * tile)), Math.max(-90, Math.min(90, t.room[1] * tile))];
+      await pull(a, [a[0] + step[0], a[1] + step[1] + 66], { steps: 5 });
+      t = await tell();
+    }
+    await shot('plan-allowed');
+    check(t.allowed === 1, 'a place is found where it is allowed', [t.plan, t.room]);
+    was = t;
+    await tap(t.done, 90); await tap(was.done); t = await tell();
+    await shot('plan-confirmed');
+    check(t.housePlans === was.housePlans + 1, 'confirming, even twice, builds one', [was.housePlans, t.housePlans]);
+    check(t.tool === 0, 'and the tool is put down', t.tool);
+    await tap(middle()); t = await tell();
+    check(t.housePlans === was.housePlans + 1, 'a tap afterwards builds nothing');
+
+    // Dropped, and left by another page
+    await openBuild(); await tap(HOUSE(pick), 500); t = was = await tell();
+    check(t.tool === 5, 'another one is chosen');
+    await tap(t.drop); t = await tell();
+    check(t.tool === 0 && t.housePlans === was.housePlans, 'dropping builds nothing');
+    await openBuild(); await tap(HOUSE(pick), 500); t = await tell();
+    await openPage(2);
+    check(t.tool === 0 && t.housePlans === was.housePlans && t.page === 2, 'another page drops the plan', [t.tool, t.page]);
+    await openBuild(); t = await tell();
+    check(t.tool === 0, 'and it does not come back');
+    if (t.small) { await tap(t.tab0, 500); t = await tell(); check(t.panel === 0, 'its button closes the page'); }
+  }
+
+  if (parts.includes('roads')) {
+    // Fewer plans than before is well: the workers have begun with one
+    await scene('view 27 51; zoom 0.8'); await sleep(400); // a meadow
+    await openBuild();
+    await tap(toolAt('road'), 500); t = was = await tell();
+    check(t.tool === 2, 'the road is chosen', t.tool);
+    const line = [middle()[0] - 60, middle()[1]];
+    await pull(line, [line[0] + 130, line[1] + 50]); t = await tell();
+    // Where nothing may be laid there: a little further
+    for (let i = 1; i < 6 && t.draft < 3; i++) { await pull([line[0], line[1] - 30 * i], [line[0] + 130, line[1] - 30 * i]); t = await tell(); }
+    await shot('road-drawn');
+    check(t.draft >= 3 && t.fieldPlans <= was.fieldPlans, 'a road is drawn and not laid', [t.draft, t.fieldPlans]);
+    check(same(was, t, 'view'), 'the map stays');
+    was = t;
+    await pinch(middle(), 40, 70); t = await tell();
+    check(t.draft === was.draft && t.view[2] > was.view[2], 'a zoom draws nothing', [was.draft, t.draft]);
+    await pinch(middle(), 70, 40); t = await tell();
+    await tap(t.pause, 600); t = await tell();
+    await shot('road-in-a-pause');
+    check(t.paused === 1 && t.draft === was.draft && t.allowed === 0, 'in a pause it stays and cannot be confirmed', [t.paused, t.draft, t.allowed]);
+    await tap(t.done); await tap(t.pause, 600); t = await tell();
+    check(t.paused === 0 && t.draft === was.draft && t.fieldPlans <= was.fieldPlans, 'and nothing was laid');
+    was = t;
+    if (t.scroll) {
+      await tap(t.scroll, 600); t = await tell(); await shot('road-and-a-message');
+      check(t.message === 1 && t.draft === was.draft && t.fieldPlans <= was.fieldPlans && t.tool === 2, 'a message leaves it waiting', [t.message, t.draft]);
+      await tap(t.close, 500); t = await tell();
+      check(t.message === 0 && t.draft === was.draft, 'and so does closing it', [t.message, t.draft]);
+      was = t;
+    }
+    await tap(t.done, 80); await tap(was.done, 1200); t = await tell();
+    await shot('road-laid');
+    check(t.fieldPlans > was.fieldPlans && t.draft === 0 && t.laying === 0, 'confirming lays it', [was.draft, was.fieldPlans, t.fieldPlans]);
+    check(t.tool === 2, 'the tool stays on');
+    // Taking back: a stroke that begins on what is planned
+    await tap(line); t = await tell();
+    was = t;
+    if (t.draft) { await tap(line); t = await tell(); check(t.draft === was.draft - 1, 'tapped again, a piece is taken back', [was.draft, t.draft]); }
+    await pull(line, [line[0] + 130, line[1] + 50]); t = await tell();
+    if (t.draft === 0) await pull([line[0], line[1] + 60], [line[0] + 130, line[1] + 60]);
+    t = was = await tell();
+    await tap(t.drop); t = await tell();
+    check(t.draft === 0 && t.tool === 2, 'dropping takes what is drawn first', [was.draft, t.tool]);
+    await tap(t.drop); t = await tell();
+    check(t.tool === 0 && t.fieldPlans <= was.fieldPlans, 'and then the tool');
+    // Left with something drawn
+    await openBuild(); await tap(toolAt('field'), 500);
+    for (let i = 0; i < 6; i++) { await pull([line[0] - 20, line[1] + 40 * (i % 2 ? i : -i)], [line[0] + 100, line[1] + 40 * (i % 2 ? i : -i) + 10]); t = await tell(); if (t.draft) break; }
+    was = t;
+    check(t.draft > 0, 'a field is drawn', t.draft);
+    await openPage(3);
+    check(t.draft === 0 && t.tool === 0 && t.fieldPlans <= was.fieldPlans, 'another page drops what is drawn', [was.draft, t.draft]);
+    // Taking plans back
+    await openBuild(); await tap(toolAt('erase'), 500); t = was = await tell();
+    check(t.tool === 1, 'taking back is chosen');
+    for (let i = 0; i < 6 && t.draft === 0; i++) { await pull([line[0] - 20, line[1] - 30 * i + 20], [line[0] + 140, line[1] - 30 * i + 20]); t = await tell(); }
+    await shot('marked-to-take-back');
+    if (check(t.draft > 0 && t.fieldPlans <= was.fieldPlans, 'plans are marked and still there', [t.draft, t.fieldPlans])) {
+      await tap(t.done, 1200); t = await tell();
+      check(t.fieldPlans < was.fieldPlans, 'confirming takes them back', [was.fieldPlans, t.fieldPlans]);
+    }
+    await tap(t.drop); t = await tell();
+    if (t.tool) { await tap(t.drop); t = await tell(); }
+    if (t.small && t.panel) { await tap(t.tab0, 500); t = await tell(); }
+  }
+
+  if (parts.includes('army')) {
+    await scene('zoom 0.8');
+    t = await tell();
+    const bring = async ([x, y]) => { await scene(`pan ${((x - middle()[0]) / 40 / t.view[2]).toFixed(2)} ${((y - middle()[1]) / 40 / t.view[2]).toFixed(2)}`); await sleep(400); t = await tell(); };
+    const closest = (list) => [...list].sort((a, b) => Math.hypot(a[0] - middle()[0], a[1] - middle()[1]) - Math.hypot(b[0] - middle()[0], b[1] - middle()[1]))[0];
+    if (!check(t.groups.length > 0, 'there are soldiers', t.groups.length)) continue;
+    await bring(closest(t.groups));
+    let at = closest(t.groups);
+    await tap([at[0] + 6, at[1] - 8]); t = await tell();
+    await shot('soldiers-chosen');
+    check(t.selected === 'TKMUnitGroup', 'a tap chooses soldiers', t.selected);
+    was = t;
+    // Where nobody stands
+    let goal;
+    for (const [dx, dy] of [[70, 80], [-70, 60], [60, -80], [-80, -90], [0, 110], [90, 0]]) {
+      goal = [middle()[0] + dx, middle()[1] + dy];
+      await tap(goal, 60); await tap(goal, 900); t = await tell();
+      if (t.uid === was.uid) break;
+      await tap([at[0] + 6, at[1] - 8]); t = was = await tell();
+    }
+    check(same(was, t, 'uid', 'order'), 'two quick taps command nothing', [was.order, t.order]);
+    await press(1, ...goal); await sleep(30); await lift(1); await sleep(60); await pinch(goal, 30, 60); await sleep(500); t = await tell();
+    check(same(was, t, 'uid', 'order') && t.view[2] > was.view[2], 'a short tap before a zoom commands nothing', [was.order, t.order]);
+    await pinch(goal, 60, 30); await sleep(500); t = was = await tell();
+    await pull(goal, [goal[0] - 60, goal[1] - 20]); t = await tell();
+    check(same(was, t, 'order') && !same(was, t, 'view'), 'a finger that moves moves the map', t.order);
+    was = t;
+    for (const [dx, dy] of [[70, 80], [70, -80], [-60, 90], [0, 110], [90, 0]]) {
+      await tap([middle()[0] + dx, middle()[1] + dy], 900); t = await tell();
+      if (t.uid !== was.uid) { was = t; continue; }
+      if (!same(was, t, 'order')) break;
+    }
+    await shot('soldiers-sent');
+    check(!same(was, t, 'order') && t.selected === 'TKMUnitGroup', 'a tap sends them', [was.order, t.order]);
+    // Held: the direction
+    // As with the mouse, only where they can walk to
+    const WAYS = { east: 3, west: 7 }, done = {};
+    for (const [dx, dy, way] of [[70, 70, 'east'], [40, -60, 'east'], [20, 100, 'east'], [-30, 60, 'east'], [-60, 80, 'west'], [60, 60, 'west'], [20, -60, 'west'], [90, 100, 'west']]) {
+      if (done[way]) continue;
+      const p = [middle()[0] + dx, middle()[1] + dy], q = [p[0] + (way === 'east' ? 70 : -70), p[1]];
+      await press(1, ...p); await sleep(500);
+      for (let i = 1; i <= 5; i++) { await move([1, p[0] + (q[0] - p[0]) * i / 5, p[1]]); await sleep(30); }
+      t = await tell(); await shot(`direction-${way}`);
+      const chose = t.choosing;
+      await lift(1); await sleep(900); t = await tell();
+      if (chose || ['-30', '90'].includes(`${dx}`)) done[way] = check(chose === 1 && t.order[3] === WAYS[way], `held and pulled ${way}, they look that way`, [chose, t.order]) || true;
+    }
+    // A second finger calls it off
+    was = t;
+    await press(1, middle()[0], middle()[1] + 90); await sleep(500); await press(2, middle()[0] + 80, middle()[1] + 90); await sleep(60); await lift(2); await lift(1); await sleep(900); t = await tell();
+    check(same(was, t, 'order') && t.choosing === 0, 'a second finger calls it off', [was.order, t.order]);
+    await press(1, middle()[0], middle()[1] + 90); await sleep(500); await lose(); await sleep(900); t = await tell();
+    check(same(was, t, 'order') && t.choosing === 0, 'as does a finger the browser takes away');
+    if (t.small) {
+      check(t.panel === 0 && !!t.army, 'their orders wait behind a button', t.army);
+      await tap(t.army, 600); t = await tell(); await shot('orders');
+      check(t.panel === 1, 'which opens them');
+      await tap([t.size[0] - 30, 60], 900); t = await tell();
+      check(t.panel === 0, 'a tap on the map closes them');
+    }
+    // An enemy
+    if (t.enemies.length) {
+      await bring(closest(t.enemies)); await scene('zoom 0.8'); await sleep(300); t = await tell(); at = closest(t.enemies);
+      was = t;
+      await tap([at[0] + 10, at[1] - 4], 900); t = await tell(); await shot('attack');
+      check(t.order[0] !== was.order[0] || !same(was, t, 'order'), 'a tap on an enemy attacks', [was.order, t.order]);
+    }
+  }
+
+  if (parts.includes('rest')) {
+    t = await tell();
+    await tap(t.faster, 500); was = t; t = await tell(); await shot('faster');
+    check(+t.speed > +was.speed, 'the speed button makes it faster', [was.speed, t.speed]);
+    for (let i = 0; i < 3 && +t.speed > 1; i++) { await tap(t.faster, 400); t = await tell(); }
+    check(+t.speed === 1, 'and slow again', t.speed);
+    await tap(t.pause, 600); was = await tell();
+    await pull(middle(), [middle()[0] + 60, middle()[1] + 40]); t = await tell(); await shot('pause');
+    check(t.paused === 1 && !same(was, t, 'view'), 'in a pause the player can look around', [was.view, t.view]);
+    await tap(t.pause, 600); t = await tell();
+    check(t.paused === 0, 'and go on');
+    // Houses
+    const zoomed = await scene('zoom 0.9; hand 0'); await sleep(400); t = await tell();
+    const house = t.houses.filter((h) => h[0] > left() + 30 + (t.panel && name === 'turned' ? 230 : 0) && h[0] < t.size[0] - 30 && h[1] > 60 && h[1] < t.size[1] - 90)[0];
+    if (check(zoomed && !!house, 'there is a house', house)) {
+      await tap(house, 80); await tap(house, 700); t = await tell(); await shot('house');
+      check(/House/.test(t.selected) && t.panel === 1, 'a tap chooses it, and its page opens', [t.selected, t.panel]);
+    }
+    // The name of a saved game is typed: the page is told, and offers the keyboard
+    await openPage(3); await tap([t.controls[0] + 100, t.controls[1] + 119], 700); await shot('save');
+    await tap([t.controls[0] + 100, t.controls[1] + 289], 500); await shot('typing');
+    check(await page.evaluate(() => document.body.classList.contains('typing')), 'where a name is typed the keyboard is offered');
+    for (const page of [1, 2, 3]) { await openPage(page); await shot(`page-${page}`); check(t.page === page && t.panel === 1, `page ${page} opens`, [t.page, t.panel]); }
+  }
+
+  // A mouse on the same device is the PC's: a click builds, the right button drops
+  if (parts.includes('mouse')) {
+    await scene('view 27 51; zoom 0.8'); await sleep(300);
+    await openBuild();
+    const click = async ([x, y], button = 'left') => { await page.mouse.move(x * k, y * k); await sleep(120); await page.mouse.down({ button }); await sleep(60); await page.mouse.up({ button }); await sleep(500); };
+    await click(HOUSE(pick)); t = was = await tell();
+    await shot('mouse-house');
+    check(t.tool === 5 && !t.done && !t.drop, 'with a mouse there are no such buttons', [t.tool, t.done, t.drop]);
+    for (const [dx, dy] of [[40, 40], [60, -90], [-30, 130], [90, 140]]) { await click([middle()[0] + dx, middle()[1] + dy]); t = await tell(); if (t.housePlans > was.housePlans) break; }
+    check(t.housePlans === was.housePlans + 1, 'a click builds at once', [was.housePlans, t.housePlans]);
+    await openBuild(); await click(toolAt('road')); t = was = await tell();
+    await click([middle()[0], middle()[1]], 'right'); t = await tell();
+    check(was.tool === 2 && t.tool === 0, 'the right button puts a tool down', [was.tool, t.tool]);
+  }
+  check(!log.some((l) => /crashed|Assert/i.test(l)), 'no errors');
+  await context.close();
+}
+await browser.close();
+server.stop();
+console.log(failures ? `${failures} failed` : 'all passed', `load ${await load()}`);
+process.exit(failures ? 1 : 0);

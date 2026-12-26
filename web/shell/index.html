@@ -37,13 +37,21 @@
   /* Game files that come while the game runs, and what the game or the player waits for */
   #coming { position: fixed; bottom: 8px; left: 8px; padding: 2px 8px; background: rgba(0, 0, 0, 0.6); font-size: 13px; pointer-events: none; z-index: 5; }
   #waiting, .line { position: fixed; top: 40%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 12px 18px; background: #2a2418; border: 1px solid #c09030; text-align: center; pointer-events: none; z-index: 15; }
+  body.mission #coming { top: 8px; bottom: auto; left: auto; right: 56px; } /* clear of the buttons */
   #coming:empty, #waiting:empty { display: none; }
   .bench ul { margin: 0 0 14px; padding-left: 20px; }
   .bench-progress { pointer-events: none; }
   #touch-bar { position: fixed; top: 8px; right: 8px; display: none; gap: 8px; z-index: 5; }
   body.touch #touch-bar { display: flex; }
-  #touch-bar button { width: 44px; height: 44px; padding: 0; font-size: 22px; color: #e8dcc0;
-    background: rgba(42, 36, 24, 0.75); border: 1px solid #806a40; border-radius: 6px; touch-action: manipulation; }
+  /* A mission laid out for fingers has its own buttons; the keyboard is for names of saves */
+  body.mission:not(.typing) #touch-bar { display: none; }
+  body.mission #full { display: none; }
+  /* Stone, as the game's own buttons, which the page cannot use here: patches of light and dark, broken edges */
+  #touch-bar button { width: 48px; height: 42px; padding: 0; touch-action: manipulation; border-radius: 0;
+    border: 3px solid; border-color: #ecebe2 #7d7c70 #6a695e #dddcd0; background: #b9b8a8 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='42' shape-rendering='crispEdges'%3E%3Cpath fill='%23cfcfc8' d='M8 0h12v4h6v8h-8v5h-9v-6h-5v-6h4zM30 14h9v6h5v9h-7v5h-10v-9h-4v-6h7zM3 27h8v6h5v6h-11z'/%3E%3Cpath fill='%23a8a28c' d='M28 2h10v4h6v6h-9v-4h-7zM2 16h5v5h6v5h-9zM18 28h6v5h9v6h-13v-5h-2z'/%3E%3Cpath fill='%23a08a68' d='M40 4h4v5h-4zM10 22h5v4h-5zM34 34h7v4h-7z'/%3E%3C/svg%3E"); }
+  #touch-bar button:active { border-color: #6a695e #dddcd0 #ecebe2 #7d7c70; }
+  #touch-bar button:active svg { transform: translate(1px, 1px); }
+  #touch-bar svg { width: 30px; height: 28px; display: block; margin: auto; shape-rendering: crispEdges; }
 </style>
 </head>
 <body>

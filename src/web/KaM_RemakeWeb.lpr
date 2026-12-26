@@ -29,6 +29,8 @@ procedure kmr_mouse_down(aButton, aShift, aX, aY: Integer); begin KM_WebApp.kmr_
 procedure kmr_mouse_up(aButton, aShift, aX, aY: Integer); begin KM_WebApp.kmr_mouse_up(aButton, aShift, aX, aY); end;
 procedure kmr_mouse_move(aShift, aX, aY: Integer); begin KM_WebApp.kmr_mouse_move(aShift, aX, aY); end;
 procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer); begin KM_WebApp.kmr_mouse_wheel(aShift, aSteps, aX, aY); end;
+procedure kmr_fingers(aOn: LongBool); begin KM_WebApp.kmr_fingers(aOn); end;
+procedure kmr_finger(aPhase, aId, aX, aY: Integer; aNowMs: Double); begin KM_WebApp.kmr_finger(aPhase, aId, aX, aY, aNowMs); end;
 procedure kmr_paste(aText: PAnsiChar; aLen: Integer); begin KM_WebApp.kmr_paste(aText, aLen); end;
 procedure kmr_dialog_result(aDialog, aAnswer: Integer); begin KM_WebApp.kmr_dialog_result(aDialog, aAnswer); end;
 procedure kmr_fullscreen(aActive: LongBool); begin KM_WebApp.kmr_fullscreen(aActive); end;
@@ -47,7 +49,7 @@ procedure kmr_free(aPtr: Pointer); begin FreeMem(aPtr); end;
 
 exports
   kmr_init, kmr_frame, kmr_frame_ahead, kmr_shown, kmr_resize, kmr_focus, kmr_shutdown, kmr_running,
-  kmr_key_down, kmr_key_up, kmr_char, kmr_mouse_down, kmr_mouse_up, kmr_mouse_move, kmr_mouse_wheel,
+  kmr_key_down, kmr_key_up, kmr_char, kmr_mouse_down, kmr_mouse_up, kmr_mouse_move, kmr_mouse_wheel, kmr_fingers, kmr_finger,
   kmr_paste, kmr_dialog_result, kmr_fullscreen, kmr_music_ended, kmr_files_imported, kmr_files_ready, kmr_save_settings, kmr_scene, kmr_compress, kmr_point_compressed, kmr_film_ended,
   kmr_alloc, kmr_free;
 

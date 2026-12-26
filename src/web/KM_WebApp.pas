@@ -25,6 +25,11 @@ const
   KMR_BUTTON_RIGHT = 1;
   KMR_BUTTON_MIDDLE = 2;
 
+  KMR_FINGER_DOWN = 0;
+  KMR_FINGER_MOVE = 1;
+  KMR_FINGER_UP = 2;
+  KMR_FINGER_LOST = 3; // the browser has taken it away
+
 procedure kmr_init(aWidth, aHeight: Integer);
 procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
 // A frame drawn before its time: the display shows it at aSlotMs, on the same clock as aNowMs, which is
@@ -45,6 +50,10 @@ procedure kmr_mouse_down(aButton, aShift, aX, aY: Integer);
 procedure kmr_mouse_up(aButton, aShift, aX, aY: Integer);
 procedure kmr_mouse_move(aShift, aX, aY: Integer);
 procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer);
+// The page is on a screen for fingers: missions are laid out for them, from the next resize or mission on
+procedure kmr_fingers(aOn: LongBool);
+// A finger in a mission. aPhase is KMR_FINGER_*, aId tells the fingers apart
+procedure kmr_finger(aPhase, aId, aX, aY: Integer; aNowMs: Double);
 // The system clipboard's text, UTF-8. The host calls it just before it forwards the Ctrl+V that
 // pastes, so the game's own paste (KM_ControlsEdit, KM_ControlsMemo) inserts this text
 procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
@@ -91,7 +100,7 @@ uses
   Classes, SysUtils, Types, Controls, Forms, LCLIntf, Clipbrd, Dialogs, Bass,
   {$IFDEF CPUWASM32} WasiUtil, {$ENDIF}
   KM_HostAPI, KM_CommonClasses, KM_CommonUtils, KM_Main, KM_GameApp, KM_System, KM_Defaults, KM_MainSettings, KM_GameAppSettings, KM_SceneHarness,
-  KM_Game, KM_Viewport{$IFDEF KMR_BROWSER}, KM_Video{$ENDIF};
+  KM_Game, KM_Viewport{$IFDEF KMR_BROWSER}, KM_Video, KM_Cursor, KM_Controls, KM_ControlsBase, KM_ControlsEdit, KM_WebControls, KM_WebFingers{$ENDIF};
 
 const
   // Windows virtual-key codes of the mouse buttons and modifiers, for GetKeyState
@@ -198,6 +207,45 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+var
+  gViewTold: Integer = KMR_VIEW_MENU;
+  gTypingTold: Boolean = False;
+  gFingers: TKMFingers;
+
+
+procedure UpdateView;
+var
+  view: Integer;
+  typing: Boolean;
+  focus: TKMControl;
+begin
+  if gGameApp.Game = nil then
+    view := KMR_VIEW_MENU
+  else
+  if gGameApp.Game.GamePlayInterface = nil then
+    view := KMR_VIEW_EDITOR
+  else
+  if gGameApp.Game.GamePlayInterface.StatsOpened then
+    view := KMR_VIEW_PAGE
+  else
+    view := KMR_VIEW_MISSION;
+  typing := False;
+  if view = KMR_VIEW_MISSION then
+  begin
+    focus := gGameApp.Game.GamePlayInterface.MyControls.CtrlFocus;
+    typing := (focus is TKMSelectableEdit) and focus.Visible;
+  end;
+  if (view = gViewTold) and (typing = gTypingTold) then Exit;
+  if view <> gViewTold then
+    gFingers.Forget;
+  gViewTold := view;
+  gTypingTold := typing;
+  sys_view(view, typing);
+end;
+{$ENDIF}
+
+
 function OpenLink(const aURL: string): Boolean;
 begin
   HostOpenURL(aURL);
@@ -291,6 +339,23 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// A finger on a control is the mouse. The pointer is not left where the finger was: near an edge it would
+// scroll the map
+procedure FingerIsMouse(aDown, aUp, aRight: Boolean; X, Y: Integer);
+const
+  BUTTON: array [Boolean] of TMouseButton = (mbLeft, mbRight);
+  SHIFT: array [Boolean] of TShiftStateEnum = (ssLeft, ssRight);
+begin
+  gGameApp.MouseMove([SHIFT[aRight]], X, Y);
+  if aDown then
+    gGameApp.MouseDown(BUTTON[aRight], [SHIFT[aRight]], X, Y);
+  if aUp then
+    gGameApp.MouseUp(BUTTON[aRight], [SHIFT[aRight]], X, Y);
+end;
+{$ENDIF}
+
+
 procedure kmr_init(aWidth, aHeight: Integer);
 begin
   if gCrashed or (gMain <> nil) then Exit;
@@ -323,6 +388,9 @@ begin
     OnAskQuestion := AskPlayer;
     OnOpenURL := OpenLink;
     OnOpenDocument := OpenGameFile;
+    {$IFDEF KMR_BROWSER}
+    gFingers := TKMFingers.Create(FingerIsMouse);
+    {$ENDIF}
     gMain := TKMMain.Create;
     if not gMain.Start(aWidth, aHeight) then
       gCrashed := True;
@@ -346,6 +414,9 @@ procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
 begin
   if not Ready then Exit;
   try
+    {$IFDEF KMR_BROWSER}
+    gFingers.Frame(aNowMs);
+    {$ENDIF}
     gMain.Frame(aNowMs, aVisible);
     DoWhatWasAsked;
     if GameView <> nil then
@@ -354,6 +425,9 @@ begin
       else
         GameView.SeenAsItIs;
     UpdateLeaveWarning;
+    {$IFDEF KMR_BROWSER}
+    UpdateView;
+    {$ENDIF}
   except
     on E: Exception do Crash(E);
   end;
@@ -456,6 +530,12 @@ begin
   try
     Screen.SetSize(aWidth, aHeight);
     gMain.Resize(aWidth, aHeight);
+    {$IFDEF KMR_BROWSER}
+    // Where a finger was on the larger screen of the menu may be past the edge of this one, and the map would
+    // run there
+    if gFingerScreen then
+      TrackPointer(aWidth div 2, aHeight div 2);
+    {$ENDIF}
   except
     on E: Exception do Crash(E);
   end;
@@ -542,6 +622,10 @@ begin
   if not Ready then Exit;
   try
     TrackPointer(aX, aY);
+    {$IFDEF KMR_BROWSER}
+    if gCursor <> nil then
+      gCursor.Fingers := False;
+    {$ENDIF}
     SetKeyDown(ButtonVK(aButton), True);
     TrackModifiers(aShift);
     // As the desktop form (KM_FormMain.RenderAreaMouseDown): the middle button is a key, which
@@ -583,6 +667,10 @@ begin
   if not Ready then Exit;
   try
     TrackPointer(aX, aY);
+    {$IFDEF KMR_BROWSER}
+    if gCursor <> nil then
+      gCursor.Fingers := False;
+    {$ENDIF}
     gGameApp.MouseMove(ToShift(aShift), aX, aY);
   except
     on E: Exception do Crash(E);
@@ -605,6 +693,33 @@ begin
   except
     on E: Exception do Crash(E);
   end;
+end;
+
+
+procedure kmr_fingers(aOn: LongBool);
+begin
+  {$IFDEF KMR_BROWSER}
+  gFingerScreen := aOn;
+  {$ENDIF}
+end;
+
+
+procedure kmr_finger(aPhase, aId, aX, aY: Integer; aNowMs: Double);
+begin
+  if not Ready then Exit;
+  {$IFDEF KMR_BROWSER}
+  try
+    case aPhase of
+      KMR_FINGER_DOWN: gFingers.Down(aId, aX, aY, aNowMs);
+      KMR_FINGER_MOVE: gFingers.Move(aId, aX, aY, aNowMs);
+    else
+      gFingers.Up(aId, aPhase = KMR_FINGER_LOST, aNowMs);
+    end;
+    TrackPointer(Screen.Width div 2, Screen.Height div 2);
+  except
+    on E: Exception do Crash(E);
+  end;
+  {$ENDIF}
 end;
 
 

@@ -67,6 +67,10 @@ type
     property Zoom: Single read fZoom write SetZoom;
 
     property TopPad: Single read GetTopPad;
+    {$IFDEF KMR_BROWSER}
+    // Without the side panel the map has the whole screen (KM_InterfaceGamePlay.LayoutFingers)
+    property ToolbarTakes: Integer read fToolbarWidth write fToolbarWidth;
+    {$ENDIF}
 
     {$IFDEF KMR_WEB}
     procedure DrawnFor(aSlotMs: Double);

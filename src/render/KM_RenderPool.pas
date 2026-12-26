@@ -97,6 +97,9 @@ type
     procedure RenderBackgroundUI(const aRect: TKMRect);
     // Terrain overlay cursors rendering (incl. sprites highlighting)
     procedure RenderForegroundUI;
+    {$IFDEF KMR_BROWSER}
+    procedure RenderForegroundUI_Draft;
+    {$ENDIF}
     procedure RenderForegroundUI_Brush;
     procedure RenderForegroundUI_ElevateEqualize;
     procedure RenderForegroundUI_ObjectsBrush;
@@ -1862,6 +1865,25 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// What a finger has drawn, in the marks the mouse has for one tile. A piece that is no longer allowed is not
+// marked: it will not be laid
+procedure TKMRenderPool.RenderForegroundUI_Draft;
+const
+  KIND: array [cmErase..cmWine] of TKMFieldType = (ftNone, ftRoad, ftCorn, ftWine);
+var
+  I: Integer;
+begin
+  for I := 0 to High(gCursor.Draft) do
+    if gCursor.Draft[I].Back then
+      RenderSpriteOnTile(gCursor.Draft[I].Loc, TC_BLOCK)
+    else
+      if gMySpectator.Hand.CanAddFakeFieldPlan(gCursor.Draft[I].Loc, KIND[gCursor.Mode]) then
+        RenderWireTile(gCursor.Draft[I].Loc, icCyan);
+end;
+{$ENDIF}
+
+
 procedure TKMRenderPool.RenderForegroundUI;
 var
   P: TKMPoint;
@@ -1875,6 +1897,11 @@ begin
 
   P := gCursor.Cell;
 
+  {$IFDEF KMR_BROWSER}
+  if gCursor.Fingers and (gCursor.Mode in [cmErase, cmRoad, cmField, cmWine]) and not gGameParams.IsMapEditor then
+    RenderForegroundUI_Draft
+  else
+  {$ENDIF}
   if (gCursor.Mode <> cmNone) and (gCursor.Mode <> cmHouses) and
      (gMySpectator.FogOfWar.CheckTileRevelation(P.X, P.Y) = 0) then
     RenderSpriteOnTile(P, TC_BLOCK)       // Red X

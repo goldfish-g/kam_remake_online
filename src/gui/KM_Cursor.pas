@@ -8,6 +8,15 @@ uses
 
 
 type
+  {$IFDEF KMR_BROWSER}
+  // Roads, fields and marks to take plans back that a finger has drawn: nothing of it is in the game yet
+  TKMDraftPiece = record
+    Loc: TKMPoint;
+    Back: Boolean; // takes back what is planned there
+  end;
+  TKMDraft = array of TKMDraftPiece;
+  {$ENDIF}
+
   TKMCursor = class
   private
     fMode: TKMCursorMode; //Modes used in game (building, unit, road, etc..)
@@ -62,6 +71,11 @@ type
     MapEdDefPosType: TKMAIDefencePosType; // defence pos type - defender/attacker
     MapEdDefPosSetGroup : Boolean; //add group with added defence pos
     MapEdGroupFormation : TKMFormation;//formations of added group
+
+    {$IFDEF KMR_BROWSER}
+    Fingers: Boolean; // the player touches the screen: no pointer rests on the map (KM_WebFingers)
+    Draft: TKMDraft;
+    {$ENDIF}
 
     constructor Create;
     property Mode: TKMCursorMode read fMode write SetMode;

@@ -50,6 +50,12 @@ procedure sys_step_begin;
 procedure sys_step_end(aTicks: Integer);
 
 const
+  // What is on the screen: menus; a mission; in it a page made for 1024 x 768; the map editor
+  KMR_VIEW_MENU = 0;
+  KMR_VIEW_MISSION = 1;
+  KMR_VIEW_PAGE = 2;
+  KMR_VIEW_EDITOR = 3;
+
   // What to do with the film that is shown; back and forward go by a second
   KMR_FILM_STOP = 0;
   KMR_FILM_PAUSE = 1;
@@ -87,6 +93,10 @@ procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);
 procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool);
 // aDo is KMR_FILM_*
 procedure sys_film_do(aNumber, aDo: Integer);
+// What is on the screen, whenever it changes: KMR_VIEW_*. Only a mission is laid out for fingers. aTyping:
+// text goes into a field of the game's
+procedure sys_view(aKind: Integer; aTyping: LongBool);
+procedure sys_vibrate(aMs: Integer);
 // The host asks the player for files, checks them, puts them into the game's folders and calls
 // kmr_files_imported
 procedure sys_request_import;
@@ -225,6 +235,14 @@ end;
 procedure sys_film_do(aNumber, aDo: Integer);
 begin
 end;
+
+procedure sys_view(aKind: Integer; aTyping: LongBool);
+begin
+end;
+
+procedure sys_vibrate(aMs: Integer);
+begin
+end;
 {$ELSE}
 procedure sys_log(aLevel: Integer; aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_log';
 procedure sys_set_title(aText: PAnsiChar; aLen: Integer); external 'sys' name 'sys_set_title';
@@ -251,6 +269,8 @@ procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer); external 'sys' na
 procedure sys_request_import; external 'sys' name 'sys_request_import';
 procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool); external 'sys' name 'sys_film_play';
 procedure sys_film_do(aNumber, aDo: Integer); external 'sys' name 'sys_film_do';
+procedure sys_view(aKind: Integer; aTyping: LongBool); external 'sys' name 'sys_view';
+procedure sys_vibrate(aMs: Integer); external 'sys' name 'sys_vibrate';
 {$ENDIF}
 
 

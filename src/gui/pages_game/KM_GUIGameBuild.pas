@@ -10,6 +10,7 @@ uses
 type
   TKMGUIGameBuild = class
   private
+    procedure Build_ReleaseButtons;
     procedure Build_ButtonClick(Sender: TObject);
   protected
     Panel_Build: TKMPanel;
@@ -30,6 +31,7 @@ type
     procedure PlanField;
     procedure PlanWine;
     procedure ErasePlan;
+    procedure NoTool;
     procedure Show;
     procedure Hide;
     function Visible: Boolean;
@@ -112,6 +114,30 @@ begin
 end;
 
 
+//Release all buttons (houses and fields)
+procedure TKMGUIGameBuild.Build_ReleaseButtons;
+var
+  I: Integer;
+begin
+  for I := 0 to Panel_Build.ChildCount - 1 do
+    if Panel_Build.Childs[I] is TKMButtonFlat then
+      TKMButtonFlat(Panel_Build.Childs[I]).Down := False;
+end;
+
+
+// Nothing is chosen to be built. With the mouse that is so only while the page is closed; a finger that
+// is laid on the map would build at once (KM_WebFingers)
+procedure TKMGUIGameBuild.NoTool;
+begin
+  Build_ReleaseButtons;
+  gCursor.Mode := cmNone;
+  Label_BuildCost_Wood.Caption := '-';
+  Label_BuildCost_Stone.Caption := '-';
+  Label_Build.Caption := '';
+  Image_Build_Selected.TexID := 0;
+end;
+
+
 procedure TKMGUIGameBuild.Build_ButtonClick(Sender: TObject);
 
   procedure SetCost(aCursor: TKMCursorMode; aTag, aTexId, aWood, aStone: Word; const aCaption: UnicodeString);
@@ -126,7 +152,6 @@ procedure TKMGUIGameBuild.Build_ButtonClick(Sender: TObject);
   end;
 
 var
-  I: Integer;
   house: TKMHouseType;
   houseSpec: TKMHouseSpec;
 begin
@@ -136,10 +161,16 @@ begin
     Exit;
   end;
 
-  //Release all buttons (houses and fields)
-  for I := 0 to Panel_Build.ChildCount - 1 do
-    if Panel_Build.Childs[I] is TKMButtonFlat then
-      TKMButtonFlat(Panel_Build.Childs[I]).Down := False;
+  {$IFDEF KMR_BROWSER}
+  // The button of the tool that is on puts it down
+  if gCursor.Fingers and TKMButtonFlat(Sender).Down and (gCursor.Mode <> cmNone) then
+  begin
+    NoTool;
+    Exit;
+  end;
+  {$ENDIF}
+
+  Build_ReleaseButtons;
 
   //Press the button
   TKMButtonFlat(Sender).Down := True;
@@ -171,6 +202,11 @@ procedure TKMGUIGameBuild.Show;
 begin
   Panel_Build.Show;
   UpdateState;
+  {$IFDEF KMR_BROWSER}
+  if gCursor.Fingers then
+    NoTool
+  else
+  {$ENDIF}
   Build_ButtonClick(Button_BuildRoad);
 end;
 

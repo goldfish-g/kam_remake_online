@@ -476,7 +476,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P6.15 Playing offline** — who has been there once starts the game, plays what the device has and saves, all without a connection. No large download the player has not chosen. Done when: that holds behind a password too, an update of the site still reaches everyone, and the space it takes is known (`DESIGN.md` 7.5, `tests/web/t7/away.mjs`).
 
-**P6.16 Better controls on the phone** — first a look at how the game is played on a phone today and a proposal with real screens, two variants at most; the owner chooses, then it is built. Editing maps on a phone stays as it is.
+**P6.16 Better controls on the phone** — what fingers do in a mission, not only the size of the buttons (`DESIGN.md` 10). The owner chose on 2026-12-26 that the side panel stays, larger; that what is placed or drawn waits for a button that confirms it; that a tap sends the chosen soldiers at once and a tap on an enemy attacks; and that all of it looks like the game. Tried first at an address of its own beside the normal game. Done when: houses, roads, fields and soldiers can be handled on the opened and the closed phone with nothing done by mistake (`tests/web/t7/fingers.mjs`), the mouse and the keys do what they did, and the owner has found it good. Editing maps on a phone stays as it is.
 
 **P6.17 Own campaigns, music and graphics** — players bring them in as they bring in maps (P6.9), and can take them out again.
 

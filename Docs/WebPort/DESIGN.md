@@ -165,6 +165,8 @@ procedure kmr_mouse_down(aButton, aShift, aX, aY: Integer);
 procedure kmr_mouse_up(aButton, aShift, aX, aY: Integer);
 procedure kmr_mouse_move(aShift, aX, aY: Integer);
 procedure kmr_mouse_wheel(aShift, aSteps, aX, aY: Integer);
+procedure kmr_fingers(aOn: LongBool);          // the screen is for fingers: missions are laid out for them (10, P6.16)
+procedure kmr_finger(aPhase, aId, aX, aY: Integer; aNowMs: Double);   // down, move, up, or taken away by the browser (10, P6.16)
 procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
 
 // completions
@@ -214,6 +216,8 @@ procedure sys_open_url(aUrl: PAnsiChar; aLen: Integer);
 procedure sys_open_document(aPath: PAnsiChar; aLen: Integer);   // one of the game's files, in a tab of its own (P6.8)
 procedure sys_clipboard_write(aText: PAnsiChar; aLen: Integer);
 procedure sys_fullscreen(aEnable: LongBool);
+procedure sys_view(aKind: Integer; aTyping: LongBool);   // the menu, a mission, a page over it, the editor; and whether a name is being typed (10, P6.16)
+procedure sys_vibrate(aMs: Integer);           // a finger that is held has taken hold of something (10, P6.16)
 procedure sys_persist_flush;
 procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // the folder of one save or map, or '' for all of the player's (6.5)
 procedure sys_request_import;                                                            // host asks for files, checks and stores them, calls kmr_files_imported
@@ -682,7 +686,28 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Paste.** `kmr_paste` sets the text the game's own paste (Ctrl+V in `KM_ControlsEdit` and `KM_ControlsMemo`) inserts; it does not echo back to the system clipboard. The host calls it just before it forwards the Ctrl+V: the page holds the key until the paste event brings the text; the SDL host reads the system clipboard on Ctrl+V. Text the game copies goes to `sys_clipboard_write`. Only a paste that a Ctrl+V started reaches the game: on Linux a middle click pastes the primary selection, which would otherwise leave Ctrl+V held.
 - **Pointer position.** Every pointer event also sets the position the game reads outside its handlers (edge scrolling, `GetCursorPos`). Until the first one it is the centre of the screen, where it scrolls nothing.
 - **Focus.** When the canvas loses focus or the page is hidden, the shell sends key-up for every held key and button-up for every held button, then `kmr_focus(False)`.
-- **Touch** (`web/shell/touch.ts`, basic touch of PLAN section 1). Gestures become the mouse input the game already takes: a tap is a left click; a press held 500 ms is a right click; one finger dragged is a left-button drag; two fingers dragged are a middle-button drag at their midpoint, which is the game's own drag-scroll; pinching sends a wheel step for each 15% change in finger distance, restarting the drag-scroll around it, as the drag keeps the map under its starting point at the zoom it began with. A third finger is ignored. A finger lifted within 8 pixels of a screen edge leaves the pointer 8 pixels inside, as the game scrolls while the pointer rests at an edge. Touches do not move the focus, so the on-screen keyboard stays up while the player taps the game. The first touch shows two buttons: the keyboard, a hidden text field whose characters reach the game as `kmr_char` and whose Backspace and Enter as keys; and full screen. The keyboard overlays the page rather than resizing it (`interactive-widget=overlays-content`).
+- **Touch** (`web/shell/touch.ts`, basic touch of PLAN section 1), outside a mission and on a device whose main pointer is a mouse. Gestures become the mouse input the game already takes: a tap is a left click; a press held 500 ms is a right click; one finger dragged is a left-button drag; two fingers dragged are a middle-button drag at their midpoint, which is the game's own drag-scroll; pinching sends a wheel step for each 15% change in finger distance, restarting the drag-scroll around it, as the drag keeps the map under its starting point at the zoom it began with. A third finger is ignored. A finger lifted within 8 pixels of a screen edge leaves the pointer 8 pixels inside, as the game scrolls while the pointer rests at an edge. Touches do not move the focus, so the on-screen keyboard stays up while the player taps the game. The first touch shows two buttons: the keyboard, a hidden text field whose characters reach the game as `kmr_char` and whose Backspace and Enter as keys; and full screen. The keyboard overlays the page rather than resizing it (`interactive-widget=overlays-content`).
+- **Fingers in a mission** (P6.16; `src/web/KM_WebFingers.pas`, `src/web/KM_InterfaceGamePlay.fingers.web.inc`). While it is on trial this holds only at `/touch/` and with `?touch` in the address. On a device whose main pointer is a finger (`pointer: coarse`), the page asks for a screen for fingers (`kmr_fingers`), and in a mission every touch goes to the game as it is (`kmr_finger`: down, move, up, or taken away by the browser) with the time it happened at, so a slow picture does not turn a tap into something else. A mouse or keyboard on the same device goes the way it always does, and what it does is unchanged. Menus, results and the map editor keep the touch of the point above.
+
+  Four rules:
+  1. One finger that moves on the map moves the map, unless it holds something.
+  2. Two fingers always move and zoom the map and do nothing else. What the first one had begun is called off; a stroke shorter than 300 ms is undone.
+  3. What builds or takes away waits for the button with the tick.
+  4. What commands soldiers happens at once.
+
+  | With a finger | What happens |
+  |---|---|
+  | A house is chosen in the panel | Its plan stands in the middle of the free map. Tapping or pulling moves it; while it is pulled it stands 46 pixels above the finger, and taken from there it does not jump. At the edge the map moves along. When the map moves the plan stays in view. The tick is grey where the game does not allow the house. It builds one house and puts the tool down, as a click without Shift does |
+  | Road, field, vineyard | Strokes draw a draft in the game's own marks. A stroke that begins on a drawn piece takes pieces back, one that begins on a planned piece marks it to be taken back. The tick lays what the game allows at that moment, one piece with each picture. The tool stays on until it is dropped with nothing drawn, or its button is pressed again |
+  | Taking plans back | The same: mark, then the tick. A house asks in its own page, as always |
+  | A tap on the map | What lies under it, or the nearest within 24 pixels: soldiers before citizens before houses. With soldiers chosen, a tap on an enemy attacks and a tap elsewhere sends them |
+  | Held for 350 ms, then pulled, with soldiers chosen | The direction they will face, in the game's rose, three times as large. A second finger calls it off |
+  | Held with a barracks or town hall chosen | The flag of its gathering place, above the finger |
+  | A control of the panel | The left button; held for 500 ms the right one, where the control has a meaning for it |
+
+  An order by a tap waits 250 ms and three pictures: a second tap at the same place or a second finger within that time makes it none. After something was chosen or confirmed, a second tap at the same place does nothing for 400 ms. A plan or a draft belongs to its tool: another tool, another page or something chosen on the map ends it, nothing of it is built and it does not come back. A message leaves it as it is; in a pause it stays and the tick is grey.
+
+  **Layout.** In a mission the page gives the game the window's own size in CSS pixels, at least 576 high beside the side panel, and draws up to 2.4 million pixels (a whole number for each of the game's). Below 560 wide or 480 high the panel does not stay: a strip of the game's boards below the map, or beside it on a screen on its side, holds the four pages, pause and speed, and the panel comes over the map when it is needed. The buttons the game lacked are its own stone buttons; the tick and the signs for pause and going on are drawn like the signs of the side panel (`src/web/KM_WebControls.pas`).
 - **Trace.** With `?trace` in the address, the page logs every event it sends the game to the console.
 - **Browser shortcuts** (T7b). Default handling is prevented for every key while the canvas has focus, except for `isBrowserKey` in `web/shell/keys.ts`: F11, F12, Ctrl+R or Cmd+R, and Ctrl+F5. F5 alone goes to the game, which uses it. The keys that browsers never hand to a page in a normal window are Ctrl+N, T, W and Tab. The game binds none of them, but Ctrl+W closes the window, after the question about the running game.
 - **Escape in full screen.** Browsers leave full screen on Escape and do not pass the key on. In Chromium, on a secure address, the page therefore locks it (`navigator.keyboard.lock(['Escape'])`) while in full screen: a press goes to the game, and holding it leaves full screen. Firefox has no keyboard lock, so there Escape leaves full screen and a second press reaches the game.
@@ -739,7 +764,7 @@ As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts
 - **What is saved lies in the browser,** which may delete it when space runs short, or with the browsing data. Saving to a file is the way to be sure.
 - **The first time a kind of unit speaks,** the game waits for the sound to arrive.
 - **If the browser takes the graphics away,** after a driver's fault for example, the game ends and has to be loaded again from its last save.
-- **On a phone** the controls are the desktop's, made smaller.
+- **On a phone** the menu, the results and the map editor are the desktop's, made smaller. A mission has controls of its own (10, P6.16).
 
 **Not known**
 
