@@ -3,7 +3,7 @@
 // been here before.
 //
 // Usage: firstlang.mjs [chromium|firefox]
-import { LAUNCH, OUT, engines, serve, sleep } from './lib.mjs';
+import { LAUNCH, OUT, engines, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium'] = process.argv.slice(2);
 let failures = 0;
@@ -53,7 +53,7 @@ const ENGLISH = 87 + 6 * 20;
 for (const [languages, wanted] of [['de-DE,de,en', 'ger'], ['zh-TW,zh,en', 'chn'], ['pt-PT,pt,en', 'ptb'], ['da,en', 'eng'], ['el', 'eng']]) {
   const b = await open(languages, wanted + languages.length);
   const ms = await b.visit(`first-${languages.split(',')[0]}`);
-  const got = await b.locale();
+  const got = await until(b.locale, 10000); // kept once the menu has been there for a moment
   check(got === wanted, `a first visit with ${b.says} speaks ${got} (menu after ${ms} ms)`);
   if (wanted === 'ger') {
     await b.visit('', choose(ENGLISH));

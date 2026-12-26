@@ -51,7 +51,7 @@ for (const name of process.argv.length > 2 ? process.argv.slice(2) : ['chromium'
   server.stop();
   await context.setOffline(true);
   await click(200, 184, 2000);
-  await check('without a connection the page says so', /could be downloaded \(The Horror/.test(await textOf('notices')) && !has('[game crashed]'));
+  await check('without a connection the page says so', /The Horror of the Feudal Vanity could not be downloaded/.test(await textOf('notices')) && !has('[game crashed]'));
   await click(270, 694);
   await click(512, 354, 5000); // the tutorial
   await check('a mission leads to the error page', has('could not fetch units') || has('could not read /kmr/data/Sprites'), (await textOf('notices')).slice(0, 60));
