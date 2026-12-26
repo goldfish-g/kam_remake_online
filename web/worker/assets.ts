@@ -93,6 +93,8 @@ export interface LoadOptions {
   /** For the packs that come after the start; without it, and with `all`, none does. */
   host?: LaterHost;
   all?: boolean;
+  /** Of these, the first visit needs those whose name begins with it before the start. */
+  first?: string;
 }
 
 // A pack made of files that are in packs from before; undefined if one is in none
@@ -130,7 +132,9 @@ export async function loadAssets(fs: MemFS, prefix: string, site: URL, cache: As
   const manifest = own?.manifest ?? await readManifest(site, get);
   const cached = new Set(await cache.keys());
   const later = new LaterPacks(site, cache, options.host ?? { now: () => undefined });
-  const waits = (p: ManifestPack) => !!p.later && !!options.host && !options.all;
+  // On a first visit the game needs these at once
+  const first = (p: ManifestPack) => cached.size === 0 && options.first !== undefined && p.id.startsWith(options.first);
+  const waits = (p: ManifestPack) => !!p.later && !!options.host && !options.all && !first(p);
   const result: LoadResult = { files: 0, lazy: 0, lazyCached: 0, fetchedBytes: 0, cachedBytes: 0, madeBytes: 0, removed: 0, manifest, later };
 
   // A pack the cache takes is read from there; one it does not take stays in memory for this visit,

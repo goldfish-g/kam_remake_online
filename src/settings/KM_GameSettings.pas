@@ -302,6 +302,17 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// Before the player has settings of their own: the browser's language (web/worker/language.ts)
+function FirstLocale: UnicodeString;
+begin
+  Result := UnicodeString(GetEnvironmentVariable('KMR_LOCALE'));
+  if Result = '' then
+    Result := UnicodeString(DEFAULT_LOCALE);
+end;
+{$ENDIF}
+
+
 { TKMGameSettings }
 constructor TKMGameSettings.Create;
 begin
@@ -425,7 +436,8 @@ begin
 
   // GameCommon
   nGameCommon := nGameSettings.AddOrFindChild('GameCommon');
-    fLocale := AnsiString(nGameCommon.Attributes['Locale'].AsString(UnicodeString(DEFAULT_LOCALE)));
+    fLocale := AnsiString(nGameCommon.Attributes['Locale'].AsString(
+      {$IFDEF KMR_BROWSER}FirstLocale{$ELSE}UnicodeString(DEFAULT_LOCALE){$ENDIF}));
     // UI
     nUI := nGameCommon.AddOrFindChild('UI');
       fDefaultZoom    := nUI.Attributes['DefaultZoom'].AsFloat(1);

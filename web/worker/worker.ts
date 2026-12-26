@@ -19,6 +19,7 @@ import { beside } from './download.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
 import type { LaterPacks } from './later.ts';
 import type { ManifestPack } from '../tools/pack.ts';
+import { firstLanguage, needsAllLetters } from './language.ts';
 import { keptForOwn, ownFiles } from './own.ts';
 import type { AssetCache } from './assets.ts';
 import type { Chosen, OwnFiles, OwnHost } from './own.ts';
@@ -672,10 +673,12 @@ async function start(m: StartMessage): Promise<void> {
     return data;
   };
   const t0 = performance.now();
+  const language = firstLanguage(navigator.languages);
   const assets = await loadAssets(fs, '/kmr', SITE, cache, {
     status: (text) => post('status', { text }), own: mine?.own, keep: mine?.keep ?? await keptForOwn(cache),
     // The speed test has everything here before it measures
     all: m.stats?.bench,
+    first: needsAllLetters(language) ? 'fonts-rest/' : undefined,
     host: {
       now: syncGet, report, fetch: get,
       progress: (here, of) => {
@@ -713,8 +716,9 @@ async function start(m: StartMessage): Promise<void> {
   const wasi = new Wasi({
     fs,
     args: ['/kmr/kmr.wasm'],
-    // TZ: the player's time zone, as the runtime reads it (tz.ts)
-    env: { HOME: '/kmr', TZ: posixTZ() },
+    // TZ: the player's time zone, as the runtime reads it (tz.ts). KMR_LOCALE: the language while there
+    // are no settings yet (KM_GameSettings)
+    env: { HOME: '/kmr', TZ: posixTZ(), KMR_LOCALE: language },
     stdout: (line) => console.log(`[out] ${line}`),
     stderr: (line) => console.warn(`[err] ${line}`),
   });
