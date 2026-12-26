@@ -13,6 +13,11 @@
 // three ahead, a processor kept busy for a moment before each step, both together, and, to compare,
 // kept busy all the time.
 //
+// ?bench=points takes a minute too: how long the picture stands still when the game makes a point its
+// replay can go back to, as every fifteen minutes, with the automatic save that follows it: beside the
+// game, as it does, and in its own step, as it did until 2026-12-26 (WORK.md P6.4). It has eight such
+// points before, as a game of two hours.
+//
 // ?bench=auto starts without the button, quick measures for a shorter time, dry leaves the draw
 // calls out (the game's own work, without a graphics card), slow makes every step take 28 ms as on the
 // phone, hold only loads the game and leaves it running (item a, a hidden page); several are joined by
@@ -40,10 +45,14 @@ const FULL_HD = { width: 1920, height: 1080 };
 const TOWN = '125 91';
 // What ?bench=short and ?bench=ways measure: pictures ahead (undefined: as the game needs them),
 // milliseconds of waking before a step
-interface Try { name: string; text: string; seconds: number; ahead?: number; wake?: number; busy?: boolean }
+interface Try { name: string; text: string; seconds: number; ahead?: number; wake?: number; busy?: boolean; point?: string }
 const SHORT: Try[] = [
   { name: 'town', text: 'As you play it', seconds: 25 },
   { name: 'town-plain', text: 'Without drawing ahead', seconds: 20, ahead: 0 },
+];
+const POINTS: Try[] = [
+  { name: 'points', text: 'As you play it', seconds: 16, point: 'point autosave' },
+  { name: 'points-before', text: 'As it was', seconds: 16, point: 'point atonce autosave' },
 ];
 const WAYS: Try[] = [
   { name: 'town-plain', text: 'Without drawing ahead', seconds: 18, ahead: 0 },
@@ -122,10 +131,10 @@ export async function runBench(host: BenchHost): Promise<void> {
     host.send({ kind: 'keyUp', vk: key, shift: 0 });
   };
 
-  const tries = options.has('short') ? SHORT : options.has('ways') ? WAYS : undefined;
+  const tries = options.has('short') ? SHORT : options.has('points') ? POINTS : options.has('ways') ? WAYS : undefined;
   if (!options.has('auto')) {
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
-    say(`Keep this page in front for ${tries === SHORT ? 'a minute' : tries ? 'three minutes' : 'two minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
+    say(`Keep this page in front for ${tries === SHORT || tries === POINTS ? 'a minute' : tries ? 'three minutes' : 'two minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
     const button = document.createElement('button');
     button.textContent = 'Start';
     body.append(button);
@@ -146,12 +155,17 @@ export async function runBench(host: BenchHost): Promise<void> {
     const loadMs = await scene('load "Speed test"');
     host.size(FULL_HD);
     await scene(`reveal; view ${TOWN}; zoom 1`);
+    if (tries === POINTS) await scene('points 8 atonce'); // so that none is still being compressed
     for (const [i, t] of tries.entries()) {
       worker.postMessage({ type: 'ahead', spare: t.ahead });
       worker.postMessage({ type: 'wake', ms: t.wake ?? 0 });
       worker.postMessage({ type: 'busy', on: !!t.busy });
       if (t.ahead === undefined) await wait(4000); // the game finds out by itself
-      await measure(t.name, `${i + 1} of ${tries.length}`, () => wait(t.seconds * 1000 * pace));
+      await measure(t.name, `${i + 1} of ${tries.length}`, async () => {
+        const end = performance.now() + t.seconds * 1000 * pace;
+        for (; t.point && performance.now() < end - 3000; await wait(4000)) await scene(t.point);
+        await wait(end - performance.now());
+      });
     }
     return loadMs;
   };
@@ -198,7 +212,7 @@ export async function runBench(host: BenchHost): Promise<void> {
     const list = document.createElement('ul');
     for (const r of results) {
       const li = document.createElement('li');
-      li.textContent = `${named[r.name]}: ${Math.round(r.fps)} frames a second`;
+      li.textContent = `${named[r.name]}: ${tries === POINTS ? `longest stop ${Math.round(Math.max(...r.longest.map((l) => l.intervalMs)))} ms` : `${Math.round(r.fps)} frames a second`}`;
       list.append(li);
     }
     body.append(list);
