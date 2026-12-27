@@ -3,7 +3,7 @@
 // been here before.
 //
 // Usage: firstlang.mjs [chromium|firefox]
-import { LAUNCH, OUT, below, engines, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, pastFilms, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium'] = process.argv.slice(2);
 let failures = 0;
@@ -27,6 +27,7 @@ async function open(languages, profile) {
     await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
     const ms = Date.now() - from;
     await sleep(1500);
+    await pastFilms(page);
     if (shot) await page.screenshot({ path: `${OUT}/${name}-${shot}.png` });
     await during(page);
     await page.close();

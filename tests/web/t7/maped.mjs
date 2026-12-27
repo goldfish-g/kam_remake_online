@@ -4,7 +4,7 @@
 //
 //   tools/web.sh t7 maped <out> [chromium|firefox]
 import { readFile } from 'node:fs/promises';
-import { LAUNCH, OUT, below, engines, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, pastFilms, serve, sleep, until } from './lib.mjs';
 import { readZip } from '/w/site/worker/zip.js';
 
 const [name = 'chromium'] = process.argv.slice(2);
@@ -26,6 +26,7 @@ async function visit() {
   await page.goto(SITE);
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
   await sleep(1000);
+  await pastFilms(page);
 }
 const click = async (x, y, ms = 700) => { await page.mouse.click(x, y); await sleep(ms); };
 const shot = (n) => page.screenshot({ path: `${OUT}/${name}-${n}.png` });

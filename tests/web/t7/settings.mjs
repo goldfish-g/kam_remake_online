@@ -5,7 +5,7 @@
 //
 // With "languages" it goes through all of them and leaves a picture of each; otherwise it changes
 // options and keys, in the menu and in a mission, closes the page and looks again.
-import { LAUNCH, OUT, allHere, below, engines, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, allHere, below, engines, pastFilms, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', what = 'settings'] = process.argv.slice(2);
 const SITE = 'http://127.0.0.1:8080/?trace';
@@ -25,6 +25,7 @@ async function visit() {
   await page.goto(SITE);
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
   await sleep(1000);
+  await pastFilms(page);
 }
 const click = async (x, y, ms = 600) => { await page.mouse.click(x, y); await sleep(ms); };
 const shot = (file) => page.screenshot({ path: `${OUT}/${file}.png` });
@@ -77,7 +78,7 @@ if (what === 'languages') {
   await shot('lang-next-visit');
 } else {
   await visit();
-  const before = said(await kept());
+  const before = said(await until(kept, 15000, 250)); // written soon after the first start
   await click(...OPTIONS);
   // Sound, scrolling and two boxes; and off without going back to the menu
   await click(600, 109, 100); await click(560, 159, 100); await click(600, 302, 100);
@@ -87,7 +88,7 @@ if (what === 'languages') {
   await page.close();
   const after = said(await kept());
   console.log(JSON.stringify({ before, after }));
-  const changed = Object.keys(after).filter((k) => after[k] !== before[k]);
+  const changed = Object.keys(after).filter((k) => before[k] !== undefined && after[k] !== before[k]);
   check(['SFX.Volume', 'Music.Volume', 'Speed.ScrollSpeed'].every((k) => changed.includes(k)), `closing the page with the options open keeps them (${changed.join(', ')})`);
 
   await visit();
