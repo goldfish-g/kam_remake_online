@@ -511,7 +511,7 @@ As built. P5.6 made five packs of these groups, and the menu waited for all of t
     | Chrome on Android | from version 132 | yes |
     | Firefox on Android | from version 142 | yes |
     | Samsung Internet | from version 29 | yes |
-    | Safari on iPhone and iPad | from version 18.4, on paper | on paper; the game itself has not been tried there (P8.1) |
+    | Safari on iPhone and iPad | from version 18.4, on paper | on paper; the game itself starts in Safari's engine here, on an iPhone it has not been tried (T8.md, finding 9) |
 
     The versions are from the browsers' documentation. Tried here, with touch and a phone's screen sizes, was the .zip file in Chromium and Firefox on the build host; no real phone yet. **Proposal for a phone player:** on the PC, make one .zip file of the installed folder, copy it to the phone and choose it on the page, once. The page offers that first on a touch screen and says so. The phone needs about 1.5 GB free while importing, and may delete the .zip file afterwards.
 
@@ -662,6 +662,7 @@ After the first round between two players (2026-12-27) the owner's laptop had cr
   - `suspend` and then `resume` tries it anew each time. The page does so every second, and the music goes on where it stopped, about a second after the system is back.
   - It has to be the same context. One that is made after such an outage says that it runs, and nobody hears it, in a page loaded again as well, although films play. Only another start of the browser is likely to help there, so the page never makes a second context while it plays.
   - It begins only with that event. Tried in the real game with everything written down that the page asks of its context: before the first press, behind another tab, during a film and on a computer without sound it asks for nothing. Firefox 159 recovers by itself, and WebKit on Linux says nothing and stays silent.
+  - Safari on an iPhone calls a context "interrupted" after a call or behind the lock. The next press resumes that as it does a suspended one. From its bug lists, not tried on a device.
   - A film whose sound goes through the context (8.3) plays on meanwhile. One with a stream of its own is over in Chrome when the system goes, and the game goes on; in Firefox it plays on in silence.
 - **What the page can do** besides that is to need nobody: twenty seconds of music are with the browser, effects that come more than half a second late are left out instead of all at once, and every break fades. Against a sound server that stands still a page can do nothing.
 - **The game counts for itself** (`web/shell/soundlog.ts`, `web/worker/pace.ts`), in games with others and in missions longer than five minutes, at a server that keeps reports (`GET report` answers 204). For every ten seconds: how long the sound's clock stood still, the browser's gaps, how late the page's thread was, what came late or was left out, holes and jumps in the mix, the game's frames and steps, and how busy the processors were by the browser's word. Beside that, notes with the time: a hidden window, a new track, a long task. It is sent every minute, and nothing of it is shown.
@@ -701,6 +702,7 @@ The game asks for what has arrived, from `UpdateStateIdle`, in the order it came
 - Limits for each player's address: connections at once, and bytes per second.
 - The page contacts nothing but these paths of its own site, whatever address the game asks for.
 - While there is a connection to a server the page holds a lock (`navigator.locks`), so that Chrome does not freeze its tab to save power and leave the others waiting (T8.md, finding 2).
+- A connection on which nothing has come for 15 seconds is given up, and the game makes another (`silence` in `web/worker/net.ts`). The game's server says something every second. An iPhone may have a connection after its lock that says it is open and is dead. Only time in which the game was asking counts, one second at most for each time, so a page that was stopped or was loading does not lose a good connection.
 
 ### 9.3 Master server
 
@@ -768,6 +770,8 @@ Captured on the page's main thread and forwarded to the worker in order.
 - **Trace.** With `?trace` in the address, the page logs every event it sends the game to the console.
 - **Browser shortcuts** (T7b). Default handling is prevented for every key while the canvas has focus, except for `isBrowserKey` in `web/shell/keys.ts`: F11, F12, Ctrl+R or Cmd+R, and Ctrl+F5. F5 alone goes to the game, which uses it. The keys that browsers never hand to a page in a normal window are Ctrl+N, T, W and Tab. The game binds none of them, but Ctrl+W closes the window, after the question about the running game.
 - **A phone's screen stays on** (`web/shell/screen.ts`) while a mission or a replay is open and as long as the game is connected to others, a room included. It comes back when the player returns from another app. In the menu, in the results and when the game has stood still for three minutes the phone's own setting counts. Browsers have this (`navigator.wakeLock`) at a secure address only: at any other the phone goes to sleep as before.
+- **Safari on an iPhone or iPad** (T8.md, finding 9). A finger that comes in from the side goes back to the page before, so the game keeps touches that begin within 30 pixels of the sides. The hidden text field for the keyboard is at the top there, as Safari moves the page up until the field can be seen. An iPhone has no full screen for a page, and so no button for it.
+- **A browser that is too old** is told so in place of "Starting": one without `transferControlToOffscreen` or without the exceptions of WebAssembly that the program is built with (`tooOld` in `web/shell/index.html`; the versions are in PLAN.md, D5). On an iPhone the version needed is named, since there it is the system's.
 - **Escape in full screen.** Browsers leave full screen on Escape and do not pass the key on. In Chromium, on a secure address, the page therefore locks it (`navigator.keyboard.lock(['Escape'])`) while in full screen: a press goes to the game, and holding it leaves full screen. Firefox has no keyboard lock and Vivaldi 8.3 refuses it, so there Escape leaves full screen and a second press reaches the game.
 
 ---
@@ -826,5 +830,5 @@ As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts
 
 **Not known**
 
-- **Safari,** on a Mac or an iPhone: never tried, as the test's own version of it cannot start the game.
+- **Safari,** on a Mac or an iPhone: never tried on a device. Its engine plays the game here in a stand-in, alone and with others (T8.md, finding 9).
 - **Edge and Firefox on the owner's Windows PC** with the speed test. Firefox passes the checks on the build host.
