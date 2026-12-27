@@ -24,7 +24,7 @@ import { firstLanguage, needsAllLetters } from './language.ts';
 import { keptForOwn, ownFiles } from './own.ts';
 import type { AssetCache } from './assets.ts';
 import type { Chosen, OwnFiles, OwnHost } from './own.ts';
-import { examine, exportAll, exportOne, folderNumber, store } from './transfer.ts';
+import { examine, exportAll, exportOne, folderNumber, isOwn, remove, store } from './transfer.ts';
 import type { Choice, Item, Offered } from './transfer.ts';
 
 interface GameExports {
@@ -219,6 +219,20 @@ async function examineFiles(id: number, chosen: { path: string; file: Blob }[]):
   }
 }
 
+/** Stores what came in or went out. Graphics are taken up when the game starts, so then it starts again. */
+function kept(graphics: boolean): void {
+  const stored = persister?.flush();
+  if (graphics) void stored?.then(() => { if (![...files!.changes.keys()].some((k) => k.startsWith('/kmr/modding graphics/'))) post('again'); });
+}
+
+function removeOwn(path: string): void {
+  const folder = remove(files!, path);
+  if (!folder) return;
+  console.log(`[files] removed: ${path}`);
+  if (running && game) withText('', (ptr, len) => game!.kmr_files_imported(folderNumber(folder), ptr, len));
+  kept(folder === 'Modding graphics');
+}
+
 function storeFiles(id: number, choices: Choice[]): void {
   if (offered?.id !== id) return;
   const { items } = offered;
@@ -235,7 +249,7 @@ function storeFiles(id: number, choices: Choice[]): void {
     }
   });
   console.log(`[files] opened: ${results.flatMap(({ name }, i) => (name === undefined ? [] : [`${items[i].folder}/${name}`])).join(', ') || 'nothing'}`);
-  if (last.size > 0) persister?.flush();
+  if (last.size > 0) kept(last.has(folderNumber('Modding graphics')));
   // The lists show what came in. The single player's folders last: theirs is the choice that stays
   let shown = false;
   if (running && game)
@@ -357,6 +371,9 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       void sendDownload(() => (path ? exportOne(files!, path) : exportAll(files!, own)));
     },
     sys_request_import: () => post('openFiles'),
+    // Something in the game's folders that the player brought in: whether it is, and to take it out again
+    sys_is_own: (ptr: number, len: number) => (isOwn(files!, text(ptr, len)) ? 1 : 0),
+    sys_request_remove: (ptr: number, len: number) => post('askRemove', { path: text(ptr, len) }),
     // The films, above the game's picture (web/shell/film.ts). The page fetches what the browser lacks
     sys_film_play: (number: number, ptr: number, len: number, volume: number, stretch: number) => {
       const node = files!.resolve(files!.root, text(ptr, len));
@@ -910,6 +927,9 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'importStore':
         storeFiles(m.id, m.choices);
+        break;
+      case 'remove':
+        removeOwn(m.path);
         break;
       case 'musicEnded':
         if (running && game) game.kmr_music_ended(m.stream);

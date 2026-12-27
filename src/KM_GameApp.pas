@@ -573,7 +573,8 @@ end;
 
 
 {$IFDEF KMR_BROWSER}
-// The player brought in a save, a map or the progress in a campaign (kmr_files_imported)
+// The player brought in a save, a map, the progress in a campaign or something of their own; or, with no name,
+// took something of their own out (kmr_files_imported)
 function TKMGameApp.FilesImported(aFolder: Integer; const aName: UnicodeString): Boolean;
 var
   I: Integer;
@@ -596,6 +597,9 @@ begin
     if gGame = nil then
       fMainMenuInterface.RefreshCampaigns;
   end;
+
+  if aFolder = KMR_FOLDER_MUSIC then
+    gMusic.Rescan;
 
   Result := fMainMenuInterface.FilesImported(aFolder, aName, gGame = nil);
 end;

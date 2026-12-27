@@ -7,6 +7,7 @@ uses
   KromOGLUtils,
   KM_MainSettings,
   KM_Pics, KM_Resolutions, KM_ResKeyFuncs, KM_GUICommonKeys,
+  {$IFDEF KMR_BROWSER} KM_WebFiles, {$ENDIF}
   KM_InterfaceDefaults, KM_InterfaceTypes, KM_CommonTypes;
 
 
@@ -107,6 +108,7 @@ type
         DropBox_RefreshRate: TKMDropList;
         Button_ResApply: TKMButton;
       Button_OptionsBack: TKMButton;
+      {$IFDEF KMR_BROWSER}Own_Files: TKMOwnFiles;{$ENDIF}
   public
     OnToggleLocale: TKMToggleLocaleEvent;
     OnOptionsChange: TKMEvent;
@@ -186,6 +188,10 @@ begin
                     CreateRes(topBlock, leftBlock);
                     CreateGraphics(topBlock, leftBlock);
                     CreateVideos(topBlock, leftBlock);
+                    {$IFDEF KMR_BROWSER}
+                    Own_Files := TKMOwnFiles.Create(Panel_Options, leftBlock, topBlock, 280, bottomLine - topBlock - BLOCK_SPAN);
+                    Own_Files.Anchors := [anLeft];
+                    {$ENDIF}
 
                     //--- Column 2 --------------------------------------------------------------
                     topBlock := 0;
@@ -609,6 +615,10 @@ begin
   CheckBox_VideoStretch.Enabled  := gGameSettings.Video.Enabled;
   CheckBox_VideoStartup.Checked  := gGameSettings.Video.PlayOnStartup;
   CheckBox_VideoStartup.Enabled  := gGameSettings.Video.Enabled;
+  {$IFDEF KMR_BROWSER}
+  if Own_Files <> nil then
+    Own_Files.Refresh;
+  {$ENDIF}
 
   // Only in Menu
   if IsMenu then

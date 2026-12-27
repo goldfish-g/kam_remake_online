@@ -4,7 +4,7 @@
 // list, selected. There are words only when something would be replaced, or went wrong. The worker
 // reads, checks and stores (web/worker/transfer.ts); names in the files are a stranger's, so they are
 // only ever shown as text.
-import type { Choice, Folder, Item, Refused } from '../worker/transfer.ts';
+import type { Choice, Folder, Item, Kind, Refused } from '../worker/transfer.ts';
 import { element, question } from './box.ts';
 
 export type PlanItem = Omit<Item, 'files'>;
@@ -44,15 +44,18 @@ export function furtherOn(items: PlanItem[]): string {
 
 /** Why something is not in the game, in one sentence; nothing if all is well. */
 export function wentWrong(refused: Refused[], taken: number): string | undefined {
-  if (refused.length === 0) return taken > 0 ? undefined : 'There is no saved game or map in it.';
+  if (refused.length === 0) return taken > 0 ? undefined : 'There is nothing for the game in it.';
   const [{ name, why }] = refused;
   return `"${name}"${refused.length > 1 ? ` and ${refused.length - 1} more` : ''} could not be opened: ${why}.`;
 }
 
 /** Where it is, when the list on the screen does not show it. */
 export function whereItIs(items: { folder: Folder; name: string }[]): string {
-  const list = { Saves: 'Load Game', SavesMP: 'Replay Viewer', SavesCMP: 'Campaigns', Maps: 'Play Single Map', MapsMP: 'Map Editor', MapsDL: 'Map Editor' }[items[0].folder];
-  return items.length === 1 ? `"${items[0].name}" is under "${list}" now.` : `${items.length} saved games and maps are in the game now.`;
+  const list = {
+    Saves: 'Load Game', SavesMP: 'Replay Viewer', SavesCMP: 'Campaigns', Maps: 'Play Single Map', MapsMP: 'Map Editor', MapsDL: 'Map Editor',
+    Campaigns: 'Campaigns', Music: 'Options', 'Modding graphics': 'Options',
+  }[items[0].folder];
+  return items.length === 1 ? `"${items[0].name}" is under "${list}" now.` : `${items.length} things are in the game now.`;
 }
 
 export class Files {
@@ -117,17 +120,16 @@ export class Files {
     // What nothing stands in the way of comes in. A map with the name of one of the game's own comes
     // in beside it, as those are never replaced; and the player is asked about the rest
     const choices = m.items.map((i): Choice => (i.state === 'game' ? 'both' : i.state === 'exists' ? 'skip' : 'bring'));
-    const ask = async (progress: boolean): Promise<void> => {
-      const items = m.items.filter((i) => i.state === 'exists' && (i.kind === 'progress') === progress);
+    const ask = async (kinds: Kind[], words: (items: PlanItem[]) => string, keep: [string, Choice]): Promise<void> => {
+      const items = m.items.filter((i) => i.state === 'exists' && kinds.includes(i.kind));
       if (items.length === 0) return;
       this.host.opening();
-      const choice = progress
-        ? await question<Choice>(furtherOn(items), [['Keep mine', 'skip'], ['Replace', 'replace']], 'skip')
-        : await question<Choice>(alreadyHere(items), [['Keep both', 'both'], ['Replace', 'replace']], 'skip');
+      const choice = await question<Choice>(words(items), [keep, ['Replace', 'replace']], 'skip');
       m.items.forEach((item, i) => { if (items.includes(item)) choices[i] = choice; });
     };
-    await ask(false);
-    await ask(true);
+    await ask(['save', 'map', 'music'], alreadyHere, ['Keep both', 'both']);
+    await ask(['campaign', 'graphics'], alreadyHere, ['Keep mine', 'skip']); // there can be only one of these
+    await ask(['progress'], furtherOn, ['Keep mine', 'skip']);
     if (m.id !== this.id) return;
     this.plan_ = m;
     if (choices.some((c) => c !== 'skip')) this.host.post({ type: 'importStore', id: m.id, choices });
@@ -146,6 +148,13 @@ export class Files {
   }
 
   // --- out ---
+  /** Takes something of the player's own out of the game, which may be the only copy there is. */
+  async remove(path: string): Promise<void> {
+    this.host.opening();
+    if (await question(`Remove "${path.split('/').filter((p) => p !== '').pop()}"?`, [['Remove', true], ['Cancel', false]], false))
+      this.host.post({ type: 'remove', path });
+  }
+
   /** Hands a file to the browser, which saves it as it saves any other. */
   download(m: { name: string; blob: Blob }): void {
     this.busy();

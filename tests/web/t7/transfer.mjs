@@ -11,10 +11,12 @@
 //   refuse  the desktop game's save (WITH=<dir>/native) loads; another version's (WITH/official) and
 //           damaged or hostile files are refused; nothing is replaced unasked; it survives a reload
 //   progress  how far a campaign is, out of one browser and into another (a site with the campaigns)
+//   campaign  a campaign of the player's own: in, played, kept, asked about, and out again
+//   media     a track of their own, which the game plays, and graphics in the place of the game's
 //   update  saves kept with an older build of the site (WITH/site-before) are there with this one
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { LAUNCH, OUT, engines, load, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, engines, load, png, pastFilms, serve, sleep, until } from './lib.mjs';
 import { readZip, writeZip } from '/w/site/worker/zip.js';
 
 const [name = 'chromium', ...parts] = process.argv.slice(2);
@@ -54,6 +56,7 @@ async function visit({ browser, context, url = PLAIN, viewport = [1024, 768], to
       // The page may load itself again (leave.mjs)
       if (!await until(() => missing || page.evaluate(() => !document.getElementById('status')).catch(() => false), 90000) || missing) throw new Error(`the game did not start: ${missing ?? ""} ${log.slice(-5).join(' | ')}`);
       await sleep(700);
+      await pastFilms(page);
     },
     /** A place of the game's menu, by its position on a screen of 1024 x 768. */
     async menu(x, y, ms = 900) {
@@ -119,6 +122,15 @@ const toLoadList = async (v) => { await v.menu(512, 354); await v.menu(512, 563,
 const names = (entries) => entries.map((e) => e.path).sort().join(', ');
 const upload = (path, data) => ({ name: path.split('/').pop(), mimeType: 'application/octet-stream', buffer: Buffer.from(data) });
 const folderFiles = async (dir) => Promise.all((await readdir(dir)).map(async (f) => upload(f, await readFile(join(dir, f)))));
+
+/** The colour at a place of the page. */
+const pixel = async (v, x, y) => v.page.evaluate(async (url) => {
+  const picture = await createImageBitmap(await (await fetch(url)).blob());
+  const c = new OffscreenCanvas(1, 1).getContext('2d');
+  c.drawImage(picture, 0, 0);
+  return [...c.getImageData(0, 0, 1, 1).data];
+}, `data:image/png;base64,${(await v.page.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString('base64')}`);
+
 
 const PARTS = {
   async move(browser) {
@@ -275,7 +287,7 @@ const PARTS = {
     const bad = [
       ['a damaged save', cut, /"Long mission" could not be opened: .*damaged/],
       ['a zip that points out of the folders', [upload('evil.zip', await zip([['../../data/defines/unit.dat', native[0].buffer], ['Saves/x/x.sav', native[0].buffer]]))], /write outside/],
-      ['a web page', [upload('page.html', Buffer.from('<script>document.title="hacked"</script>'))], /no saved game or map in it/],
+      ['a web page', [upload('page.html', Buffer.from('<script>document.title="hacked"</script>'))], /nothing for the game in it/],
       ['a zip that is none', [upload('broken.zip', Buffer.from('PK\x03\x04 not a zip at all'))], /"broken\.zip" could not be opened: /],
       ['markup in a name', native.map((n) => ({ ...n, name: n.name.replace('Long mission', '<img src=x onerror=alert(1)>') })), /characters a file cannot have/],
     ];
@@ -349,6 +361,147 @@ const PARTS = {
     await b.shot('campaigns-after');
     check('without a crash', !b.log.some((l) => /game crashed|PAGE ERROR/.test(l)));
     await b.context.close();
+  },
+
+  /** A campaign of the player's own comes in, is played, stays, and goes out again. */
+  async campaign(browser) {
+    const CAMPAIGNS = [512, 454], [SAVE, OPEN, REMOVE] = [160, 331, 502].map((x) => [x, 615]);
+    const v = await visit({ browser, tag: 'own-campaign' });
+    await v.open();
+    // Two missions out of one of the game's own maps
+    await v.menu(512, 354);
+    await v.menu(512, 523, 2500);
+    await v.menu(750, 200, 1200);
+    const { entries } = await v.file(() => v.menu(642, 709));
+    const old = entries.find((e) => e.path.endsWith('.map')).path.split('/')[1];
+    const mission = (n) => entries.filter((e) => /\.(dat|map|script)$/.test(e.path) && e.path.split('/')[2].startsWith(`${old}.`))
+      .map((e) => [`OWN0${n}/OWN0${n}.${e.path.split('.').pop()}`, e.data]);
+    const info = [3, 0, 79, 87, 78, 2, ...[1, 2].flatMap((n) => [n * 200, 0, 200, 0, 0, 0])];
+    const texts = Buffer.from('\uFEFF0:My campaign\r\n1:Mission %d\r\n2:Two missions of my own.\r\n');
+    const pack = async (more = []) => Buffer.from(await (await writeZip([['info.cmp', info], ['text.eng.libx', texts], ...mission(1), ...mission(2), ...more]
+      .map(([path, data]) => ({ path: `My campaign/${path}`, data: new Uint8Array(data) })))).arrayBuffer());
+    const mine = await pack();
+    const toCampaigns = async () => { await v.open(); await v.menu(512, 354); await v.menu(...CAMPAIGNS, 1500); };
+    const kept = () => v.kept(/^\/kmr\/campaigns\/my campaign\//);
+    await toCampaigns();
+    await v.shot('before');
+    check('a campaign comes in, without a word', await v.choose(...OPEN, [upload('own.zip', mine)]) === '', await v.text());
+    await sleep(1500);
+    await v.shot('in-the-list');
+    check('it is kept', (await until(async () => { const k = await kept(); return k.length >= 5 && k; }, 10000))?.length >= 5, (await kept()).join(', '));
+    const back = await v.file(() => v.menu(...SAVE));
+    check('it is selected, and goes to a file', /^Campaigns\/My campaign\/OWN01\/OWN01\.dat, .*\/info\.cmp, .*\/text\.eng\.libx$/.test(names(back.entries)), `${back.name}: ${names(back.entries)}`);
+    await v.menu(760, 695, 2500); // Start
+    await v.shot('its-map');
+    await v.menu(893, 732, 500); // Start mission
+    await v.plays('its first mission is played', 'played');
+    await toCampaigns();
+    await v.shot('next-visit');
+    check('at the next visit it is still there', (await kept()).length >= 5);
+    check('the very same again is no trouble', await v.choose(...OPEN, [upload('own.zip', mine)]) === '', await v.text());
+    const other = await pack([['notes.txt', Buffer.from('another')]]);
+    const asked = await v.choose(...OPEN, [upload('own.zip', other)]);
+    check('another one with its letters: it asks', asked === '"My campaign" is already here.', asked);
+    await v.shot('asks');
+    await v.press('Keep mine');
+    check('and leaves mine as it is', !(await kept()).some((k) => k.endsWith('notes.txt')));
+    await v.choose(...OPEN, [upload('own.zip', other)]);
+    await v.press('Replace');
+    check('or replaces it', !!await until(async () => (await kept()).some((k) => k.endsWith('notes.txt')), 5000, 200));
+    // What is no campaign
+    const zip = async (files) => [upload('x.zip', Buffer.from(await (await writeZip(files.map(([path, data]) => ({ path, data: new Uint8Array(data) })))).arrayBuffer()))];
+    for (const [what, files, expected] of [
+      ['one without its missions', [['Bad/info.cmp', info]], /^"Bad" could not be opened: its mission 1 is missing\.$/],
+      ['one with a damaged list', [['Bad/info.cmp', info.slice(0, 9)], ['Bad/OWN01/OWN01.dat', mission(1)[0][1]]], /^"Bad" could not be opened: /],
+    ]) {
+      const told = await v.choose(...OPEN, await zip(files));
+      check(`${what} is refused`, expected.test(told), told);
+      await v.press('OK');
+    }
+    // The game's own cannot be taken out
+    await v.menu(300, 150, 800);
+    await v.menu(...REMOVE, 800);
+    check('the game\'s own campaigns stay', await v.text() === '', await v.text());
+    await v.shot('the-games-own');
+    await v.choose(...OPEN, [upload('own.zip', other)]); // selects it
+    await sleep(1500);
+    await v.menu(...REMOVE, 800);
+    check('it is taken out only when the player says so', await v.text() === 'Remove "My campaign"?' && (await kept()).length > 0, await v.text());
+    await v.press('Cancel');
+    check('or stays', (await kept()).length > 0);
+    await v.menu(...REMOVE, 800);
+    await v.press('Remove');
+    check('it is gone', !!await until(async () => (await kept()).length === 0, 5000, 200), (await kept()).join(', '));
+    await sleep(1500);
+    await v.shot('gone');
+    await toCampaigns();
+    await v.shot('gone-next-visit');
+    check('for good, and without a crash', (await kept()).length === 0 && !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)));
+    await v.context.close();
+  },
+
+  /** A track of the player's own is played by the game, and taken out again; graphics replace the game's. */
+  async media(browser) {
+    const OPTIONS = [512, 474], [FIRST, OPEN, REMOVE] = [[180, 462], [163, 590], [298, 590]];
+    const v = await visit({ browser, tag: 'own-media' });
+    await v.open();
+    await v.menu(...OPTIONS, 1000);
+    await v.shot('before');
+    // Ten seconds of a tone
+    const wav = Buffer.alloc(44 + 160000);
+    wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+    [1, 1].forEach((n, i) => wav.writeUInt16LE(n, 20 + 2 * i)); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(160000, 40);
+    for (let i = 0; i < 80000; i++) wav.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), 44 + 2 * i);
+    check('a track comes in, without a word', await v.choose(...OPEN, [upload('My tone.wav', wav)]) === '', await v.text());
+    await sleep(800);
+    await v.shot('track');
+    check('it is kept', !!await until(async () => (await v.kept(/^\/kmr\/music\/my tone\.wav$/)).length === 1, 5000, 200));
+    const played = () => v.log.some((l) => /^music .*My tone\.wav/.test(l));
+    for (let i = 0; i < 30 && !played(); i++) { await v.page.keyboard.press('MediaTrackPrevious'); await sleep(1500); }
+    check('the game plays it', played(), v.log.filter((l) => /^music .*musicPlay/.test(l)).slice(-2).join(' | '));
+    const noMusic = await v.choose(...OPEN, [upload('Noise.mp3', Buffer.alloc(5000))]);
+    check('what is no music is refused', /^"Noise\.mp3" could not be opened: it is damaged or not music\.$/.test(noMusic), noMusic);
+    await v.press('OK');
+    await v.menu(...FIRST, 600);
+    await v.menu(...REMOVE, 800);
+    check('it asks before it takes it out', await v.text() === 'Remove "My tone.wav"?', await v.text());
+    await v.press('Remove');
+    check('the track is gone', !!await until(async () => (await v.kept(/^\/kmr\/music\//)).length === 0, 5000, 200));
+
+    // Graphics: the game's name in the main menu (picture 4 of list 5) as a red rectangle
+    const red = png(423, 164, Buffer.alloc(423 * 164 * 4, Buffer.from([255, 0, 0, 255])));
+    const zip = async (files) => [upload('Red.zip', Buffer.from(await (await writeZip(files.map(([path, data]) => ({ path, data: new Uint8Array(data) })))).arrayBuffer()))];
+    const colour = async () => { const [r, g, b] = await pixel(v, 512, 200); return `${r} ${g} ${b}`; };
+    await v.open();
+    const own = await colour();
+    await v.menu(...OPTIONS, 1000);
+    const loaded = v.page.waitForEvent('load', { timeout: 20000 });
+    const [chooser] = await Promise.all([v.page.waitForEvent('filechooser', { timeout: 15000 }), v.menu(...OPEN, 0)]);
+    await chooser.setFiles(await zip([['5_4.png', red], ['5_5.png', red.subarray(0, 200)], ['readme.txt', Buffer.from('red')]]));
+    const told = await until(async () => await v.text().catch(() => ''), 6000, 200);
+    check('graphics with a damaged picture are refused', /^"Red" could not be opened: a picture in it is not complete\.$/.test(told || ''), told || '');
+    if (told) await v.press('OK');
+    const [again] = await Promise.all([v.page.waitForEvent('filechooser', { timeout: 15000 }), v.menu(...OPEN, 0)]);
+    await again.setFiles(await zip([['5_4.png', red], ['readme.txt', Buffer.from('red')]]));
+    check('graphics come in, and the game starts again with them', !!await loaded.catch(() => false));
+    await until(() => v.page.evaluate(() => document.getElementById('game') && !document.getElementById('status')).catch(() => false), 60000, 200);
+    await sleep(1500);
+    await v.shot('red');
+    check('they are in the game', await colour() === '255 0 0' && own !== '255 0 0', `${own}, then ${await colour()}`);
+    await v.menu(...OPTIONS, 1000);
+    await v.shot('graphics');
+    await v.menu(...FIRST, 600);
+    await v.menu(...REMOVE, 800);
+    check('it asks before it takes them out', await v.text() === 'Remove "Red"?', await v.text());
+    const once = v.page.waitForEvent('load', { timeout: 20000 });
+    await v.press('Remove');
+    check('and starts again without them', !!await once.catch(() => false));
+    await until(() => v.page.evaluate(() => document.getElementById('game') && !document.getElementById('status')).catch(() => false), 60000, 200);
+    await sleep(1500);
+    check('the game looks as before', await colour() === own, await colour());
+    check('without a crash', !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)));
+    await v.context.close();
   },
 
   async update(browser) {

@@ -478,7 +478,7 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 **P6.16 Better controls on the phone** — what fingers do in a mission, not only the size of the buttons (`DESIGN.md` 10). The owner chose on 2026-12-26 that the side panel stays, larger; that what is placed or drawn waits for a button that confirms it; that a tap sends the chosen soldiers at once and a tap on an enemy attacks; and that all of it looks like the game. Tried first at an address of its own; the owner found it good the same day and missed an easy way to let go of soldiers, which came with the numbers and the next one of a kind when it moved to the normal page. Done when: houses, roads, fields and soldiers can be handled on the opened and the closed phone with nothing done by mistake (`tests/web/t7/fingers.mjs`), the mouse and the keys do what they did, and the owner has found it good. The results after a mission followed, laid out for the small screen too. Editing maps on a phone stays as it is.
 
-**P6.17 Own campaigns, music and graphics** — players bring them in as they bring in maps (P6.9), and can take them out again.
+**P6.17 Own campaigns, music and graphics** — players bring them in as they bring in maps (P6.6), and can take them out again (`DESIGN.md` 6.5). Done when: a campaign, a track and graphics come in, are in the game at the next visit too, and go out again, in Chromium and Firefox (`tests/web/t7/transfer.mjs`, parts `campaign` and `media`).
 
 ---
 

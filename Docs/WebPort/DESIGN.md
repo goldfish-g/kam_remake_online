@@ -221,6 +221,8 @@ procedure sys_vibrate(aMs: Integer);           // a finger that is held has take
 procedure sys_persist_flush;
 procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                           // the folder of one save or map, or '' for all of the player's (6.5)
 procedure sys_request_import;                                                            // host asks for files, checks and stores them, calls kmr_files_imported
+function  sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool;                          // whether a file or folder of the game is one the player brought in (6.5)
+procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer);                           // host asks whether to take it out, does so, calls kmr_files_imported without a name
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 procedure sys_raised;                                // added in P6.10: an exception is being raised, the host notes where
@@ -391,18 +393,18 @@ Entries marked lazy in the manifest (section 7) appear in directory listings wit
 
 ### 6.5 Export and import
 
-As built in P6.6. Saves, replays and maps leave the browser as files and come in as files. That is how they move between browsers, devices and web addresses, which each have a storage of their own, and between the browser and the desktop game.
+As built in P6.6, and in P6.17 for campaigns, music and graphics. Saves, replays and maps leave the browser as files and come in as files. That is how they move between browsers, devices and web addresses, which each have a storage of their own, and between the browser and the desktop game.
 
 | Part | Does |
 |---|---|
-| `src/web/KM_WebFiles.pas` | `TKMFileButtons`: "Save to a file" and "Open from a file" on the pages for loading, replays, single maps and the map editor, under `KMR_BROWSER`; on the load page also "Save all to a file" |
+| `src/web/KM_WebFiles.pas` | `TKMFileButtons`: "Save to a file" and "Open from a file" on the pages for loading, replays, single maps and the map editor, under `KMR_BROWSER`; on the load page also "Save all to a file", on the campaigns' page also "Remove". `TKMOwnFiles`: the list "Music and graphics" in the main menu's options |
 | `web/worker/transfer.ts`, `zip.ts` | In the game's worker, which has the files: reads what the player offers, checks it, stores it, and packs what goes out |
 | `web/shell/files.ts` | On the page: opens the browser's file window, asks before anything is replaced, says what went wrong, hands files to the browser's downloads |
 
 **One press for each.** The owner found the page's windows and explanations of the first version too many (2026-12-25). Saving hands the file to the browser, without a word. Opening shows the browser's own file window, and then the save or map is in the list, selected. The page speaks only when something would be replaced or went wrong, in one sentence with one or two buttons; when what came in is in none of the lists on the screen it says where it is; and when the work takes longer than 0.7 s it shows "Opening..." or "Saving...". A browser opens its file window only within a few seconds of the player's press. The press goes to the game first, and back; should that have taken too long, the page asks for a second press.
 
-- **The file** is an ordinary zip whose paths are those of the game's folder (`Saves/My game/My game.sav`). Unpacked into the desktop game's folder, it is in its place there. One save or map gives one file; "Save all to a file" takes all saves and maps the player made or changed and the campaigns' progress, but not the game's own maps, settings, logs or `basesave`.
-- **In** come such zips, the desktop game's files as they are, chosen or dropped on the page, and folders dropped on it. A save needs its `.sav`, `.bas` and `.rpl`; a map its `.dat` and `.map`. The folder follows from the path in the file where that names one, else `Saves` (`SavesMP` with a `.sloc`) or `Maps`. Campaigns are not taken, only the progress in them.
+- **The file** is an ordinary zip whose paths are those of the game's folder (`Saves/My game/My game.sav`). Unpacked into the desktop game's folder, it is in its place there. One save or map gives one file; "Save all to a file" takes all saves and maps the player made or changed, the campaigns' progress, and the campaigns, music and graphics the player brought in, but not the game's own maps, settings, logs or `basesave`.
+- **In** come such zips, the desktop game's files as they are, chosen or dropped on the page, and folders dropped on it. A save needs its `.sav`, `.bas` and `.rpl`; a map its `.dat` and `.map`. The folder follows from the path in the file where that names one, else `Saves` (`SavesMP` with a `.sloc`) or `Maps`.
 - **Files may be a stranger's.** Each is read as the thing it claims to be before anything is stored:
   - Names follow the game's own rule for file names, Windows' rules, and allow no control or invisible characters. A zip with a path that leads out of it, or an absolute one, is refused as a whole. Whatever a zip says, a thing goes only into the one folder for its kind.
   - Only the file types a save or map has are taken. A file may have 64 MB, all together 256 MB and 1000 things; unpacking stops at the size the zip states.
@@ -411,6 +413,10 @@ As built in P6.6. Saves, replays and maps leave the browser as files and come in
 - **Version.** The game opens only saves of its own version (`GAME_REVISION`), so another version's save is refused at once, with both versions named.
 - **Nothing is replaced unasked.** For something of the same name but other content the page asks once: keep both, or replace; for a save it says which is newer. Progress in a campaign is there only once: keep mine, or replace, with the mission each is at. Esc leaves it out. The very same content is not stored twice, but selected in the list all the same. The game's own maps are never replaced; a map of that name comes in as "(2)". An automatic save comes in under another name, since the game would soon overwrite it.
 - **Afterwards** the worker writes back at once (6.3) and calls `kmr_files_imported` for each folder that got something. The open list is read again and selects it, and the call returns whether it did. While a game runs, only the settings change.
+- **Campaigns.** A folder with an `info.cmp`, and all that is in it. Its three letters name it to the game, so there can be only one with them: another of the player's own asks "Keep mine" or "Replace", and one of the game's own is refused. Its list of missions is read with every count checked, as the game takes the numbers as they are, and each mission must have its `.dat` and `.map`. The game reads its campaigns again when their page is next open.
+- **Music.** The kinds of files the game's own player takes (`.mp3`, `.mp2`, `.mp1`, `.ogg`, `.wav`), known by their beginnings. They join the game's tracks at once (`TKMMusicLib.Rescan`); the one that plays goes on.
+- **Graphics** go where the desktop game has them, into `Modding graphics`: PNG files named after the list and the number of the picture they replace (`5_4.png`), with their masks (`a`, `m`) and offsets (`.txt`), or a name alone to leave a picture out. Those of one zip or folder stay together and are one entry. Free Pascal lacked the search for them (`TKMSpritePack.OverloadRXDataFromFolder` was for Delphi alone). A picture must be a whole PNG of at most 2048 × 2048; one the game still cannot read is left out and logged. The game takes them up when it starts, so the page loads itself again; not while a game is in progress.
+- **Out again.** Only what the player brought in has "Remove", which asks once, as it may be the only copy.
 - **Full screen.** The browser's file window may end it. That is not taken for the player's wish: the page enters it again with the next input.
 
 ---
@@ -754,8 +760,6 @@ As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts
 **Not possible, or only in another way**
 
 - **Saves of the official release** (r16397) do not open. Nor do they on the desktop with this version of the game: a save belongs to its version. Its maps do.
-- **A campaign of one's own** cannot be brought in, only single maps, saves and the progress in the campaigns that are there.
-- **One's own music and changed graphics** (the folders `Music` and `Modding graphics`) neither.
 - **Names in Chinese, Japanese or Korean** cannot be typed, as the game takes single keys and not what an input method composes. They are shown.
 - **A map's script and texts** are edited outside: the map saved to a file, changed, and opened again. On the desktop they lie in the folder.
 - **Without a connection** speech is missing until it has been heard once with one, and music and films may be missing even then (7.5).

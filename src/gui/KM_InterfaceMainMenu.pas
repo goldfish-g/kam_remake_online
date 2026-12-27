@@ -264,6 +264,18 @@ begin
         fMenuMapEditor.ImportedMap := aName;
         pages := [gpSingleMap, gpMapEditor];
       end;
+    KMR_FOLDER_CAMPAIGNS:
+      begin
+        fMenuCampaigns.Rescan(aName);
+        Exit(aShow and (fMenuPage <> nil) and (fMenuPage.MenuType = gpCampSelect));
+      end;
+    KMR_FOLDER_MUSIC, KMR_FOLDER_GRAPHICS:
+      begin
+        Result := aShow and fMenuOptions.Visible;
+        if Result then
+          fMenuOptions.Refresh;
+        Exit;
+      end;
   else
     Exit;
   end;

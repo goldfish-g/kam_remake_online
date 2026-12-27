@@ -5,7 +5,7 @@ import { deflateSync } from 'node:zlib';
 import { MemFS } from '../../web/wasi/vfs.ts';
 import { MemoryStore, Persister, restore } from '../../web/wasi/persist.ts';
 import { crc32, readZip, writeZip } from '../../web/worker/zip.ts';
-import { examine, exportAll, exportOne, nameProblem, store } from '../../web/worker/transfer.ts';
+import { examine, exportAll, exportOne, isOwn, nameProblem, remove, store } from '../../web/worker/transfer.ts';
 import type { Offered } from '../../web/worker/transfer.ts';
 import { alreadyHere, furtherOn, wentWrong, whereItIs } from '../../web/shell/files.ts';
 
@@ -242,16 +242,135 @@ test('the game\'s own maps are never replaced', async () => {
   assert.equal(fs.readFile('/kmr/Maps/Town/Town.map')!.length, mapFile().length);
 });
 
-test('several maps in one archive stay apart; a campaign is refused; damaged maps too', async () => {
+test('several maps in one archive stay apart; damaged ones are refused', async () => {
   const map = (n: string) => ({ [`${n}.dat`]: mission(), [`${n}.map`]: mapFile() });
   const fs = gameFolder();
   const { items } = await look(await zipped({ ...under('Maps/A', map('A')), ...under('Maps/B', map('B')), ...map('C') }), fs);
   assert.deepEqual(items.map((i) => [i.name, i.folder, i.files.length]).sort(), [['A', 'Maps', 2], ['B', 'Maps', 2], ['C', 'Maps', 2]]);
-  const campaign = await look(await zipped({ 'Campaigns/X/info.cmp': 'x', ...under('Campaigns/X/X01', map('X01')) }), fs);
-  assert.match(campaign.refused[0].why, /campaign/);
   assert.match((await look(offer({ ...map('D'), 'D.map': mapFile(3000) }), fs)).refused[0].why, /\.map file is damaged/);
   assert.match((await look(offer({ ...map('D'), 'D.dat': 'hello' }), fs)).refused[0].why, /not a mission/);
   assert.match((await look(offer({ 'D.map': mapFile() }), fs)).refused[0].why, /all files of the map/);
+});
+
+/** An info.cmp as TKMCampaignSpec.SaveToFile writes it: for each mission its flag, two points and a corner. */
+const info = (id: string, missions: number, nodes = 2) => u8(n16(3), id, [missions], Array.from({ length: missions }, () => [1, 0, 2, 0, nodes, ...new Array(nodes * 4).fill(1), 1]).flat());
+const campaign = (id: string, missions = 2, more: Files = {}): Files => ({
+  'info.cmp': info(id, missions), 'images.rxx': 'pictures', 'text.eng.libx': '1:The Isle', 'readme.exe': 'no',
+  ...Object.assign({}, ...Array.from({ length: missions }, (_, i) => {
+    const m = `${id}0${i + 1}`;
+    return under(m, { [`${m}.dat`]: mission(), [`${m}.map`]: mapFile(), [`${m}.eng.mp3`]: 'ID3 voice' });
+  })), ...more,
+});
+
+test('a campaign comes in whole, from a zip with or without its folder, and from a folder', async () => {
+  const files = Object.keys(campaign('ISL')).filter((f) => f !== 'readme.exe').sort();
+  for (const [offered, name] of [
+    [await zipped(under('Campaigns/The Isle', campaign('ISL'))), 'The Isle'],
+    [await zipped(under('The Isle', campaign('ISL'))), 'The Isle'],
+    [await zipped(campaign('ISL'), 'My isle.zip'), 'My isle'],
+    [offer(under('The Isle', campaign('ISL'))), 'The Isle'],
+  ] as [Offered[], string][]) {
+    const fs = gameFolder();
+    const { items, refused } = await look(offered, fs);
+    assert.deepEqual(refused, []);
+    assert.deepEqual(items.map((i) => [i.kind, i.folder, i.name, i.id, i.state]), [['campaign', 'Campaigns', name, 'ISL', 'new']]);
+    assert.equal(store(fs, items[0], 'bring'), name);
+    assert.deepEqual(list(fs, '/kmr/Campaigns'), files.map((f) => `/kmr/Campaigns/${name}/${f}`));
+    assert.equal((await look(offered, fs)).items[0].state, 'same');
+  }
+});
+
+test('a campaign that is not whole or damaged is refused, with the reason', async () => {
+  const fs = gameFolder();
+  const why = async (files: Files) => { const r = await look(await zipped(under('X', files)), fs); assert.equal(r.items.length, 0); return r.refused[0].why; };
+  assert.match(await why({ ...campaign('ISL'), 'ISL02/ISL02.map': mapFile(5000) }), /\.map file/);
+  assert.match(await why({ ...campaign('ISL', 1), 'info.cmp': info('ISL', 2) }), /mission 2 is missing/);
+  assert.match(await why({ ...campaign('ISL'), 'info.cmp': info('ISL', 2, 65) }), /info\.cmp is damaged/);
+  assert.match(await why({ ...campaign('ISL'), 'info.cmp': info('ISL', 0) }), /info\.cmp is damaged/);
+  assert.match(await why({ ...campaign('ISL'), 'info.cmp': info('../', 2) }), /info\.cmp is damaged/);
+  assert.match(await why({ ...campaign('ISL'), 'info.cmp': info('ISL', 2).subarray(0, 9) as Bytes }), /damaged or not complete/);
+  assert.match((await look(offer({ 'info.cmp': info('ISL', 2) }), fs)).refused[0].why, /zip file of the whole campaign/);
+});
+
+test('there is one campaign of each three letters: the game\'s stays, the player\'s own is replaced on their word', async () => {
+  const fs = gameFolder();
+  for (const [k, v] of Object.entries(under('/kmr/Campaigns/The Shattered Kingdom', campaign('TSK')))) fs.writeFile(k, typeof v === 'string' ? u8(v) : v as Bytes);
+  fs.sealBase();
+  assert.match((await look(await zipped(under('Mine', { ...campaign('TSK'), 'images.rxx': 'others' })), fs)).refused[0].why, /has this campaign already/);
+  assert.deepEqual((await look(await zipped(under('Mine', campaign('TSK'))), fs)).items.map((i) => [i.name, i.state]), [['The Shattered Kingdom', 'same']]);
+
+  store(fs, (await look(await zipped(under('Isle', campaign('ISL'))), fs)).items[0], 'bring');
+  const [again] = (await look(await zipped(under('Isle 2', { ...campaign('ISL', 1), 'images.rxx': 'new' })), fs)).items;
+  assert.deepEqual([again.name, again.state], ['Isle', 'exists']);
+  assert.equal(store(fs, again, 'both'), undefined);
+  assert.equal(store(fs, again, 'replace'), 'Isle');
+  assert.equal(list(fs, '/kmr/Campaigns/Isle').some((f) => f.includes('ISL02')), false);
+  // Another campaign in a folder of the same name
+  const [other] = (await look(await zipped(under('Isle', campaign('OTH'))), fs)).items;
+  assert.deepEqual([other.name, other.state], ['Isle (2)', 'new']);
+});
+
+const mp3 = (more = 'x') => u8('ID3', more, new Array(200).fill(0));
+test('music: tracks one by one; the game\'s own sounds and other files are none', async () => {
+  const fs = gameFolder();
+  fs.writeFile('/kmr/Music/Spirit.mp3', mp3());
+  fs.sealBase();
+  const { items, left, refused } = await look(offer({
+    'My song.mp3': mp3(), 'Album/One.ogg': u8('OggS', new Array(200).fill(1)), 'KaM/data/sfx/sfx1.wav': u8('RIFF1234WAVE', new Array(200).fill(1)), 'Album/cover.jpg': 'x', 'Album/bad.mp3': 'hello',
+  }), fs);
+  assert.deepEqual(items.map((i) => [i.kind, i.name, i.state]), [['music', 'My song.mp3', 'new'], ['music', 'One.ogg', 'new']]);
+  assert.deepEqual([left, refused.length], [2, 1]);
+  assert.match(refused[0].why, /not music/);
+  for (const i of items) store(fs, i, 'bring');
+  assert.deepEqual(list(fs, '/kmr/Music'), ['/kmr/Music/My song.mp3', '/kmr/Music/One.ogg', '/kmr/Music/Spirit.mp3']);
+  assert.equal((await look(offer({ 'spirit.mp3': mp3() }), fs)).items[0].state, 'same');
+  const [mine] = (await look(offer({ 'Spirit.mp3': mp3('longer') }), fs)).items;
+  assert.equal(mine.state, 'game');
+  assert.equal(store(fs, mine, 'replace'), 'Spirit (2).mp3');
+});
+
+const png = (x = 40, y = 30) => u8([0x89], 'PNG\r\n', [0x1a, 10], [0, 0, 0, 13], 'IHDR', n32(x).reverse(), n32(y).reverse(), [8, 6, 0, 0, 0, 1, 2, 3, 4], new Array(20).fill(5), [0, 0, 0, 0], 'IEND', [1, 2, 3, 4]);
+test('graphics: the pictures of one zip or folder together, by the names the game knows', async () => {
+  const fs = gameFolder();
+  const files: Files = { 'units/3_0012.png': png(), 'units/3_0012.txt': '-5\n-20\n', 'units/3_0012a.png': png(), 'houses/2_0005': '', 'readme.txt': 'x', '9_0001.png': png() };
+  const names = ['/kmr/Modding graphics/Red roofs/houses/2_0005', '/kmr/Modding graphics/Red roofs/units/3_0012.png', '/kmr/Modding graphics/Red roofs/units/3_0012.txt', '/kmr/Modding graphics/Red roofs/units/3_0012a.png'];
+  for (const offered of [await zipped(files, 'Red roofs.zip'), await zipped(under('Modding graphics/Red roofs', files)), offer(under('Red roofs', files))]) {
+    const there = gameFolder();
+    const { items, left } = await look(offered, there);
+    assert.deepEqual([items.map((i) => [i.kind, i.name, i.state]), left], [[['graphics', 'Red roofs', 'new']], 2]);
+    store(there, items[0], 'bring');
+    assert.deepEqual(list(there, '/kmr/Modding graphics'), names);
+  }
+  assert.deepEqual((await look(offer({ '2_0005.png': png() }), fs)).items.map((i) => [i.name, i.files.map((f) => f.name)]), [['Pictures', ['2_0005.png']]]);
+  const why = async (f: Files) => (await look(offer(f), fs)).refused[0].why;
+  assert.match(await why({ '2_0005.png': 'hello' }), /not a PNG/);
+  assert.match(await why({ '2_0005.png': png().subarray(0, 60) as Bytes }), /not complete/);
+  assert.match(await why({ '2_0005.png': png(4000) }), /too large/);
+  assert.match(await why({ '2_99999.png': png() }), /too high/);
+});
+
+test('the player\'s own go out again, the game\'s never do', async () => {
+  const fs = gameFolder();
+  fs.writeFile('/kmr/Music/Spirit.mp3', mp3());
+  fs.sealBase();
+  const store_ = new MemoryStore();
+  const p = new Persister(fs, store_);
+  for (const o of [offer({ 'Mine.mp3': mp3() }), await zipped(under('Isle', campaign('ISL'))), await zipped({ '3_0012.png': png() }, 'Mod.zip')])
+    store(fs, (await look(o, fs)).items[0], 'bring');
+  await p.flush();
+  const all = await exportAll(fs, (k) => p.kept.has(k));
+  const there = gameFolder();
+  assert.deepEqual((await look([{ path: all.name, blob: all.blob }], there)).items.map((i) => i.kind).sort(), ['campaign', 'graphics', 'music']);
+  assert.deepEqual([isOwn(fs, '/kmr/Music/Mine.mp3'), isOwn(fs, '/kmr/Music/Spirit.mp3'), isOwn(fs, '/kmr/Campaigns/Isle/'), isOwn(fs, '/kmr/Music/none')], [true, false, true, false]);
+  assert.equal(remove(fs, '/kmr/Music/Spirit.mp3'), undefined);
+  assert.equal(remove(fs, '/kmr/Campaigns/Isle/ISL01'), undefined);
+  assert.equal(remove(fs, '/kmr/Maps/Town'), undefined);
+  assert.equal(remove(fs, '/kmr/Campaigns/Isle/'), 'Campaigns');
+  assert.equal(remove(fs, '/kmr/Music/Mine.mp3'), 'Music');
+  assert.equal(remove(fs, '/kmr/Modding graphics/Mod'), 'Modding graphics');
+  await p.flush();
+  assert.deepEqual([...store_.records.keys()], []);
+  assert.deepEqual(list(fs), ['/kmr/Maps/Town/Town.dat', '/kmr/Maps/Town/Town.map', '/kmr/Maps/Town/Town.txt', '/kmr/Music/Spirit.mp3']);
 });
 
 const progress = (id = 'TSK', open = 3) => `<?xml version="1.0" encoding="UTF-8"?>\n<campaignData version="1.0">\n  <campaign id="${id}" name="The Shattered Kingdom" wasOpened="True" unlockedMission="${open}">\n`
@@ -315,11 +434,12 @@ test('everything goes out of one browser and into another; the game\'s own files
 
 test('what the player is told: nothing if all is well, else one sentence', () => {
   assert.equal(wentWrong([], 2), undefined);
-  assert.equal(wentWrong([], 0), 'There is no saved game or map in it.');
+  assert.equal(wentWrong([], 0), 'There is nothing for the game in it.');
   assert.equal(wentWrong([{ name: 'A', why: 'it is damaged' }], 1), '"A" could not be opened: it is damaged.');
   assert.equal(wentWrong([{ name: 'A', why: 'it is damaged' }, { name: 'B', why: 'x' }], 0), '"A" and 1 more could not be opened: it is damaged.');
   assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }]), '"Town" is under "Play Single Map" now.');
-  assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }, { folder: 'Saves', name: 'S' }]), '2 saved games and maps are in the game now.');
+  assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }, { folder: 'Saves', name: 'S' }]), '2 things are in the game now.');
+  assert.equal(whereItIs([{ folder: 'Music', name: 'Mine.mp3' }]), '"Mine.mp3" is under "Options" now.');
 });
 
 test('a rar file and nonsense', async () => {

@@ -70,6 +70,7 @@ type
     property Volume: Single read GetVolume write SetVolume;
     property Muted: Boolean read GetMuted write SetMuted;
     procedure SetPlayerVolume(aValue: Single);
+    {$IFDEF KMR_BROWSER}procedure Rescan;{$ENDIF}
 
     procedure PlayMenuTrack;
     procedure PlayNextTrack;
@@ -102,6 +103,7 @@ implementation
 uses
   SysUtils, KromUtils, Math,
   KM_Defaults,
+  {$IFDEF KMR_BROWSER} KM_GameSettings, {$ENDIF}
   KM_Log, KM_CommonUtils;
 
 
@@ -342,6 +344,32 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+// The player brought in a track, or took one out. What plays goes on
+procedure TKMMusicLib.Rescan;
+var
+  I: Integer;
+  playing: UnicodeString;
+begin
+  playing := '';
+  if InRange(fIndex, 0, fCount - 1) then
+    playing := fTracks[fTrackOrder[fIndex]];
+
+  ScanTracks(ExeDir + 'Music' + PathDelim);
+
+  for I := 0 to fCount - 1 do
+  begin
+    fTrackOrder[I] := I;
+    if fTracks[I] = playing then
+      fIndex := I;
+  end;
+
+  if (fIndex <> -1) and gGameSettings.SFX.ShuffleOn then
+    ShuffleSongs;
+end;
+
+
+{$ENDIF}
 procedure TKMMusicLib.PlayMenuTrack;
 var
   prevVolume: Single;

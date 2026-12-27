@@ -71,6 +71,9 @@ const
   KMR_FOLDER_MAPS = 3;
   KMR_FOLDER_MAPS_MP = 4;
   KMR_FOLDER_MAPS_DL = 5;
+  KMR_FOLDER_CAMPAIGNS = 6;
+  KMR_FOLDER_MUSIC = 7;
+  KMR_FOLDER_GRAPHICS = 8;
 
   KMR_NOTICE_INFO = 0;
   KMR_NOTICE_WARNING = 1;
@@ -101,6 +104,10 @@ procedure sys_vibrate(aMs: Integer);
 // The host asks the player for files, checks them, puts them into the game's folders and calls
 // kmr_files_imported
 procedure sys_request_import;
+// Whether something in the game's folders is the player's own; and the host asks the player whether to take
+// it out, does so and calls kmr_files_imported with no name
+function sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool;
+procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer);
 
 // Pascal-side helpers over the raw calls
 procedure HostLog(aLevel: Integer; const aText: string);
@@ -113,6 +120,8 @@ procedure HostOpenDocument(const aPath: string);
 procedure HostCompressLater(const aFileName: string; aTail: Cardinal);
 procedure HostPointInFile(aNumber: Integer; const aFileName: string; aPlace: Cardinal);
 procedure HostOfferDownload(const aPath: string);
+function HostIsOwn(const aPath: string): Boolean;
+procedure HostRequestRemove(const aPath: string);
 procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
 procedure HostLoading(aStep, aTotal: Integer; const aText: string);
 
@@ -229,6 +238,15 @@ procedure sys_request_import;
 begin
 end;
 
+function sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool;
+begin
+  Result := False;
+end;
+
+procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer);
+begin
+end;
+
 procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool);
 begin
 end;
@@ -268,6 +286,8 @@ procedure sys_step_begin; external 'sys' name 'sys_step_begin';
 procedure sys_step_end(aTicks: Integer); external 'sys' name 'sys_step_end';
 procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_offer_download';
 procedure sys_request_import; external 'sys' name 'sys_request_import';
+function sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool; external 'sys' name 'sys_is_own';
+procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_request_remove';
 procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool); external 'sys' name 'sys_film_play';
 procedure sys_film_do(aNumber, aDo: Integer); external 'sys' name 'sys_film_do';
 procedure sys_view(aKind: Integer; aTyping: LongBool); external 'sys' name 'sys_view';
@@ -371,6 +391,24 @@ var
 begin
   s := UTF8String(aFileName);
   sys_point_in_file(aNumber, PAnsiChar(s), Length(s), aPlace);
+end;
+
+
+function HostIsOwn(const aPath: string): Boolean;
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aPath);
+  Result := sys_is_own(PAnsiChar(s), Length(s));
+end;
+
+
+procedure HostRequestRemove(const aPath: string);
+var
+  s: UTF8String;
+begin
+  s := UTF8String(aPath);
+  sys_request_remove(PAnsiChar(s), Length(s));
 end;
 
 

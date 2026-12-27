@@ -933,6 +933,50 @@ begin
 end;
 
 
+{$IFNDEF WDC}
+// Free Pascal has no TDirectory. The files named aPrefix, digits and aExt, with their paths from aRoot on: first
+// a folder's own, then those of the folders within it, in the order of their names
+procedure FindFilesToOverload(const aRoot, aSub, aPrefix, aExt: string; aFileList: TStringList);
+var
+  I, id: Integer;
+  searchRec: TSearchRec;
+  files, folders: TStringList;
+  s: string;
+begin
+  files := TStringList.Create;
+  folders := TStringList.Create;
+  try
+    if FindFirst(aRoot + aSub + '*', faAnyFile, searchRec) = 0 then
+    try
+      repeat
+        s := searchRec.Name;
+        if (s = '.') or (s = '..') or (Pos(OVERLOAD_SKIP_MASK, s) > 0) then Continue;
+
+        if searchRec.Attr and faDirectory <> 0 then
+          folders.Add(s)
+        else
+        if StartsText(aPrefix, s) and SameText(ExtractFileExt(s), aExt)
+          and TryStrToInt(Copy(s, Length(aPrefix) + 1, Length(s) - Length(aPrefix) - Length(aExt)), id) then
+          files.Add(s);
+      until FindNext(searchRec) <> 0;
+    finally
+      FindClose(searchRec);
+    end;
+
+    files.Sort;
+    folders.Sort;
+    for I := 0 to files.Count - 1 do
+      aFileList.Add(aSub + files[I]);
+    for I := 0 to folders.Count - 1 do
+      FindFilesToOverload(aRoot, aSub + folders[I] + PathDelim, aPrefix, aExt, aFileList);
+  finally
+    files.Free;
+    folders.Free;
+  end;
+end;
+
+
+{$ENDIF}
 procedure TKMSpritePack.CollectSpriteFilesToOverloadInFolder(const aFolder: string; aFileList: TStringList);
 {$IFDEF WDC}
 var
@@ -940,6 +984,9 @@ var
   filterPredicate: TDirectory.TFilterPredicate;
 {$ENDIF}
 begin
+  {$IFNDEF WDC}
+  FindFilesToOverload(aFolder, '', IntToStr(Ord(fRT) + 1) + '_', '.png', aFileList);
+  {$ENDIF}
   {$IFDEF WDC}
   filterPredicate :=
     function(const aPath: string; const aSearchRec: TSearchRec): Boolean
@@ -1020,7 +1067,6 @@ end;
 // - append or replace original sprites with new ones
 // - exclude original sprites if necessary as well
 procedure TKMSpritePack.OverloadRXDataFromFolder(const aFolder: string; aOnProgress: TProc<string>; aSoftenShadows: Boolean = True);
-  {$IFDEF WDC}
   // Append all PNGs including the subfolders
   // Pattern is X_nnnn.png, where nnnn is dynamic (1..n chars) for modders convenience
   procedure AppendFolder;
@@ -1040,7 +1086,20 @@ procedure TKMSpritePack.OverloadRXDataFromFolder(const aFolder: string; aOnProgr
         s := ExtractFileName(fileList.Strings[I]);
         if TryStrToInt(Copy(s, 3, Length(s)-6), id) then
         begin
+          {$IFDEF KMR_WEB}
+          // Where these are the player's own files, one that is no good must not keep the game from starting
+          try
+            AddImage(aFolder, fileList.Strings[I], id);
+          except
+            on E: Exception do
+            begin
+              gLog.AddTime('Left out ' + fileList.Strings[I] + ': ' + E.Message);
+              Continue;
+            end;
+          end;
+          {$ELSE}
           AddImage(aFolder, fileList.Strings[I], id);
+          {$ENDIF}
           idList.Add(id);
         end;
 
@@ -1066,6 +1125,7 @@ procedure TKMSpritePack.OverloadRXDataFromFolder(const aFolder: string; aOnProgr
 
   // Delete the extra sprites denoted by the X_**** filenames (without extensions)
   procedure DeleteExtra;
+  {$IFDEF WDC}
   var
     id: Integer;
     filePath, s: string;
@@ -1092,15 +1152,28 @@ procedure TKMSpritePack.OverloadRXDataFromFolder(const aFolder: string; aOnProgr
         fRXData.Flag[id] := 0;
     end;
   end;
+  {$ELSE}
+  var
+    I, id: Integer;
+    fileList: TStringList;
+  begin
+    fileList := TStringList.Create;
+    try
+      FindFilesToOverload(aFolder, '', IntToStr(Ord(fRT) + 1) + '_', '', fileList);
+      for I := 0 to fileList.Count - 1 do
+        if TryStrToInt(Copy(ExtractFileName(fileList[I]), 3, MaxInt), id) and InRange(id, 1, fRXData.Count) then
+          fRXData.Flag[id] := 0;
+    finally
+      fileList.Free;
+    end;
+  end;
   {$ENDIF}
 begin
   if SKIP_RENDER then Exit;
   if not DirectoryExists(aFolder) then Exit;
 
-  {$IFDEF WDC}
   AppendFolder;
   DeleteExtra;
-  {$ENDIF}
 end;
 
 

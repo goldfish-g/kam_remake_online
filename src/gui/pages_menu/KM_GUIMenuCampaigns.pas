@@ -7,6 +7,7 @@ uses
   Classes, SysUtils, Math,
   KM_Controls, KM_ControlsBase, KM_ControlsList, KM_ControlsMemo,
   KM_Pics, KM_CommonTypes,
+  {$IFDEF KMR_BROWSER} KM_WebFiles, {$ENDIF}
   KM_Campaigns, KM_InterfaceDefaults, KM_InterfaceTypes;
 
 
@@ -18,6 +19,10 @@ type
 
     fCampaigns: TKMCampaignsCollection;
     fScanCompleted: Boolean;
+    {$IFDEF KMR_BROWSER}
+    fRescan: Boolean; // a campaign came in or went out
+    fImported: string; // the folder of the one that came in, to be selected
+    {$ENDIF}
 
     procedure ListChange(Sender: TObject);
     procedure StartClick(Sender: TObject);
@@ -33,11 +38,13 @@ type
         Image_CampsPreview: TKMImage;
         Memo_CampDesc: TKMMemo;
         Button_Camp_Start, Button_Camp_Back: TKMButton;
+        {$IFDEF KMR_BROWSER}Files_Camps: TKMFileButtons;{$ENDIF}
   public
     constructor Create(aParent: TKMPanel; aCampaigns: TKMCampaignsCollection; aOnPageChange: TKMMenuChangeEventText; aOnCampaignsScanComplete: TKMEvent);
 
     procedure RefreshList;
     procedure Show;
+    {$IFDEF KMR_BROWSER}procedure Rescan(const aImported: string);{$ENDIF}
 
     procedure UpdateState;
   end;
@@ -98,6 +105,12 @@ begin
     ColumnBox_Camps.SearchColumn := 0;
     ColumnBox_Camps.OnChange := ListChange;
     ColumnBox_Camps.OnDoubleClick := StartClick;
+    {$IFDEF KMR_BROWSER}
+    // The buttons to bring campaigns in and take them out take the list's last rows
+    ColumnBox_Camps.Height := LIST_H - 40;
+    Files_Camps := TKMFileButtons.CreateWithRemove(Panel_Campaigns, 0, ColumnBox_Camps.Bottom + 10, LIST_W);
+    Files_Camps.AnchorsCenter;
+    {$ENDIF}
 
     TKMBevel.Create(Panel_Campaigns, LIST_W + COL_PAD, 30, MAP_IMG_W + 2*MAP_PAD, MAP_IMG_H + 2*MAP_PAD).AnchorsCenter;
     Image_CampsPreview := TKMImage.Create(Panel_Campaigns, LIST_W + COL_PAD + MAP_PAD, 34, MAP_IMG_W, MAP_IMG_H, 0, rxGuiMain);
@@ -109,7 +122,7 @@ begin
     Memo_CampDesc.WordWrap := True;
     Memo_CampDesc.ItemHeight := 16;
 
-    with TKMLabel.Create(Panel_Campaigns, 0, ColumnBox_Camps.Bottom + 15, 864, 40, gResTexts[TX_MENU_CAMP_HINT], fntGrey, taCenter) do
+    with TKMLabel.Create(Panel_Campaigns, 0, LIST_TOP + LIST_H + 15, 864, 40, gResTexts[TX_MENU_CAMP_HINT], fntGrey, taCenter) do
     begin
       AnchorsCenter;
       WordWrap := True;
@@ -140,6 +153,10 @@ begin
                         [fCampaigns[I].Spec.GetCampaignTitle, IntToStr(fCampaigns[I].Spec.MissionsCount),
                          IntToStr(fCampaigns[I].SavedData.UnlockedMission + 1)],
                         [$FFFFFFFF, $FFFFFFFF, $FFFFFFFF], I));
+    {$IFDEF KMR_BROWSER}
+    if (fImported <> '') and SameText(ExtractFileName(ExcludeTrailingPathDelimiter(fCampaigns[I].Path)), fImported) then
+      gGameSettings.MenuCampaignName := fCampaigns[I].Spec.IdStr;
+    {$ENDIF}
     if fCampaigns[I].Spec.IdStr = gGameSettings.MenuCampaignName then
     begin
       ColumnBox_Camps.ItemIndex := I;
@@ -152,6 +169,10 @@ begin
     Button_Camp_Start.Disable
   else
     Button_Camp_Start.Enable;
+  {$IFDEF KMR_BROWSER}
+  if ColumnBox_Camps.ItemIndex = -1 then
+    Files_Camps.Select('');
+  {$ENDIF}
 end;
 
 
@@ -166,6 +187,7 @@ begin
     Button_Camp_Start.Disable;
     Image_CampsPreview.TexID := 0;
     Memo_CampDesc.Clear;
+    {$IFDEF KMR_BROWSER}Files_Camps.Select('');{$ENDIF}
   end
   else
   begin
@@ -174,6 +196,7 @@ begin
     camp := fCampaigns.CampaignById(cmpID);
 
     {$IFDEF KMR_BROWSER}
+    Files_Camps.Select(camp.Path);
     // The list is also filled behind the main menu, when the game starts. Its picture has to be loaded
     // there, maybe downloaded, so it waits until the player opens the list
     if Panel_CampSelect.Visible then
@@ -219,6 +242,7 @@ procedure TKMMenuCampaigns.ScanTerminate(Sender: TObject);
 begin
   fScanCompleted := True;
   RefreshList; //After scan complete jump to selected item
+  {$IFDEF KMR_BROWSER}fImported := '';{$ENDIF}
   if Assigned(fOnCampaignsScanComplete) then
     fOnCampaignsScanComplete();
 end;
@@ -236,8 +260,28 @@ end;
 procedure TKMMenuCampaigns.Show;
 begin
   Panel_CampSelect.Show;
+  {$IFDEF KMR_BROWSER}
+  if fRescan then
+  begin
+    fRescan := False;
+    ScanInit; // refreshes the list, a little later: see ScanTerminate
+    Exit;
+  end;
+  {$ENDIF}
   RefreshList; // after Show: see ListChange
 end;
+
+
+{$IFDEF KMR_BROWSER}
+// Reads the folder again, now or when the page is opened: other pages and a mission use the campaigns that are read
+procedure TKMMenuCampaigns.Rescan(const aImported: string);
+begin
+  fRescan := True;
+  fImported := aImported;
+  if Panel_CampSelect.Visible then
+    Show;
+end;
+{$ENDIF}
 
 
 procedure TKMMenuCampaigns.UpdateState;

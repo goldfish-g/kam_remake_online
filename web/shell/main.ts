@@ -209,6 +209,7 @@ window.addEventListener('drop', (e) => {
 });
 
 // --- leaving (sys_leave_warning): the browser asks before closing a page with a game in progress
+let warned = false;
 const holdPage = (e: BeforeUnloadEvent) => {
   e.preventDefault();
   e.returnValue = '';
@@ -559,6 +560,9 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'ownDone': own.close(); break;
     case 'importPlan': void files.plan(m); break;
     case 'importDone': files.done(m); break;
+    case 'askRemove': void files.remove(m.path); break;
+    // Graphics of the player's own have come in or gone out: the game takes them up when it starts
+    case 'again': if (!warned) location.reload(); break;
     case 'downloadComes': files.busy('Saving...'); break;
     case 'download': files.download(m); break;
     case 'downloadFailed': files.downloadFailed(m); break;
@@ -569,6 +573,7 @@ worker.onmessage = (ev: MessageEvent) => {
       break;
     case 'leaveWarning':
       if (TRACE) console.log('leave warning', m.enable);
+      warned = m.enable;
       if (m.enable) window.addEventListener('beforeunload', holdPage);
       else window.removeEventListener('beforeunload', holdPage);
       break;

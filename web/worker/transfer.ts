@@ -1,34 +1,49 @@
-// Saves, replays and maps out of the browser and in again (Docs/WebPort/DESIGN.md 6.5; work package
-// P6.6). Out: a folder of the game, or everything the player has made, as a zip file whose paths
+// Saves, replays and maps out of the browser and in again (Docs/WebPort/DESIGN.md 6.5; work packages
+// P6.6 and P6.17), and campaigns, music and graphics of the player's own. Out: a folder of the game, or everything the player has made, as a zip file whose paths
 // are those of the game's folder, so that it can be unpacked into the desktop game. In: such a
 // file, or the files and folders of the desktop game as they are.
 //
-// Files that come in may be a stranger's. They are sorted into saved games, maps and campaign
-// progress by what they are, and nothing else is taken; names and contents are checked against what
+// Files that come in may be a stranger's. They are sorted into saved games, maps, campaigns,
+// a campaign's progress, music and graphics by what they are, and nothing else is taken; names and contents are checked against what
 // the game itself would write; each thing goes into the one folder it belongs in; and what is there
 // already is replaced only when the player has said so (`Choice`).
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { pathKey } from '../wasi/vfs.ts';
-import type { MemFS, VDir } from '../wasi/vfs.ts';
+import type { MemFS, VDir, VNode } from '../wasi/vfs.ts';
 import { ZipError, inflate, readZip, writeZip } from './zip.ts';
 
 export const GAME = '/kmr';
-export type Folder = 'Saves' | 'SavesMP' | 'SavesCMP' | 'Maps' | 'MapsMP' | 'MapsDL';
-const FOLDERS: Folder[] = ['Saves', 'SavesMP', 'SavesCMP', 'Maps', 'MapsMP', 'MapsDL'];
+export type Folder = 'Saves' | 'SavesMP' | 'SavesCMP' | 'Maps' | 'MapsMP' | 'MapsDL' | 'Campaigns' | 'Music' | 'Modding graphics';
+const FOLDERS: Folder[] = ['Saves', 'SavesMP', 'SavesCMP', 'Maps', 'MapsMP', 'MapsDL', 'Campaigns', 'Music', 'Modding graphics'];
 /** A folder as the game's code numbers it (KMR_FOLDER_ in KM_HostAPI). */
 export const folderNumber = (folder: Folder): number => FOLDERS.indexOf(folder);
-export type Kind = 'save' | 'map' | 'progress';
-const kindOf = (folder: Folder): Kind => (folder === 'SavesCMP' ? 'progress' : folder.startsWith('Saves') ? 'save' : 'map');
+export type Kind = 'save' | 'map' | 'progress' | 'campaign' | 'music' | 'graphics';
+const KINDS: Record<Folder, Kind> = {
+  Saves: 'save', SavesMP: 'save', SavesCMP: 'progress', Maps: 'map', MapsMP: 'map', MapsDL: 'map',
+  Campaigns: 'campaign', Music: 'music', 'Modding graphics': 'graphics',
+};
+const kindOf = (folder: Folder): Kind => KINDS[folder];
+/** These are one file each in their folder; the others have a folder of their own. */
+const isFile = (kind: Kind) => kind === 'progress' || kind === 'music';
 
 /** A saved game is these, all named after it; the game lists it only with the first three. */
 const SAVE_NEEDS = ['sav', 'bas', 'rpl'];
 const SAVE_FILES = [...SAVE_NEEDS, 'spt', 'sloc'];
 /** What the game itself passes on with a map (KM_NetFileTransfer), and nothing else. */
 const MAP_FILES = ['dat', 'map', 'txt', 'script', 'libx', 'wav', 'ogg', 'pdf', 'tiles'];
+/** A campaign has info.cmp and its pictures, and a folder for each mission, with briefings read aloud. */
+const CAMPAIGN_FILES = [...MAP_FILES, 'cmp', 'rxx', 'mp3', 'mp2'];
+/** What the game's player of music takes (TKMMusicLib.ScanTracks). */
+const MUSIC_FILES = ['mp3', 'mp2', 'mp1', 'ogg', 'wav'];
+/** A picture instead of one of the game's: which of its lists and which number, its masks, its offsets, or
+ *  no picture at all ("Modding graphics", KM_ResSprites). */
+const PICTURE = /^[1-7]_(\d{1,5})([am]?\.png|\.txt)?$/i;
+const wantedIn = (kind: Kind, name: string): boolean => (kind === 'graphics' ? PICTURE.test(name)
+  : { save: SAVE_FILES, map: MAP_FILES, progress: ['xml'], campaign: CAMPAIGN_FILES, music: MUSIC_FILES }[kind].includes(extension(name)));
 
 const MB = 1048576;
-const LIMITS = { things: 1000, file: 64 * MB, all: 256 * MB, header: 8 * MB, progress: MB, mapSize: 256, hands: 27 };
+const LIMITS = { things: 1000, file: 64 * MB, all: 256 * MB, header: 8 * MB, progress: MB, mapSize: 256, hands: 27, missions: 64, nodes: 64, picture: 2048, pictures: 30000 };
 
 export interface Offered {
   path: string; // the file's name, or its path within the folder the player chose
@@ -41,6 +56,7 @@ export interface Item {
   folder: Folder;
   name: string;
   title: string; // what the player knows it by: the name, or the campaign's
+  id?: string; // a campaign's three letters, which its missions and its progress are named after
   /** new; the very same is there; another of this name is there; the game's own map has the name. */
   state: 'new' | 'same' | 'exists' | 'game';
   tells?: Tells;
@@ -219,7 +235,44 @@ export function checkProgress(data: Uint8Array, id: string): { title: string; op
   return { title: printable(own!.get('name') ?? '') || id, open: Number(own!.get('unlockedMission') ?? 0) + 1 };
 }
 
+/** Reads info.cmp (TKMCampaignSpec.LoadCMP), whose numbers the game takes as they are. */
+export function readCampaign(data: Uint8Array): { id: string; missions: number } {
+  const r = new Reader(data);
+  const id = String.fromCharCode(...r.bytes(r.word() === 3 ? 3 : r.left() + 1));
+  if (!/^[A-Za-z0-9]{3}$/.test(id)) throw new Refusal('its info.cmp is damaged');
+  const missions = r.byte();
+  if (missions < 1 || missions > LIMITS.missions) throw new Refusal('its info.cmp is damaged');
+  for (let i = 0; i < missions; i++) {
+    r.skip(4);
+    const nodes = r.byte();
+    if (nodes > LIMITS.nodes) throw new Refusal('its info.cmp is damaged');
+    r.skip(nodes * 4);
+    if (r.byte() > 1) throw new Refusal('its info.cmp is damaged');
+  }
+  return { id, missions };
+}
+
+/** Whether a file is the picture it says it is: a whole PNG of a size the game can take. */
+function checkPicture(data: Uint8Array): void {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const is = (at: number, ...b: number[]) => b.every((x, i) => data[at + i] === x);
+  if (data.length < 57 || !is(0, 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10) || !is(12, 0x49, 0x48, 0x44, 0x52)) throw new Refusal('a picture in it is not a PNG file');
+  if (!is(data.length - 8, 0x49, 0x45, 0x4e, 0x44)) throw new Refusal('a picture in it is not complete');
+  const [x, y] = [v.getUint32(16), v.getUint32(20)];
+  if (x < 1 || y < 1 || x > LIMITS.picture || y > LIMITS.picture) throw new Refusal('a picture in it is too large');
+}
+
+/** Whether a file is the kind of sound its name says, as far as its beginning tells. */
+function checkMusic(name: string, data: Uint8Array): void {
+  const text = (at: number, n: number) => String.fromCharCode(...data.subarray(at, at + n));
+  const good = { ogg: () => text(0, 4) === 'OggS', wav: () => text(0, 4) === 'RIFF' && text(8, 4) === 'WAVE' }[extension(name)]
+    // MPEG: a tag before it, or the first frame, maybe after some empty bytes
+    ?? (() => text(0, 3) === 'ID3' || data.subarray(0, 4096).some((b, i) => b === 0xff && data[i + 1] >= 0xe0 && data[i + 1] !== 0xff));
+  if (data.length < 128 || !good()) throw new Refusal('it is damaged or not music');
+}
+
 interface Found {
+  source: string; // the zip file it was in, without its extension, or ''
   segments: string[];
   size: number;
   read(): Promise<Uint8Array<ArrayBuffer>>;
@@ -245,7 +298,7 @@ async function openAll(offered: Offered[], refused: Refused[]): Promise<Found[]>
     }
     if (!begins(0x50, 0x4b, 3, 4) && !begins(0x50, 0x4b, 5, 6)) {
       if (low(path).endsWith('.zip')) refused.push({ name: path, why: 'it is damaged or not a zip file' });
-      else found.push({ segments: ['', ...partsOf(path)], size: blob.size, read: async () => new Uint8Array(await blob.arrayBuffer()) });
+      else found.push({ source: '', segments: ['', ...partsOf(path)], size: blob.size, read: async () => new Uint8Array(await blob.arrayBuffer()) });
       continue;
     }
     try {
@@ -255,7 +308,7 @@ async function openAll(offered: Offered[], refused: Refused[]): Promise<Found[]>
         // An archive that points out of its own folder is not an accident
         if (segments.includes('..') || /^[/\\]|^[A-Za-z]:/.test(e.path)) throw new Refusal('it tries to write outside the game\'s folders');
         // What macOS adds to an archive is not the player's
-        if (segments[0] !== '__MACOSX') found.push({ segments: [`zip ${zips}`, ...segments], size: e.size, read: e.read });
+        if (segments[0] !== '__MACOSX') found.push({ source: without(partsOf(path).pop() ?? ''), segments: [`zip ${zips}`, ...segments], size: e.size, read: e.read });
       }
     } catch (e) {
       refused.push({ name: path, why: why(e) });
@@ -287,19 +340,34 @@ function sortOut(found: Found[], refused: Refused[]): { groups: Group[]; left: n
     const parts = dir.split('/');
     return FOLDERS.find((f) => low(f) === parts[parts.length - 2]) ?? FOLDERS.find((f) => low(f) === parts[parts.length - 1]);
   };
+  // Campaigns: a folder with an info.cmp, and all that is in it
+  for (const [dir, files] of dirs) {
+    const cmp = files.get('info.cmp');
+    if (!cmp || used.has(cmp)) continue;
+    const depth = cmp.segments.length - 1;
+    const inside = found.filter((f) => !used.has(f) && (dir === '' ? f === cmp : `${low(f.segments.slice(0, -1).join('/'))}/`.startsWith(`${dir}/`)));
+    inside.forEach((f) => used.add(f));
+    if (dir === '') {
+      refused.push({ name: 'info.cmp', why: 'choose a zip file of the whole campaign' });
+      continue;
+    }
+    groups.push({
+      kind: 'campaign', folder: 'Campaigns', name: depth > 1 ? cmp.segments[depth - 1] : cmp.source,
+      files: inside.filter((f) => wantedIn('campaign', f.segments[f.segments.length - 1])).map((f) => ({ name: f.segments.slice(depth).join('/'), file: f })),
+    });
+  }
   for (const [dir, files] of dirs) {
     const base = (f: Found) => without(f.segments[f.segments.length - 1]);
     // Maps: a folder with a .dat and a .map of one name. All that is in it, and in the folders
     // within it, belongs to the map; loose files belong to it by name
     for (const [key, file] of files) {
-      if (extension(key) !== 'map') continue;
+      if (extension(key) !== 'map' || used.has(file)) continue;
       const name = base(file);
       if (!files.has(`${without(key)}.dat`)) {
         refused.push({ name, why: 'choose all files of the map together' });
         used.add(file);
         continue;
       }
-      const parent = dir.split('/').slice(0, -1).join('/');
       const loose = !dir.includes('/') && !dir.startsWith('zip');
       const files_: Group['files'] = [];
       for (const [d, inside] of dirs) {
@@ -313,17 +381,13 @@ function sortOut(found: Found[], refused: Refused[]): { groups: Group[]; left: n
         }
       }
       files_.forEach((f) => used.add(f.file));
-      if (dirs.get(parent)?.has('info.cmp')) {
-        refused.push({ name, why: 'it is part of a campaign' });
-        continue;
-      }
       // Not MapsDL, where the game keeps what a multiplayer host sent: from there its list of single
       // maps shows only those made for it
       const folder = lay(dir);
       groups.push({ kind: 'map', folder: folder && kindOf(folder) === 'map' ? folder : 'Maps', name, files: files_ });
     }
     // Saved games: files of one name
-    for (const key of new Set([...files.keys()].filter((k) => SAVE_NEEDS.includes(extension(k))).map(without))) {
+    for (const key of new Set([...files].filter(([k, f]) => SAVE_NEEDS.includes(extension(k)) && !used.has(f)).map(([k]) => without(k)))) {
       const some = files.get(`${key}.sav`) ?? files.get(`${key}.bas`) ?? files.get(`${key}.rpl`)!;
       const name = base(some);
       const own = SAVE_FILES.flatMap((e) => files.get(`${key}.${e}`) ?? []);
@@ -347,12 +411,42 @@ function sortOut(found: Found[], refused: Refused[]): { groups: Group[]; left: n
       }
     }
   }
+  // What is left may be graphics and music. Those of one zip file, or of one folder, belong together
+  const mods = new Map<string, { name: string; files: Found[] }>();
+  for (const f of found) {
+    if (used.has(f) || !PICTURE.test(f.segments[f.segments.length - 1])) continue;
+    const at = f.segments.findIndex((s) => low(s) === 'modding graphics');
+    const own = at >= 0 && f.segments.length > at + 2;
+    const name = own ? f.segments[at + 1] : f.source || (f.segments.length > 2 && at !== 1 ? f.segments[1] : 'Pictures');
+    const key = low(own ? f.segments.slice(0, at + 2).join('/') : f.segments[0] + (f.source ? '' : `/${name}`));
+    if (!mods.has(key)) mods.set(key, { name, files: [] });
+    mods.get(key)!.files.push(f);
+    used.add(f);
+  }
+  for (const { name, files } of mods.values()) {
+    let depth = files[0].segments.length - 1; // what is before the folder they share is not part of it
+    for (const f of files) {
+      depth = Math.min(depth, f.segments.length - 1);
+      while (f.segments.slice(0, depth).some((s, i) => low(s) !== low(files[0].segments[i]))) depth--;
+    }
+    groups.push({ kind: 'graphics', folder: 'Modding graphics', name, files: files.map((f) => ({ name: f.segments.slice(depth).join('/'), file: f })) });
+  }
+  for (const f of found) {
+    const name = f.segments[f.segments.length - 1];
+    if (used.has(f) || !MUSIC_FILES.includes(extension(name))) continue;
+    // The game's own sounds, in a folder of the desktop game
+    if (f.segments.slice(1, -1).some((s) => /^(data|sounds|campaigns|maps|mapsmp|mapsdl)$/i.test(s))) continue;
+    used.add(f);
+    groups.push({ kind: 'music', folder: 'Music', name, files: [{ name, file: f }] });
+  }
   return { groups, left: found.filter((f) => !used.has(f)).length };
 }
 
 const filesAt = (fs: MemFS, dir: VDir) => [...fs.files(dir)];
 const placeOf = (item: { kind: Kind; folder: Folder; name: string }) =>
-  (item.kind === 'progress' ? `${GAME}/${item.folder}/${item.name}.xml` : `${GAME}/${item.folder}/${item.name}`);
+  `${GAME}/${item.folder}/${item.name}${item.kind === 'progress' ? '.xml' : ''}`;
+const isBase = (fs: MemFS, node: VNode) =>
+  (node.kind === 'dir' ? filesAt(fs, node).some(({ path }) => fs.base.has(pathKey(path))) : fs.base.has(pathKey(fs.pathOf(node))));
 const bytesAt = (fs: MemFS, path: string) => fs.readFile(path);
 
 const equal = (a: Uint8Array, b: Uint8Array | undefined) => {
@@ -361,8 +455,37 @@ const equal = (a: Uint8Array, b: Uint8Array | undefined) => {
   return true;
 };
 
+/** The campaign with these three letters, whatever its folder is called: the game knows it by them. */
+function campaignOf(fs: MemFS, id: string): VDir | undefined {
+  const all = fs.resolve(fs.root, `${GAME}/Campaigns`);
+  for (const node of all?.kind === 'dir' ? all.children.values() : []) {
+    if (node.kind !== 'dir') continue;
+    try {
+      if (low(readCampaign(bytesAt(fs, `${fs.pathOf(node)}/info.cmp`)!).id) === low(id)) return node;
+    } catch { /* it has none, or a damaged one */ }
+  }
+  return undefined;
+}
+
 /** Says of an item whether something is in its place, and what. */
 async function compare(fs: MemFS, item: Item): Promise<void> {
+  if (item.kind === 'campaign' || item.kind === 'music') {
+    const node = item.kind === 'campaign' ? campaignOf(fs, item.id!) : fs.resolve(fs.root, placeOf(item));
+    if (!node) {
+      if (fs.resolve(fs.root, placeOf(item))) item.name = item.title = freeName(fs, item); // another campaign's folder
+      return;
+    }
+    // The game's own are told by their sizes: to read them, they would have to be fetched first
+    const base = isBase(fs, node);
+    const same = item.files.every((f) => {
+      const file = node.kind === 'file' ? node : fs.resolve(node, f.name);
+      return file?.kind === 'file' && (base ? file.size === f.data.length : equal(f.data, bytesAt(fs, fs.pathOf(file))));
+    });
+    if (!same && base && item.kind === 'campaign') throw new Refusal('the game has this campaign already');
+    if (item.kind === 'campaign') item.name = item.title = node.name;
+    item.state = same ? 'same' : base ? 'game' : 'exists';
+    return;
+  }
   const place = placeOf(item);
   const there = fs.resolve(fs.root, place);
   if (!there) return;
@@ -371,7 +494,7 @@ async function compare(fs: MemFS, item: Item): Promise<void> {
     item.state = 'same';
     return;
   }
-  item.state = there.kind === 'dir' && filesAt(fs, there).some(({ path }) => fs.base.has(pathKey(path))) ? 'game' : 'exists';
+  item.state = isBase(fs, there) ? 'game' : 'exists';
   if (item.kind === 'save') {
     const sav = bytesAt(fs, `${place}/${item.name}.sav`);
     item.there = sav && await readSave(sav.slice()).then(savedAt, () => undefined);
@@ -424,6 +547,24 @@ export async function examine(offered: Offered[], fs: MemFS, version: string): P
       } else if (g.kind === 'map') {
         readMap(file('map'));
         checkMission(file('dat'));
+      } else if (g.kind === 'campaign') {
+        const { id, missions } = readCampaign(item.files.find((f) => low(f.name) === 'info.cmp')!.data);
+        item.id = id;
+        for (let i = 1; i <= missions; i++) {
+          const mission = `${id}${String(i).padStart(2, '0')}`;
+          const part = (e: string) => item.files.find((f) => low(f.name) === low(`${mission}/${mission}.${e}`))?.data;
+          if (!part('dat') || !part('map')) throw new Refusal(`its mission ${i} is missing`);
+          readMap(part('map')!);
+          checkMission(part('dat')!);
+        }
+      } else if (g.kind === 'music') {
+        checkMusic(name, files[0].data);
+      } else if (g.kind === 'graphics') {
+        for (const f of files) {
+          const number = Number(PICTURE.exec(f.name.split('/').pop()!)![1]);
+          if (number < 1 || number > LIMITS.pictures) throw new Refusal('the number of a picture in it is too high');
+          if (extension(f.name) === 'png') checkPicture(f.data);
+        }
       } else {
         const { title, open } = checkProgress(files[0].data, g.name);
         Object.assign(item, { title, tells: { open } });
@@ -443,9 +584,11 @@ function renamed(files: Item['files'], from: string, to: string): Item['files'] 
 }
 
 function freeName(fs: MemFS, item: Item): string {
+  const type = item.kind === 'music' ? `.${extension(item.name)}` : '';
+  const stem = type ? without(item.name) : item.name;
   for (let n = 2; ; n++) {
-    const end = ` (${n})`;
-    const name = item.name.slice(0, (item.kind === 'save' ? LONGEST_SAVE : 100) - end.length).trimEnd() + end;
+    const end = ` (${n})${type}`;
+    const name = stem.slice(0, (item.kind === 'save' ? LONGEST_SAVE : 100) - end.length).trimEnd() + end;
     if (!fs.resolve(fs.root, placeOf({ ...item, name }))) return name;
   }
 }
@@ -457,24 +600,22 @@ export function store(fs: MemFS, item: Item, choice: Choice): string | undefined
   if (item.state === 'same' && there) return item.kind === 'progress' ? item.name : there.name;
   // Without the player's word nothing is replaced: another import may have taken the place since.
   // The game's own maps never are
-  const own = there?.kind === 'dir' && filesAt(fs, there).some(({ path }) => fs.base.has(pathKey(path)));
-  const replace = there !== undefined && choice === 'replace' && !own;
-  if (there && !replace && item.kind === 'progress') return undefined; // one file for each campaign
+  const replace = there !== undefined && choice === 'replace' && !isBase(fs, there);
+  if (there && !replace && (item.kind === 'progress' || item.kind === 'campaign')) return undefined; // one for each campaign
   const name = there && !replace ? freeName(fs, item) : item.name;
   if (there && replace) {
     fs.mark(there);
     fs.detach(there.parent!, there.name);
   }
-  const files = name === item.name ? item.files : renamed(item.files, item.name, name);
+  const files = name === item.name || (item.kind !== 'save' && item.kind !== 'map') ? item.files : renamed(item.files, item.name, name);
   const place = placeOf({ ...item, name });
-  for (const f of files) fs.mark(fs.writeFile(item.kind === 'progress' ? place : `${place}/${f.name}`, f.data));
+  for (const f of files) fs.mark(fs.writeFile(isFile(item.kind) ? place : `${place}/${f.name}`, f.data));
   return name;
 }
 
 /** The files of one save or map, with their paths in the game's folder. */
 function filesOf(fs: MemFS, folder: Folder, dir: VDir): { path: string; data: Uint8Array<ArrayBuffer>; time: Date }[] {
-  const wanted = kindOf(folder) === 'save' ? SAVE_FILES : MAP_FILES;
-  return filesAt(fs, dir).filter(({ path }) => wanted.includes(extension(path))).map(({ path, file }) => {
+  return filesAt(fs, dir).filter(({ path }) => wantedIn(kindOf(folder), path.split('/').pop()!)).map(({ path, file }) => {
     if (!fs.materialize(file)) throw new Error('there is no connection');
     return { path: path.slice(GAME.length + 1), data: file.data.slice(0, file.size) as Uint8Array<ArrayBuffer>, time: new Date(Number(file.mtime / 1_000_000n)) };
   });
@@ -485,7 +626,7 @@ export async function exportOne(fs: MemFS, path: string): Promise<{ name: string
   const parts = path.replace(/\\/g, '/').split('/').filter((p) => p !== '');
   const folder = FOLDERS.find((f) => low(f) === low(parts[parts.length - 2] ?? ''));
   const dir = fs.resolve(fs.root, path);
-  if (!folder || kindOf(folder) === 'progress' || dir?.kind !== 'dir') throw new Error('there is nothing to save to a file');
+  if (!folder || isFile(kindOf(folder)) || dir?.kind !== 'dir') throw new Error('there is nothing to save to a file');
   return { name: `KaM ${kindOf(folder)} - ${dir.name}.zip`, blob: await writeZip(filesOf(fs, folder, dir)) };
 }
 
@@ -498,8 +639,11 @@ function own(fs: MemFS, kept: Kept): { folder: Folder; dir?: VDir; path?: string
     const at = fs.resolve(fs.root, `${GAME}/${folder}`);
     if (at?.kind !== 'dir') continue;
     for (const node of at.children.values()) {
-      if (folder === 'SavesCMP') {
-        if (node.kind === 'file' && extension(node.name) === 'xml') list.push({ folder, path: fs.pathOf(node) });
+      const kind = kindOf(folder);
+      if (isFile(kind)) {
+        if (node.kind === 'file' && wantedIn(kind, node.name) && (kind === 'progress' || kept(pathKey(fs.pathOf(node))))) list.push({ folder, path: fs.pathOf(node) });
+      } else if (kind === 'campaign' || kind === 'graphics') {
+        if (node.kind === 'dir' && filesAt(fs, node).some(({ path }) => kept(pathKey(path)))) list.push({ folder, dir: node });
       } else if (node.kind === 'dir' && !(kindOf(folder) === 'save' && internal(node.name))) {
         const names = filesAt(fs, node).filter(({ path }) => (kindOf(folder) === 'save' ? SAVE_FILES : MAP_FILES).includes(extension(path)));
         const whole = kindOf(folder) === 'save' ? SAVE_NEEDS : ['dat', 'map'];
@@ -511,7 +655,23 @@ function own(fs: MemFS, kept: Kept): { folder: Folder; dir?: VDir; path?: string
 }
 
 
-/** Everything the player has made: saves, maps and how far the campaigns are. */
+/** Whether something in the game's folders is the player's own, by its path. */
+export function isOwn(fs: MemFS, path: string): boolean {
+  const node = fs.resolve(fs.root, path);
+  return node !== undefined && !isBase(fs, node);
+}
+
+/** Takes something of the player's own out: a campaign, a track, graphics. Returns the folder it was in. */
+export function remove(fs: MemFS, path: string): Folder | undefined {
+  const node = fs.resolve(fs.root, path);
+  const folder = FOLDERS.find((f) => node?.parent && low(fs.pathOf(node.parent)) === low(`${GAME}/${f}`));
+  if (!node || !folder || isBase(fs, node)) return undefined;
+  fs.mark(node);
+  fs.detach(node.parent!, node.name);
+  return folder;
+}
+
+/** Everything the player has made or brought in: saves, maps, how far the campaigns are, campaigns, music and graphics. */
 export async function exportAll(fs: MemFS, kept: Kept, now = new Date()): Promise<{ name: string; blob: Blob }> {
   const files = own(fs, kept).flatMap((o) => (o.dir ? filesOf(fs, o.folder, o.dir)
     : [{ path: o.path!.slice(GAME.length + 1), data: fs.readFile(o.path!)!.slice() as Uint8Array<ArrayBuffer> }]));
