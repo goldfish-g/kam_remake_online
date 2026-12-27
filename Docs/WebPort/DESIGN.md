@@ -662,7 +662,7 @@ The game asks for what has arrived, from `UpdateStateIdle`, in the order it came
 
 `services/relay` (Go). It is reached at `relay/` beside the site, through the site's own server, so it needs no address and no certificate of its own.
 
-- `relay/connect?host=<name>&port=<n>`, binary messages. The relay opens a TCP connection with `TCP_NODELAY` and copies bytes both ways. It sends the one text message `connected` once the server has answered; before that the game counts as connecting.
+- `play?pass=<pass>&host=<name>&port=<n>`, binary messages. The site's server checks the pass and hands the connection on to the relay (`/connect` there); the page has asked for it at `relay/pass` right before. A pass is good for one connection within a minute. Safari sends no password with a WebSocket, so a proxy that asks for one has to leave `/play` open, and this is what guards it (`services/relay/README.md`, "The way in"). It is the same in every browser. The relay opens a TCP connection with `TCP_NODELAY` and copies bytes both ways. It sends the one text message `connected` once the server has answered; before that the game counts as connecting.
 - Close codes: 4001 not a server it leads to, 4002 the server does not answer, 4003 too many connections; 1000 when the server closes.
 - **Allow-list:** the servers it was started with. Only if it was started with a master server as well: that one's list, refreshed every 30 seconds, the listed port alone, and never an address of a private network, whatever a name on the list leads to.
 - Limits for each player's address: connections at once, and bytes per second.

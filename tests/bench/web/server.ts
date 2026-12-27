@@ -2,13 +2,14 @@
 // browsers send back: each T3 result in a file of its own; the game's counters (web/shell/stats.ts)
 // in one file for each visit, replaced as the visit goes on. A WebSocket on /echo gets back what it
 // sends (trial T7 item a: does a hidden page keep its connection?).
-// With RELAY=<host:port> what comes for /relay/ goes on to the relay (services/relay), WebSockets too.
+// With RELAY=<host:port> the page reaches the relay (services/relay): at /relay/ the list of servers, at /play the
+// connections to them, for which each needs a pass (below).
 // Usage: node server.ts <web root> <port> <reports directory>
 // A file with a .br or .gz copy next to it is sent compressed to browsers that accept that: brotli
 // only over HTTPS (or to localhost), gzip everywhere.
 import { createServer, request } from 'node:http';
 import type { IncomingMessage } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Socket } from 'node:net';
 import { readFile, readdir, rename, rm, writeFile, mkdir, access, stat } from 'node:fs/promises';
 import { join, extname, relative as within, resolve, sep } from 'node:path';
@@ -44,18 +45,54 @@ async function hashOf(path: string): Promise<string> {
   return hash;
 }
 
+// Safari sends no password with a WebSocket. So a proxy that asks for one leaves /play open (services/relay/README.md),
+// and whoever comes there has to bring a pass. The page gets it at /relay/pass, behind the password, right before it
+// connects. It is good for one connection within a minute
+const PASS_MS = Number(process.env.PASS_MS ?? 60_000);
+const PASSES = 1000; // at once; then the oldest make room
+const passes = new Map<string, number>(); // until when, the oldest first
+function newPass(): string {
+  const now = performance.now();
+  for (const [old, until] of passes) {
+    if (until > now && passes.size < PASSES) break;
+    passes.delete(old);
+  }
+  const pass = randomBytes(32).toString('base64url');
+  passes.set(pass, now + PASS_MS);
+  return pass;
+}
+/** Whether this connection may be made: with a pass, which is used up by it, and from a page of this site. */
+function admitted(req: IncomingMessage, asked: URLSearchParams): boolean {
+  const pass = asked.get('pass') ?? '';
+  const until = passes.get(pass);
+  passes.delete(pass);
+  return until !== undefined && until > performance.now() && req.method === 'GET' && !!req.headers.host
+    && URL.parse(req.headers.origin ?? '')?.host === req.headers.host;
+}
+// Anybody can knock there: all get the same short answer, and the log a line a minute
+let refusals = 0;
+function refuse(socket: Socket): void {
+  if (refusals++ === 0) setTimeout(() => { console.log(`PLAY refused ${refusals} in a minute`); refusals = 0; }, 60_000).unref();
+  socket.on('error', () => {});
+  socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
+}
+
 /** The same request to the relay, which learns for whom it is: every proxy adds the address it saw. */
-function toRelay(req: IncomingMessage) {
+function toRelay(req: IncomingMessage, path: string) {
   const seen = [req.headers['x-forwarded-for'], req.socket.remoteAddress].filter(Boolean).join(', ');
   const [host, port] = relay!.split(':');
   // The password before the site is nothing the relay needs to know
   const { authorization: _, ...headers } = req.headers;
-  return request({ host, port, method: req.method, path: req.url!.slice('/relay'.length), headers: { ...headers, 'x-forwarded-for': seen } });
+  return request({ host, port, method: req.method, path, headers: { ...headers, 'x-forwarded-for': seen } });
 }
 
 const server = createServer(async (req, res) => {
-  if (relay && req.method === 'GET' && req.url?.startsWith('/relay/')) {
-    const on = toRelay(req);
+  if (relay && req.method === 'GET' && req.url === '/relay/pass') {
+    res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }).end(newPass());
+    return;
+  }
+  if (relay && req.method === 'GET' && /^\/relay\/(health$|master\/)/.test(req.url!)) {
+    const on = toRelay(req, req.url!.slice('/relay'.length));
     on.on('response', (r) => { res.writeHead(r.statusCode!, r.headers); r.pipe(res); });
     on.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
     on.end();
@@ -154,8 +191,11 @@ const server = createServer(async (req, res) => {
 // WebSocket frames as RFC 6455 has them: short text messages come back, pings are answered, and a
 // close is confirmed. Nothing the echo check does not send (long or split messages) is handled
 server.on('upgrade', (req, socket: Socket, head: Buffer) => {
-  if (relay && req.url?.startsWith('/relay/connect?')) {
-    const on = toRelay(req);
+  if (relay && /^\/play(\?|$)/.test(req.url!)) {
+    const asked = new URLSearchParams(req.url!.slice('/play?'.length));
+    if (!admitted(req, asked)) return refuse(socket);
+    asked.delete('pass');
+    const on = toRelay(req, `/connect?${asked}`);
     const end = () => { socket.destroy(); on.destroy(); };
     socket.on('error', end);
     on.on('error', end);

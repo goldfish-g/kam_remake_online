@@ -3,6 +3,9 @@
 // (services/relay). The relay says "connected" once the server has answered; everything after that is
 // the server's bytes, and ours. The game asks for what has arrived when it is ready for it.
 //
+// Before each connection the page asks the site for a pass, which lets it in once: Safari sends no password with a
+// WebSocket, so the site cannot ask for one there (tests/bench/web/server.ts). It is the same in every browser.
+//
 // The master server is asked through the relay as well: of the address the game asks for, only the
 // page's name and its question are used, so nothing but the relay is ever spoken to from here.
 //
@@ -17,7 +20,7 @@ const PAGES = ['serverquery.php', 'announcements.php', 'maps.php'];
 const PATIENCE = 10000;
 
 interface Line {
-  socket: WebSocket;
+  socket?: WebSocket; // once the page has its pass
   state: number;
   arrived: Uint8Array[];
   used: number; // of the first of them
@@ -41,28 +44,32 @@ export class Net {
   }
 
   open(host: string, port: number): number {
-    const at = new URL('connect', this.relay);
-    at.protocol = at.protocol === 'https:' ? 'wss:' : 'ws:';
-    at.search = new URLSearchParams({ host, port: String(port) }).toString();
     const id = ++this.last;
     const started = performance.now();
     const tell = (what: string) => this.say(`${host}:${port} (${id}) ${what} after ${Math.round(performance.now() - started)} ms`);
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(at);
-    } catch {
-      this.lines.set(id, { socket: undefined!, state: NO_LINE, arrived: [], used: 0 });
-      return id;
-    }
-    socket.binaryType = 'arraybuffer';
-    const line: Line = { socket, state: CONNECTING, arrived: [], used: 0 };
+    const line: Line = { state: CONNECTING, arrived: [], used: 0 };
     this.lines.set(id, line);
+    fetch(new URL('pass', this.relay), { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const pass = await r.text();
+        if (this.lines.get(id) === line) this.connect(line, { pass, host, port: String(port) }, tell); // not given up meanwhile
+      })
+      .catch((e) => { line.state = NO_LINE; tell(`gets no pass (${e?.message ?? e})`); });
+    return id;
+  }
+
+  private connect(line: Line, asked: Record<string, string>, tell: (what: string) => void): void {
+    const at = new URL('../play', this.relay);
+    at.protocol = at.protocol === 'https:' ? 'wss:' : 'ws:';
+    at.search = new URLSearchParams(asked).toString();
+    const socket = line.socket = new WebSocket(at);
+    socket.binaryType = 'arraybuffer';
     socket.onmessage = ({ data }) => {
       if (typeof data === 'string') { line.state = OPEN; tell('is there'); this.count(); }
       else if (data.byteLength > 0) line.arrived.push(new Uint8Array(data));
     };
     socket.onclose = ({ code }) => { line.state = line.state === OPEN ? CLOSED : REASONS[code] ?? NO_LINE; tell(`closed with ${code}`); this.count(); };
-    return id;
   }
 
   state(id: number): number {
@@ -72,7 +79,7 @@ export class Net {
   /** `bytes` may be the game's own memory: the browser takes a copy. */
   send(id: number, bytes: Uint8Array<ArrayBuffer>): void {
     const line = this.lines.get(id);
-    if (line?.state === OPEN) line.socket.send(bytes);
+    if (line?.state === OPEN) line.socket!.send(bytes);
   }
 
   unsent(id: number): number {
@@ -102,8 +109,8 @@ export class Net {
     const line = this.lines.get(id);
     this.lines.delete(id);
     this.count();
+    if (line?.state === CONNECTING) this.say(`(${id}) given up before the server answered`);
     if (!line?.socket) return;
-    if (line.state === CONNECTING) this.say(`(${id}) given up before the server answered`);
     line.socket.onmessage = line.socket.onclose = null;
     line.socket.close();
   }

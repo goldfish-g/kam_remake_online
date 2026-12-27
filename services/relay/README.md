@@ -21,4 +21,43 @@ It announces nothing to anyone. It writes down no names and no messages, only ho
 
 `-proxies` has to be right. Too low, and all players count as one address, that of a proxy, and share its limit. Too high, and a player can write an address of their own choice.
 
+## The way in
+
+Browsers do not speak to the relay themselves but to the site's server (`tests/bench/web/server.ts`, started with `RELAY`). It hands on two things, and nothing else:
+
+- `relay/health` and `relay/master/...`, pages like all others of the site;
+- `play?pass=<pass>&host=<name>&port=<n>`, a WebSocket, as `/connect` here. The page asks for the pass at `relay/pass` right before it connects. A pass is random, good for one connection, and for a minute.
+
+A WebSocket without a good pass, or from a page of another site, gets the same short 404 whatever was wrong. Neither the relay nor the game server hears of it, and the site's log has one line a minute with their number.
+
+This is for sites behind a proxy that asks for a password: Safari sends none with a WebSocket. The proxy leaves `/play` alone open, and the page, which gives out the passes, stays behind the password. All browsers come in this way. In nginx, in the `server` block of the site:
+
+```nginx
+location = /play {
+    auth_basic off;
+    access_log off;
+    limit_req zone=kmr_play burst=30 nodelay;
+    limit_req_status 404;
+    limit_req_log_level info;
+    client_max_body_size 1k;
+    if ($request_method != GET) { return 404; }
+    if ($http_upgrade !~* "^websocket$") { return 404; }
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Authorization "";
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+    proxy_pass http://<the site's server>/play$is_args$args;
+}
+```
+
+and outside of it, in the `http` block, what one address may ask for: `limit_req_zone $binary_remote_addr zone=kmr_play:1m rate=5r/s;`
+
+- `= /play` and the fixed address in `proxy_pass` belong together: however a request spells the path, the server is asked for `/play` and nothing else.
+- The site's server has to be the one that demands the pass **before** the proxy is opened.
+
 `tools/multiplayer.sh` builds and starts it beside the game server, in a Docker network without a way out. The image is built only if the tests pass.

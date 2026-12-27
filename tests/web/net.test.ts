@@ -16,9 +16,10 @@ const closing = (code: number) => frame(8, Buffer.from([code >> 8, code & 255]))
 
 const asked: string[] = [];
 const sockets: Socket[] = [];
-let got = Buffer.alloc(0);
+let got = Buffer.alloc(0), passes = 0;
 const server = createServer((req, res) => {
   asked.push(req.url!);
+  if (req.url === '/game/relay/pass') return void res.end(`pass-${++passes}`);
   if (req.url!.includes('coderev=slow')) return;
   if (req.url!.includes('coderev=bad')) return void res.writeHead(502).end('no');
   res.end(req.url!.includes('announcements') ? Buffer.from('Grüße') : Buffer.from('B\u00fcrg,host,1,1,Unix\n', 'latin1'));
@@ -61,7 +62,7 @@ test('bytes both ways, in order, in pieces as large as the game takes them', asy
   await until(() => sockets.length === 1);
   await new Promise((ok) => setTimeout(ok, 50));
   assert.equal(net.state(id), CONNECTING, 'the relay is there, the server not yet');
-  assert.equal(asked.pop(), '/game/relay/connect?host=kmr-game&port=56789');
+  assert.deepEqual(asked, ['/game/relay/pass', '/game/play?pass=pass-1&host=kmr-game&port=56789']);
   sockets[0].write(frame(1, Buffer.from('connected')));
   await until(() => net.state(id) === OPEN);
 
@@ -104,13 +105,33 @@ test('why there is no connection', async () => {
   assert.equal(nowhere.state(id), NO_LINE);
 });
 
+test('without a pass there is no connection', async () => {
+  const none = new Net(`http://127.0.0.1:${(server.address() as AddressInfo).port}/no/coderev=bad/`);
+  asked.length = 0;
+  const id = none.open('kmr-game', 1);
+  await until(() => none.state(id) !== CONNECTING);
+  assert.equal(none.state(id), NO_LINE);
+  assert.deepEqual(asked, ['/no/coderev=bad/relay/pass']);
+});
+
+test('given up before the pass is there, nothing is opened', async () => {
+  const net = new Net(site);
+  asked.length = 0;
+  net.close(net.open('kmr-game', 1));
+  await until(() => asked.length === 1);
+  await new Promise((ok) => setTimeout(ok, 100));
+  assert.deepEqual(asked, ['/game/relay/pass']);
+});
+
 test('a connection the game gives up says nothing more', async () => {
   const net = new Net(site);
+  asked.length = 0;
   const id = net.open('kmr-game', 1);
   net.close(id);
   net.send(id, Uint8Array.from([1]));
   assert.equal(net.read(id, new Uint8Array(4)), 0);
   assert.equal(net.unsent(id), 0);
+  await until(() => asked.length === 1); // or the next test hears of it
 });
 
 test('the master server is asked through the relay, whatever its address', async () => {
