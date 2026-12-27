@@ -635,6 +635,14 @@ The original game's short films, at the places where the desktop version plays t
 - **On at first,** unlike on the desktop. The settings have the desktop's switches for films, on a site that has any.
 - **The files.** The release has them as H.264, MPEG-4 and MP3 in AVI and MP4, which not every browser plays. `tools/films.sh` makes WebM of them, VP9 and Opus, and a file for each language where one film holds several. `tools/web.sh films` puts them into a site. They are the original game's and are not in the repository. A site without them never mentions films.
 
+### 8.4 When the sound breaks
+
+- **The first round between two players** (shown by the laptop's own log and by its owner, for whom the game is clean without it): a noise filter for the microphone, DeepFilterNet, inside PipeWire. It works in the one thread that also feeds the speakers, and lets that thread sleep until its neural network has answered. When the network is slow the speakers get nothing in time, and after a second of delay the filter ends PipeWire with it. With such a filter here, made slow: 7 holes in 5 s, the sound's clock standing still, then no PipeWire any more, with the same message as in the laptop's log. With 100 ms ready in the page instead of 30 there were 5 holes and the same end, so a larger buffer is no cure. `node.passive = true` in the filter's `capture.props` lets it rest while nobody records.
+- **The sound comes back by itself** (2026-12-27, `AudioEngine.mend`). When the computer's sound system goes away, Chrome sends the context an `error`, suspends it and leaves it so. Three things about Chrome 156, all recorded here (PipeWire ended and started again under the page):
+  - A `resume` while there is no sound system fails, and every `resume` after that does nothing. The page used to ask at every click, so one click in those seconds made the game silent for good.
+  - `suspend` and then `resume` tries it anew each time. The page does so every second, and the music goes on where it stopped, about a second after the system is back.
+  - It has to be the same context. One that is made after such an outage says that it runs, and nobody hears it, in a page loaded again as well, although films play. Only another start of the browser is likely to help there, so the page never makes a second context while it plays.
+
 ## 9. Networking
 
 As built in P7.1 to P7.6. A site offers multiplayer only if it says that it has a relay (`"relay": true` in its `manifest.json`, put there by `tools/web.sh relay`). Without that word the button is hidden, as it was before.

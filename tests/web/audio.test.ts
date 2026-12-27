@@ -142,3 +142,85 @@ test('an OGG sound the browser cannot decode is dropped, and said once', async (
   assert.equal(warned.mock.callCount(), 1);
   assert.deepEqual([e.counts.dropped, e.counts.undecodable], [2, 1]);
 });
+
+// As Chrome 156 does it when the computer's sound system goes away and comes back (Docs/WebPort/DESIGN.md 8.4)
+test('the sound comes back by itself after the sound system was away, whatever the player presses', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let there = true, made = 0;
+  class Chromes extends EventTarget {
+    state = 'suspended';
+    tried = false; // to resume, since it was suspended last
+    currentTime = 0;
+    constructor() { super(); made++; Object.assign(this, { ...fakeContext().ctx, addEventListener: this.addEventListener, state: 'suspended' }); }
+    become(state: string) { this.state = state; this.dispatchEvent(new Event('statechange')); }
+    async suspend() { this.tried = false; if (this.state === 'running') this.become('suspended'); }
+    resume() {
+      if (this.state === 'running') return Promise.resolve();
+      if (!this.tried) setTimeout(() => (there ? this.become('running') : this.dispatchEvent(new Event('error'))), 300);
+      this.tried = true;
+      return new Promise<void>(() => {}); // Chrome does not answer when it fails
+    }
+    lose() { there = false; this.dispatchEvent(new Event('error')); this.become('suspended'); this.tried = false; }
+  }
+  const before = globalThis.AudioContext;
+  Object.assign(globalThis, { AudioContext: Chromes });
+  try {
+    const e = new AudioEngine();
+    const pass = async (ms: number, pressing = false) => {
+      for (let i = 0; i < ms / 100; i++) {
+        if (pressing && i % 5 === 0) e.start();
+        t.mock.timers.tick(100);
+        for (let k = 0; k < 10; k++) await Promise.resolve();
+      }
+    };
+    e.start();
+    await pass(500);
+    const ctx = e.ctx as unknown as Chromes;
+    assert.equal(ctx.state, 'running');
+    for (const [away, pressing] of [[7000, true], [100, false], [90000, true]] as const) {
+      ctx.lose();
+      await pass(away, pressing);
+      assert.equal(ctx.state, 'suspended', 'there is nothing to play on');
+      there = true;
+      await pass(7000, pressing);
+      assert.equal(ctx.state, 'running', `after ${away} ms`);
+    }
+    await pass(20000, true);
+    assert.equal(ctx.state, 'running');
+    assert.equal(made, 1, 'a new context would stay silent in Chrome');
+  } finally {
+    Object.assign(globalThis, { AudioContext: before });
+  }
+});
+
+test('the page suspends nothing unless the browser says that the sound system failed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const asked: string[] = [];
+  class Held extends EventTarget {
+    state = 'suspended';
+    constructor() { super(); Object.assign(this, { ...fakeContext().ctx, addEventListener: this.addEventListener, state: 'suspended' }); }
+    become(state: string) { this.state = state; this.dispatchEvent(new Event('statechange')); }
+    async suspend() { asked.push('suspend'); }
+    async resume() { asked.push('resume'); }
+  }
+  const before = globalThis.AudioContext;
+  Object.assign(globalThis, { AudioContext: Held });
+  try {
+    const e = new AudioEngine();
+    const pass = async (ms: number) => { for (let i = 0; i < ms / 100; i++) { t.mock.timers.tick(100); for (let k = 0; k < 10; k++) await Promise.resolve(); } };
+    e.start();
+    const ctx = e.ctx as unknown as Held;
+    // Not allowed yet; allowed; taken by the browser or a call (Safari says "interrupted"), and given back
+    for (const state of ['suspended', 'running', 'interrupted', 'running', 'suspended', 'running']) {
+      ctx.become(state);
+      await pass(20000);
+    }
+    assert.deepEqual(asked, ['resume'], 'the one of the press');
+    // A failure the browser has got over by itself
+    ctx.dispatchEvent(new Event('error'));
+    await pass(20000);
+    assert.deepEqual(asked, ['resume']);
+  } finally {
+    Object.assign(globalThis, { AudioContext: before });
+  }
+});

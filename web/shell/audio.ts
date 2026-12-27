@@ -104,6 +104,29 @@ export class AudioEngine {
   /** For trial T7 item c: plays started, dropped (no audio yet), and the delay from the worker. */
   counts = { played: 0, dropped: 0, delayTotal: 0, delayMax: 0, maxPlaying: 0, undecodable: 0 };
 
+  private mending = false;
+  /**
+   * The computer's sound system has gone away under the page. Chrome says so with an event, suspends the context, and
+   * leaves it so when the system is back, for good if somebody tries to resume it too early. What helps is to suspend it
+   * once more by hand and then to resume it: that fails with the same event until there is a sound system again. It has
+   * to be this context: one that is made after such a failure stays silent until the browser is started anew.
+   */
+  private async mend(ctx: AudioContext): Promise<void> {
+    if (this.mending) return;
+    this.mending = true;
+    const after = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    for (let tries = 0; this.ctx === ctx && ctx.state !== 'closed'; tries++) {
+      await after(tries < 60 ? 1000 : 5000);
+      if (runs(ctx)) break;
+      await Promise.race([ctx.suspend().catch(() => {}), after(1000)]);
+      const answer = new Promise((done) => { for (const e of ['error', 'statechange']) ctx.addEventListener(e, done, { once: true }); });
+      ctx.resume().catch(() => {});
+      await Promise.race([answer, after(3000)]);
+      if (runs(ctx)) break;
+    }
+    this.mending = false;
+  }
+
   /** On the player's input: makes the audio context, or resumes it (on touch, Chrome allows it on release). */
   start(): void {
     if (typeof AudioContext === 'undefined') return;
@@ -113,10 +136,11 @@ export class AudioEngine {
       let ctx: AudioContext;
       try { ctx = new AudioContext({ latencyHint: READY, sampleRate: 44100 }); }
       catch { ctx = new AudioContext({ latencyHint: READY }); }
+      ctx.addEventListener('error', () => this.mend(ctx));
       this.attach(ctx);
     }
     const ctx = this.ctx as AudioContext;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (ctx.state === 'suspended' && !this.mending) ctx.resume().catch(() => {});
   }
 
   /** Plays into `ctx` (an OfflineAudioContext in tests) through `destination` (its own by default). */
