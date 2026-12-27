@@ -536,6 +536,7 @@ worker.onmessage = (ev: MessageEvent) => {
       document.body.classList.toggle('mission', inFingers());
       document.body.classList.toggle('results', view === RESULTS);
       document.body.classList.toggle('typing', m.typing);
+      if (inFingers() && !m.typing) document.getElementById('typed')?.blur(); // nothing left to type into
       if (was !== inFingers()) { releaseAll(); resized(); }
       break;
     }

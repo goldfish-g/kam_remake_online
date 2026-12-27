@@ -139,8 +139,9 @@ export class TouchInput {
 }
 
 // The on-screen keyboard: a button (for the page to place) that focuses a hidden text field. What is typed there goes to
-// the game as characters; Backspace and Enter as keys. The field always holds one space, so that
-// Backspace has something to delete and keyboards report it.
+// the game as characters; Backspace and Enter as keys. A phone's keyboard hands over the whole word it is at with
+// every letter and may change it afterwards, so the game is told what became different in the field. The field
+// begins with a space, so that Backspace has something to delete and keyboards report it.
 /** A sign cut into a stone button as the game's own are: light, with its shade to the lower right */
 export function sign(path: string): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -155,6 +156,7 @@ export function sign(path: string): SVGSVGElement {
 
 export function onScreenKeyboard(send: (e: unknown) => void, backToGame: () => void): HTMLButtonElement {
   const field = document.createElement('input');
+  field.id = 'typed';
   field.type = 'text';
   field.autocomplete = 'off';
   field.setAttribute('autocapitalize', 'off');
@@ -162,20 +164,24 @@ export function onScreenKeyboard(send: (e: unknown) => void, backToGame: () => v
   field.spellcheck = false;
   // 16 px keeps mobile browsers from zooming the page on focus
   field.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;';
-  const reset = () => { field.value = ' '; field.setSelectionRange(1, 1); };
+  let told = ' ';
+  const reset = () => { field.value = told = ' '; field.setSelectionRange(1, 1); };
   const key = (vk: number) => {
     send({ kind: 'keyDown', vk, shift: 0, isFirst: true });
     send({ kind: 'keyUp', vk, shift: 0 });
   };
-  field.addEventListener('input', (e) => {
-    const ev = e as InputEvent;
-    if (ev.inputType === 'deleteContentBackward') key(8);
-    else if (ev.data) for (const ch of ev.data) send({ kind: 'char', codepoint: ch.codePointAt(0) });
-    reset();
+  field.addEventListener('input', () => {
+    const was = [...told], now = [...field.value];
+    let same = 0;
+    while (same < was.length && was[same] === now[same]) same++;
+    for (let i = same; i < was.length; i++) key(8);
+    for (const ch of now.slice(same)) send({ kind: 'char', codepoint: ch.codePointAt(0) });
+    told = field.value;
+    if (!told) reset();
   });
   field.addEventListener('keydown', (e) => {
     // Keys with no text; characters arrive through the input event
-    if (e.key === 'Enter') { key(13); e.preventDefault(); }
+    if (e.key === 'Enter') { key(13); reset(); e.preventDefault(); }
     else if (e.key === 'Escape') { key(27); field.blur(); backToGame(); }
     e.stopPropagation();
   });
