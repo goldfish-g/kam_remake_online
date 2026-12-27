@@ -4,7 +4,7 @@
 // addresses of the site stand for two places: http://kmr-server:8080, a plain one, and
 // http://127.0.0.1:8080, which counts as a secure one.
 //
-// Usage: transfer.mjs <chromium|firefox> <part ...>
+// Usage: transfer.mjs <chromium|firefox|webkit> <part ...>     (webkit: its game runs in the page, inframe.mjs)
 //   move    a game is saved in one browser, taken along, opened in another by touch and played on
 //   address the same within one browser, between the two addresses
 //   lists   the four lists and their buttons: a replay is watched, a map comes in and is played
@@ -16,11 +16,13 @@
 //   update  saves kept with an older build of the site (WITH/site-before) are there with this one
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { LAUNCH, OUT, engines, load, png, pastFilms, serve, sleep, until } from './lib.mjs';
+import { inFrame } from './inframe.mjs';
+import { LAUNCH, OUT, below, engines, load, pastFilms, png, serve, sleep, until } from './lib.mjs';
 import { readZip, writeZip } from '/w/site/worker/zip.js';
 
 const [name = 'chromium', ...parts] = process.argv.slice(2);
-const PLAIN = 'http://kmr-server:8080', SECURE = 'http://127.0.0.1:8080';
+const SECURE = 'http://127.0.0.1:8080';
+const PLAIN = name === 'webkit' ? SECURE : 'http://kmr-server:8080'; // WebKit finds no name without a network
 let failures = 0;
 const from = Date.now();
 const check = (what, ok, more = '') => {
@@ -34,9 +36,10 @@ await mkdir(OUT, { recursive: true });
 async function visit({ browser, context, url = PLAIN, viewport = [1024, 768], touch = false, tag }) {
   context ??= await browser.newContext({
     viewport: { width: viewport[0], height: viewport[1] }, acceptDownloads: true, hasTouch: touch,
-    ...(touch && name === 'chromium' ? { isMobile: true } : {}),
+    ...(touch && name !== 'firefox' ? { isMobile: true } : {}),
   });
   const page = await context.newPage();
+  if (name === 'webkit') await inFrame(page);
   const log = [];
   page.on('console', (m) => log.push(m.text()));
   page.on('pageerror', (e) => log.push(`PAGE ERROR ${e.message}`));
@@ -204,7 +207,7 @@ const PARTS = {
     const v = await visit({ browser, tag: 'lists' });
     await v.open();
     // Replays
-    await v.menu(512, 434, 1500);
+    await v.menu(512, below(434), 1500);
     await v.shot('replays-empty');
     check('a save comes in from the replay list', await v.choose(445, 686, native) === '');
     await sleep(1500);
@@ -216,7 +219,7 @@ const PARTS = {
     const moves = await until(async () => Buffer.compare(frame, await v.page.screenshot()) !== 0, 10000, 1000);
     check('it is watched', !v.log.some((l) => /game crashed|PAGE ERROR/.test(l)) && moves);
     await v.open();
-    await v.menu(512, 434, 1500);
+    await v.menu(512, below(434), 1500);
     await v.menu(300, 174);
     const replay = await v.file(() => v.menu(265, 686));
     check('the replay goes to a file', /Saves\/Long mission\/Long mission\.rpl/.test(names(replay.entries)), names(replay.entries));
@@ -242,12 +245,12 @@ const PARTS = {
     await sleep(2500);
     await v.shot('single-maps-mine');
     const back = await v.file(() => v.menu(642, 709));
-    check('it is selected in the list', back.name.includes('My own map'), back.name);
+    check('it is selected in the list', /My.own.map/.test(back.name), back.name);
 
     await v.menu(372, 709, 500); // Start
     await v.plays('the map is played', 'map-played');
     await v.open();
-    await v.menu(512, 394, 3000);
+    await v.menu(512, below(394), 3000);
     await v.menu(520, 104, 800);
     await v.shot('map-editor');
     const edited = await v.file(() => v.menu(412, 615));
@@ -255,6 +258,7 @@ const PARTS = {
     // Files dropped on the page: here in the list of maps, and where no list would show them
     const drop = async () => {
       const dropped = await v.page.evaluateHandle(({ bytes }) => {
+        DataTransferItem.prototype.webkitGetAsEntry = () => null; // WebKit's cannot be read of a file that is made up
         const d = new DataTransfer();
         d.items.add(new File([new Uint8Array(bytes)], 'dropped.zip'));
         return d;
@@ -442,7 +446,7 @@ const PARTS = {
 
   /** A track of the player's own is played by the game, and taken out again; graphics replace the game's. */
   async media(browser) {
-    const OPTIONS = [512, 474], [FIRST, OPEN, REMOVE] = [[180, 462], [163, 590], [298, 590]];
+    const OPTIONS = [512, below(474)], [FIRST, OPEN, REMOVE] = [[180, 462], [163, 590], [298, 590]];
     const v = await visit({ browser, tag: 'own-media' });
     await v.open();
     await v.menu(...OPTIONS, 1000);

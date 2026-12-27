@@ -123,6 +123,36 @@ test('given up before the pass is there, nothing is opened', async () => {
   assert.deepEqual(asked, ['/game/relay/pass']);
 });
 
+test('a connection on which nothing comes any more is given up, and what came before is read', async () => {
+  const net = new Net(site);
+  net.silence = 300;
+  const id = net.open('kmr-game', 1);
+  const n = sockets.length;
+  await until(() => sockets.length === n + 1);
+  const socket = sockets.at(-1)!;
+  socket.write(frame(1, Buffer.from('connected')));
+  await until(() => net.state(id) === OPEN);
+  // A word now and then, as from the game's server: it stays
+  for (let i = 0; i < 6; i++) {
+    socket.write(frame(2, Buffer.from([i])));
+    for (let k = 0; k < 10; k++) { await new Promise((ok) => setTimeout(ok, 10)); assert.equal(net.state(id), OPEN); }
+  }
+  const from = performance.now();
+  await until(() => net.state(id) !== OPEN);
+  assert.equal(net.state(id), CLOSED);
+  assert.ok(performance.now() - from > 150);
+  assert.equal(net.read(id, new Uint8Array(64)), 6);
+  // The game was not there for a while: that is not the server's silence
+  net.silence = 1500;
+  const other = net.open('kmr-game', 1);
+  await until(() => sockets.length === n + 2);
+  sockets.at(-1)!.write(frame(1, Buffer.from('connected')));
+  await until(() => net.state(other) === OPEN);
+  await new Promise((ok) => setTimeout(ok, 2000));
+  assert.equal(net.state(other), OPEN);
+  net.close(other);
+});
+
 test('a connection the game gives up says nothing more', async () => {
   const net = new Net(site);
   asked.length = 0;

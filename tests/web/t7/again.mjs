@@ -5,7 +5,7 @@
 //   WITH=<dir> tools/web.sh t7 again <out> [browser] update [deed [times]]     the first visits, and the
 //                          next one, are to the site of a version before, in <dir>/site-before; only the
 //                          deeds whose names hold the word, each done so many times
-import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', update = '', only = '', times = '1'] = process.argv.slice(2);
 const SITE = 'http://127.0.0.1:8080/?trace';
@@ -13,7 +13,7 @@ let failures = 0;
 const check = (ok, text, more = '') => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${text}${more ? ` (${more})` : ''}`); if (!ok) failures++; return ok; };
 let server;
 const site = async (before) => { await server?.stop(); server = await serve(8080, before ? '/with/site-before' : '/w/site'); };
-const OPTIONS = [512, 474];
+const OPTIONS = [512, below(474)];
 
 const browser = await engines[name].launch(LAUNCH[name]);
 let context, page, log, opened;

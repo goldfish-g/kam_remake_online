@@ -216,6 +216,12 @@ test('the page suspends nothing unless the browser says that the sound system fa
       await pass(20000);
     }
     assert.deepEqual(asked, ['resume'], 'the one of the press');
+    // Safari does not always give it back after a call: then the next press asks
+    ctx.become('interrupted');
+    e.start();
+    ctx.become('running');
+    e.start();
+    assert.deepEqual(asked.splice(1), ['resume'], 'once, and not while it runs');
     // A failure the browser has got over by itself
     ctx.dispatchEvent(new Event('error'));
     await pass(20000);

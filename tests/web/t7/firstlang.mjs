@@ -3,7 +3,7 @@
 // been here before.
 //
 // Usage: firstlang.mjs [chromium|firefox]
-import { LAUNCH, OUT, engines, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium'] = process.argv.slice(2);
 let failures = 0;
@@ -43,7 +43,7 @@ async function open(languages, profile) {
   return { context, says, visit, locale };
 }
 const choose = (y) => async (page) => { // a language in the options
-  await page.mouse.click(512, 474);
+  await page.mouse.click(512, below(474));
   await sleep(800);
   await page.mouse.click(706, y);
   await sleep(4000);

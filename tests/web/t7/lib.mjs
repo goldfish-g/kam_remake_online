@@ -2,7 +2,7 @@
 // (tools/web.sh t7 <check>): the project's test server over the site in /w/site, whose reports the
 // game's counters send (web/shell/stats.ts), and the browsers.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
@@ -14,6 +14,9 @@ export const REPORTS = join(OUT, 'reports');
 export const engines = { chromium, firefox, webkit };
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export const load = async () => (await readFile('/proc/loadavg', 'utf8')).split(' ').slice(0, 3).join(' ');
+
+/** Where a line of the main menu is that stands below "Multi player", which only a site with a relay has. */
+export const below = (y) => y + (existsSync('/w/site/manifest.json') && JSON.parse(readFileSync('/w/site/manifest.json', 'utf8')).relay ? 40 : 0);
 
 /** Another version of Chrome, if the folder beside the site (WITH) has one: "Chrome for Testing", unpacked. */
 const CHROME = '/with/chrome-linux64/chrome';

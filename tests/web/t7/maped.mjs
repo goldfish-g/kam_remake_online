@@ -4,7 +4,7 @@
 //
 //   tools/web.sh t7 maped <out> [chromium|firefox]
 import { readFile } from 'node:fs/promises';
-import { LAUNCH, OUT, engines, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, serve, sleep, until } from './lib.mjs';
 import { readZip } from '/w/site/worker/zip.js';
 
 const [name = 'chromium'] = process.argv.slice(2);
@@ -54,7 +54,7 @@ const running = () => log.filter((l) => l.startsWith('leave warning')).pop() ===
 const started = async () => { const ok = await until(running, 60000, 200); await sleep(3000); return ok; };
 
 // Places on a screen of 1024 x 768
-const EDITOR = [512, 394], MINE = [500, 123], CREATE = [170, 687], LOAD = [525, 651], RENAME = [525, 687], DELETE = [525, 723], TO_FILE = [412, 615];
+const EDITOR = [512, below(394)], MINE = [500, 123], CREATE = [170, 687], LOAD = [525, 651], RENAME = [525, 687], DELETE = [525, 723], TO_FILE = [412, 615];
 const TAB = (n) => [9 + 41 * n + 20, 280];
 const MENU = { quickPlay: [125, 372], load: [125, 432], save: [125, 472], quit: [125, 572] };
 

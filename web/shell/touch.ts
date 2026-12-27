@@ -164,6 +164,8 @@ export function onScreenKeyboard(send: (e: unknown) => void, backToGame: () => v
   field.spellcheck = false;
   // 16 px keeps mobile browsers from zooming the page on focus
   field.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;';
+  // An iPhone or iPad moves the whole page up until the field is above the keyboard. At the top it is already
+  if (globalThis.CSS?.supports?.('-webkit-touch-callout', 'none')) { field.style.bottom = 'auto'; field.style.top = '0'; }
   let told = ' ';
   const reset = () => { field.value = told = ' '; field.setSelectionRange(1, 1); };
   const key = (vk: number) => {

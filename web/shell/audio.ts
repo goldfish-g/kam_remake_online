@@ -198,7 +198,8 @@ export class AudioEngine {
       this.hold();
     }
     const ctx = this.ctx as AudioContext;
-    if (ctx.state === 'suspended' && !this.mending) ctx.resume().catch(() => {});
+    // Suspended; or, as Safari says of an iPhone after a call or behind its lock, interrupted
+    if (!runs(ctx) && ctx.state !== 'closed' && !this.mending) ctx.resume().catch(() => {});
   }
 
   /** Plays into `ctx` (an OfflineAudioContext in tests) through `destination` (its own by default). */

@@ -10,10 +10,14 @@
 // on standard input, as curl's --config has it (tools/web.sh t7 with AT and LOGIN).
 //
 // Usage: multi.mjs [parts] [seconds] [browser of the first] [browser of the second]
-// The second can be a phone that folds as well: open, closed or turned (Chromium, with fingers).
+// The second can be a phone that folds as well: open, closed or turned (Chromium, with fingers); or an iphone, an
+// iphone-turned or an ipad (WebKit, with fingers). WebKit runs the game in the page instead of a worker (inframe.mjs).
 //   delay    no game: how long a small message takes there and back, straight and through site and relay
 //   play     both give orders and play for that many seconds
 //   drop     the second loses the connection for six seconds and finds back into the game
+//   locked   the second one's browser is stopped with everything in it for 15 seconds, then for 60, as an iPhone does
+//            when it is locked or another app is opened; they have to have different browsers
+//   lockedhost  the same with the first one, who has made the room
 //   signal   the second, on a phone, shows the other a place on the map; only allies see it, so both are in one team
 //   windows  the second opens the windows for chat and allies, types with the page's keyboard
 //   screen   a phone's screen stays on in the room and in the game (a browser without a window never does that)
@@ -24,9 +28,16 @@
 //   pictures the way into a game as both see it, sharper on a phone; either may be on one. Without "signal" and the
 //            like it ends before the game
 //   map      they play a map of the first one's own, which the second gets from them
+//   battle   ... on which soldiers of both meet beside the first one's town every half a minute, and fight
+//   moves    the first looks around on the map all the time, which moves all that is heard
 //   hidden   the second looks at another tab for that many seconds, in a browser nothing keeps awake
 //   saver    ... that is saving power and hears no sound of the game: Chromium freezes such a tab after five minutes
 //   nolock   ... and the page's lock, which is to prevent that, does nothing: the first has to stall then
+//   sound    what the first's browser gives to the sound device is recorded and looked through (ears.mjs), for a
+//            device at 48 kHz; sound44: at 44.1. With one of these the first has a harder time:
+//   slow4    its page's thread is four times as slow
+//   stalls   its page's thread stands still for a while now and then
+//   uneven   its line to the server is slow, and stands still for up to three seconds now and then
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -34,7 +45,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 // @ts-ignore the site has it
 import { writeZip } from '/w/site/worker/zip.js';
-import { LAUNCH, OUT, display, engines, load, pastFilms, realBrowser, savingPower, serve, sleep, until } from './lib.mjs';
+import { ALOUD, Ears, SILENT as UNHEARD, STALLS } from './ears.mjs';
+import { fingersOn, inFrame } from './inframe.mjs';
+import { LAUNCH, OUT, display, engines, load, pastFilms, processes, realBrowser, savingPower, serve, sleep, until } from './lib.mjs';
 
 const [parts = 'play,drop', seconds = '60', first = 'chromium', second = 'chromium'] = process.argv.slice(2);
 let failures = 0;
@@ -118,10 +131,10 @@ const SILENT = () => {
   document.addEventListener('resume', () => console.log('the page wakes'));
 };
 
-/** Screens of a phone that folds, as in fingers.mjs. */
-const PHONES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
+/** Screens of a phone that folds, as in fingers.mjs, and what Safari leaves a page of an iPhone's and an iPad's. */
+const PHONES = { open: [832, 604], closed: [411, 754], turned: [860, 380], iphone: [393, 659], 'iphone-turned': [734, 343], ipad: [1180, 746] };
 /** How high a phone's keyboard stands, rather too high than too low, and one that lies over the page as it does. */
-const KEYS = { open: 340, closed: 340, turned: 230 };
+const KEYS = { open: 340, closed: 340, turned: 230, iphone: 300, 'iphone-turned': 200, ipad: 360 };
 const KEYBOARD = (high) => addEventListener('DOMContentLoaded', () => {
   const k = document.createElement('div');
   k.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${high}px;z-index:99;display:none;background:#23262b;padding:${high / 5}px 1% 0;box-sizing:border-box`;
@@ -153,24 +166,29 @@ const LATE = () => {
 };
 
 /** A browser driven by Playwright, which keeps its pages awake. */
-async function driven(kind, url, heard) {
-  const phone = PHONES[kind], engine = phone ? 'chromium' : kind;
+const listening = /\bsound(44)?\b/.exec(parts);
+const ears = listening ? new Ears(listening[1] ? 44100 : 48000, parts.replaceAll(',', '-')) : undefined;
+async function driven(kind, url, heard, aloud) {
+  const phone = PHONES[kind], engine = /^ip/.test(kind) ? 'webkit' : phone ? 'chromium' : kind;
   // display() hands the game's worker over itself, and Chromium lets no file from nowhere speak to an address of
   // the machine or the house. The game's own files may
   const local = engine === 'chromium' ? ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] : [];
-  const browser = await engines[engine].launch({ ...LAUNCH[engine], ...(phone && parts.includes('screen') && { headless: false }), args: [...LAUNCH[engine].args ?? [], ...local] });
+  const browser = await engines[engine].launch({ ...LAUNCH[engine], ...(phone && parts.includes('screen') && { headless: false }), args: [...LAUNCH[engine].args ?? [], ...local], ...(ears && (aloud ? ALOUD : UNHEARD)) });
   const page = await browser.newPage({ ...login, ...(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true, deviceScaleFactor: parts.includes('pictures') ? 2 : 1 } : { viewport: { width: 1024, height: 768 } }) });
   page.on('console', (m) => heard(m.text()));
   page.on('pageerror', (e) => heard(`PAGE ERROR ${e.message}`));
+  if (engine === 'webkit') await inFrame(page);
+  if (engine === 'webkit' && phone) await fingersOn(page);
   await page.addInitScript(HOLD);
+  if (aloud) await page.addInitScript(ears.notes);
   if (phone) await page.addInitScript(LATE);
   if (phone && parts.includes('keyboard')) await page.addInitScript(KEYBOARD, KEYS[kind]);
   // Drawing is the processor's work here, and two games are drawn: a few pictures a second will do
-  if (!phone) await display(page, 10);
+  if (!phone || engine === 'webkit') await display(page, 10);
   await page.goto(url);
   // On a phone places are the menus' own, 1024 x 768 in the middle of the screen; in a game the screen's (size)
   let size;
-  const cdp = phone && await page.context().newCDPSession(page);
+  const cdp = engine === 'chromium' && await page.context().newCDPSession(page);
   const touch = async (what, x, y) => {
     if (what === 'move' && !touch.down) return;
     const [w, h] = phone, s = Math.max(1024 / w, 768 / h);
@@ -178,6 +196,7 @@ async function driven(kind, url, heard) {
     touch.down = what !== 'up';
     if (what === 'down') touch.at = Date.now();
     if (what === 'up' && Date.now() - touch.at > 250) heard(`[test] a finger was held down for ${Date.now() - touch.at} ms`);
+    if (!cdp) return void await page.evaluate(([what, x, y, t]) => theFinger(what, x, y, 1, t), [what, ...at, Date.now()]);
     const taken = cdp.send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[what], touchPoints: what === 'up' ? [] : [{ x: at[0], y: at[1] }] });
     if (what === 'down') taken.catch(() => {}); // a finger does not wait for the browser
     else await taken;
@@ -191,8 +210,10 @@ async function driven(kind, url, heard) {
     /** The game's own width on the phone's screen, from now on; without it the menus again. */
     sized: (t) => { size = t && t.size[0] + (t.small && phone[0] > phone[1] ? 48 : 0); },
     evaluate: (f, a) => page.evaluate(f, a),
+    slower: (times) => cdp.send('Emulation.setCPUThrottlingRate', { rate: times }),
     mouse: phone ? touch : async (what, x, y) => { await page.mouse.move(x, y); if (what === 'down') await page.mouse.down(); if (what === 'up') await page.mouse.up(); },
     key: (key) => page.keyboard.press(key),
+    hold: async (key, ms) => { await page.keyboard.down(key); await sleep(ms); await page.keyboard.up(key); },
     text: (text) => page.keyboard.type(text, { delay: 40 }),
     picture: (path) => page.screenshot({ path }),
     close: () => browser.close(),
@@ -252,7 +273,7 @@ async function player(engine, name, port) {
   const url = `${AT ?? `http://127.0.0.1:${port}/`}?trace`;
   const mine = note(name);
   const heard = (l) => { if (log.at(-1) !== l || l.startsWith('[game] fingers')) log.push(l); if (!l.startsWith('[game] fingers')) mine(l); };
-  const p = engine === 'played' ? await asPlayed(url, heard) : await driven(engine, url, heard);
+  const p = engine === 'played' ? await asPlayed(url, heard) : await driven(engine, url, heard, ears && name === 'Anna');
   await until(() => p.evaluate(() => !!globalThis.theWorker && !document.getElementById('status')).catch(() => false), 90000, 250);
   await sleep(700);
   await pastFilms({ evaluate: p.evaluate, keyboard: { press: () => p.key('Enter') }, waitForTimeout: sleep });
@@ -265,8 +286,8 @@ async function player(engine, name, port) {
       await p.mouse('up', x1, y1); await sleep(400);
     },
     async type(text) { await p.text(text); await sleep(300); },
-    // A picture of a page drawn by the processor can hold the game up
-    async shot(what) { const t = Date.now(); const why = await p.picture(`${OUT}/multi-${name}-${what}.png`).then(() => '', (e) => `, and there is none: ${e.message.split('\n')[0]}`); mine(`picture ${what} took ${((Date.now() - t) / 1000).toFixed(1)} s${why}`); },
+    // A picture of a page drawn by the processor can hold the game up, for half a minute even: none while its sound is recorded
+    async shot(what) { if (ears?.recorder && !ears.said) return; const t = Date.now(); const why = await p.picture(`${OUT}/multi-${name}-${what}.png`).then(() => '', (e) => `, and there is none: ${e.message.split('\n')[0]}`); mine(`picture ${what} took ${((Date.now() - t) / 1000).toFixed(1)} s${why}`); },
     /** What the game says of itself: its tick, what is planned */
     async tell(ms = 30000) {
       const at = log.length;
@@ -288,14 +309,58 @@ async function finish() {
   await site?.stop();
   relay?.child.kill();
   server?.child.kill();
+  if (ears?.said && !ears.later) {
+    const heard = await ears.judge(parts.replaceAll(',', '-'));
+    check('the music is followed to the end', heard.heard.followed > 20 * 0.8 * heard.seconds);
+    check('nothing is missing in the sound, and nothing comes twice', heard.holes.length + heard.breaks.length === 0, [heard.holes.length, heard.breaks.length]);
+  }
   console.log(failures ? `${failures} failed` : 'all passed');
   process.exit(failures ? 1 : 0);
 }
 
 const hiding = parts.includes('hidden');
-const a = await player(first, 'Anna', 8080), b = await player(hiding ? 'played' : second, 'Bert', 8081);
+// The first player's line for "uneven": 60 ms each way, 2 Mbit/s, and every ten seconds or so nothing at all;
+// from when both are in the room, as the page itself would take minutes to come through it
+let standsUntil = 0, uneven = false;
+createServer((here) => {
+  const there = connect(8080, '127.0.0.1');
+  for (const [from, to] of [[here, there], [there, here]]) {
+    let free = 0;
+    from.setNoDelay(true); from.on('error', () => {});
+    from.on('close', () => setTimeout(() => to.destroy(), Math.max(0, free - Date.now()) + 200)); // once all has arrived
+    from.on('data', (d) => {
+      if (!uneven) { to.writable && to.write(d); return; }
+      const now = Date.now();
+      free = Math.max(free, now, standsUntil) + d.length / 250;
+      if (free - now > 500) { from.pause(); setTimeout(() => from.resume(), free - now - 400); }
+      setTimeout(() => to.writable && to.write(d), free - now + 60);
+    });
+  }
+}).listen(8082, '127.0.0.1');
+if (parts.includes('uneven')) setInterval(() => { standsUntil = Date.now() + 500 + Math.random() * 2500; }, 11000);
+const a = await player(first, 'Anna', parts.includes('uneven') ? 8082 : 8080), b = await player(hiding ? 'played' : second, 'Bert', 8081);
 // A map of the first one's own: one of the game's under another name, dropped on the page
-if (parts.includes('map')) {
+const ownMap = parts.includes('map') || parts.includes('battle');
+const BATTLE = `
+procedure OnTick;
+var H, X, Y, I, A, B: Integer;
+begin
+  if States.GameTime mod 300 <> 100 then Exit;
+  H := States.ClosestHouse(0, 1, 1, -1);
+  if H <= 0 then Exit;
+  X := States.HousePositionX(H);
+  Y := States.HousePositionY(H);
+  for I := 0 to 2 do begin
+    A := Actions.GiveGroup(0, 16 + I, X - 6, Y + 5 + I * 3, 2, 8, 4);
+    B := Actions.GiveGroup(1, 16 + I, X + 6, Y + 5 + I * 3, 6, 8, 4);
+    if (A > 0) and (B > 0) then begin
+      Actions.GroupOrderAttackUnit(A, States.GroupMember(B, 0));
+      Actions.GroupOrderAttackUnit(B, States.GroupMember(A, 0));
+    end;
+  end;
+end;
+`;
+if (ownMap) {
   const { packs } = JSON.parse(await readFile('/w/site/manifest.json', 'utf8'));
   const files = [];
   for (const pack of packs) for (const f of pack.files) {
@@ -303,8 +368,10 @@ if (parts.includes('map')) {
     const data = (await readFile(`/w/site/assets/${pack.sha256}`)).subarray(f.offset, f.offset + f.size);
     files.push({ path: f.path.replaceAll('A New Dawn', 'A Field of Ours'), data: new Uint8Array(data) });
   }
+  if (parts.includes('battle')) files.push({ path: 'MapsMP/A Field of Ours/A Field of Ours.script', data: new TextEncoder().encode(BATTLE) });
   const zip = Buffer.from(await (await writeZip(files)).arrayBuffer()).toString('base64');
   await a.evaluate((zip) => {
+    DataTransferItem.prototype.webkitGetAsEntry = () => null; // WebKit's cannot be read of a file that is made up
     const d = new DataTransfer();
     d.items.add(new File([Uint8Array.from(atob(zip), (c) => c.charCodeAt(0))], 'map.zip'));
     document.getElementById('game').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }));
@@ -359,6 +426,7 @@ if (!check('both are connected', /^ok 2/.test(await health()), await health())) 
   for (const p of [a, b]) await p.shot('3-not-together');
   await finish();
 }
+uneven = parts.includes('uneven');
 await into(a, line(a), 291, 'Hello Bert');
 await a.key('Enter');
 await sleep(1500);
@@ -392,9 +460,9 @@ await a.click(850, 150, 1500); // the list of maps
 // A phone's screen stays on with others in the room already (screen.mjs has the rest)
 const keptOn = async (where) => { for (const p of [a, b]) if (p.phone && parts.includes('screen')) check(`${p.name}: the phone's screen stays on ${where}`, await p.evaluate(() => (globalThis.kmrScreen ? kmrScreen.on : false)), await p.evaluate(() => globalThis.kmrScreen?.counts)); };
 await keptOn('in the room');
-await a.click(700, parts.includes('map') ? 193 : 210, 2000);
+await a.click(700, ownMap ? 193 : 210, 2000);
 await a.shot('4-map');
-if (parts.includes('map')) {
+if (ownMap) {
   await b.shot('4-map');
   await b.click(860, 178, 1500);  // "Download map"
   check('the second gets the map', await until(() => b.log.some((l) => /kept .*MapsDL|MapsDL.*Field of Ours/.test(l)), 30000, 250));
@@ -432,6 +500,8 @@ async function orders(p) {
   await p.click(26, 390);                                    // the page for building
   await p.click(x + 9 + 16, y + 124 + 16);                   // roads
   await p.pull([590, 500], [790, 500]);
+  // Counted at once: on a busy machine the builders have dug the road by the time the house is there
+  const roads = await until(async () => { const { fieldPlans } = await p.tell(); return fieldPlans > was.fieldPlans && fieldPlans; }, 25000, 200);
   let house = false;
   for (const [mx, my] of [[420, 520], [820, 380], [420, 300], [860, 560], [640, 650], [340, 420]]) {
     t = await p.tell();
@@ -442,7 +512,7 @@ async function orders(p) {
     if ((house = t.housePlans > was.housePlans)) break;
   }
   await p.shot('6-orders');
-  check(`${p.name} plans a road and a house`, house && t.fieldPlans > was.fieldPlans, [t.fieldPlans, t.housePlans]);
+  check(`${p.name} plans a road and a house`, house && !!roads, [roads ?? 0, t.housePlans]);
 }
 
 // How long each game takes to answer, all the while: one that stands still is given up by the server after 20 seconds
@@ -465,10 +535,17 @@ if (parts.includes('keyboard')) for (const [p, least] of [[a, 140], [b, 100]]) {
   const { said } = await p.tell();
   check(`${p.name} has read what was said in the room`, said >= least, said);
 }
+if (ears) await ears.start();
+const slower = /\bslow(\d+)\b/.exec(parts);
+if (slower) await a.slower(+slower[1]);
+if (parts.includes('stalls')) await a.evaluate(STALLS, { times: [300, 1000, 2700, 4500], every: 15000 });
 if (parts.includes('play')) {
   await Promise.all([orders(a), orders(b)]);
   at = await together('after the orders', at, 30);
   const steps = Math.max(1, Math.round(+seconds / 30));
+  if (parts.includes('moves')) (async () => {
+    for (let i = 0; watching; i++) { await a.hold(['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'][i % 4], 1200).catch(() => {}); await sleep(1500); }
+  })();
   for (let i = 0; i < steps; i++) {
     await sleep(30000);
     if (i % 10 === 9 || i === steps - 1) {
@@ -544,6 +621,24 @@ if (parts.includes('drop')) {
   await b.shot('8-back');
   if (check('the second finds back', !!back)) at = await together('and then', at, 100);
 }
+if (parts.includes('locked')) for (const rest of [15, 60]) {
+  const [gone, stays, whose, who, other] = parts.includes('lockedhost') ? [a, b, first, 'the first', 'the second'] : [b, a, second, 'the second', 'the first'];
+  const kind = PHONES[whose] ? (whose.startsWith('ip') ? 'webkit' : 'chrom') : whose.replace('chromium', 'chrom');
+  const all = processes(new RegExp(`ms-playwright/${kind}`, 'i')).map((p) => p.pid);
+  const before = [(await gone.tell())?.tick, (await stays.tell())?.tick];
+  for (const pid of all) process.kill(pid, 'SIGSTOP');
+  await sleep(rest * 1000);
+  const alone = (await stays.tell())?.tick;
+  await stays.shot(`7-locked-${rest}`);
+  check(`${who} is locked for ${rest} s (${all.length} processes); ${other} waits`, all.length > 0 && alone < before[1] + 300, [before, alone]);
+  for (const pid of all) process.kill(pid, 'SIGCONT');
+  const woke = Date.now();
+  const back = await until(async () => { const t = await gone.tell(); return t && t.tick > alone + 50; }, 90000, 1000);
+  await a.shot(`8-woken-${rest}`);
+  await b.shot(`8-woken-${rest}`);
+  if (!check(`${who} finds back after ${rest} s`, !!back, `${((Date.now() - woke) / 1000).toFixed(0)} s later`)) break;
+  at = await together('and then', at, 50);
+}
 if (hiding) {
   const uncover = await b.cover();
   await sleep(2000);
@@ -599,12 +694,18 @@ if (parts.includes('again')) {
 }
 watching = false;
 await Promise.race([Promise.all(watches), sleep(5000)]);
+if (ears) {
+  await ears.stop(a.evaluate);
+  console.log(`       effects: ${JSON.stringify(await a.evaluate(() => kmrAudio.engine.stats()))}`);
+}
 for (const [name, times] of Object.entries(slow)) console.log(`       ${name} took long to answer: ${times.join('; ') || 'never'}`);
 await a.shot('9-end');
 await b.shot('9-end');
 for (const p of [a, b]) {
-  // Firefox writes down each line it could not open, and while the connection is cut there are some
-  const bad = p.log.filter((l) => /PAGE ERROR|mismatch|exception|error|crash/i.test(l) && !(parts.includes('drop') && /establish a connection to the server at ws:/.test(l)));
+  // Firefox writes down each line it could not open, and while the connection is cut there are some; WebKit writes
+  // down that one broke while it was stopped
+  const known = parts.includes('drop') ? /establish a connection to the server at ws:/ : parts.includes('locked') ? /WebSocket connection to .* failed/ : /(?!)/;
+  const bad = p.log.filter((l) => /PAGE ERROR|mismatch|exception|error|crash/i.test(l) && !known.test(l) && !/was not kept: Error preparing Blob/.test(l)); // a private window of WebKit's
   check(`${p.name}: no errors`, bad.length === 0, bad.slice(0, 3).join(' | '));
 }
 await finish();

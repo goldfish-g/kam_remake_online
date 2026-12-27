@@ -24,6 +24,9 @@ interface Line {
   state: number;
   arrived: Uint8Array[];
   used: number; // of the first of them
+  asked: number; // when the game last asked for its state
+  quiet: number; // ms without a word from the server, as far as the game was there to hear it
+  gone?: () => void;
 }
 
 export class Net {
@@ -34,6 +37,11 @@ export class Net {
   private readonly online: (on: boolean) => void;
   private on = false;
   private last = 0;
+  /**
+   * After so many ms without a word a connection is given up, and the game makes another. The game's server says
+   * something every second. After an iPhone was locked, the page may have a connection that says it is open and is not.
+   */
+  silence = 15000;
 
   /** `say` hears of every connection and every page asked for, with the time it took; `online` whether there is a
    *  connection at all. */
@@ -47,7 +55,7 @@ export class Net {
     const id = ++this.last;
     const started = performance.now();
     const tell = (what: string) => this.say(`${host}:${port} (${id}) ${what} after ${Math.round(performance.now() - started)} ms`);
-    const line: Line = { state: CONNECTING, arrived: [], used: 0 };
+    const line: Line = { state: CONNECTING, arrived: [], used: 0, asked: 0, quiet: 0 };
     this.lines.set(id, line);
     fetch(new URL('pass', this.relay), { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) })
       .then(async (r) => {
@@ -66,14 +74,30 @@ export class Net {
     const socket = line.socket = new WebSocket(at);
     socket.binaryType = 'arraybuffer';
     socket.onmessage = ({ data }) => {
+      line.quiet = 0;
       if (typeof data === 'string') { line.state = OPEN; tell('is there'); this.count(); }
       else if (data.byteLength > 0) line.arrived.push(new Uint8Array(data));
     };
     socket.onclose = ({ code }) => { line.state = line.state === OPEN ? CLOSED : REASONS[code] ?? NO_LINE; tell(`closed with ${code}`); this.count(); };
+    line.gone = () => {
+      socket.onmessage = socket.onclose = null;
+      socket.close();
+      line.state = CLOSED;
+      tell('given up: not a word any more');
+      this.count();
+    };
   }
 
+  /** The game asks this all the time. Time in which it did not, as the page was stopped or it was loading, does not count. */
   state(id: number): number {
-    return this.lines.get(id)?.state ?? NO_LINE;
+    const line = this.lines.get(id);
+    if (line?.state === OPEN) {
+      const now = performance.now();
+      if (line.asked) line.quiet += Math.min(now - line.asked, 1000);
+      line.asked = now;
+      if (line.quiet > this.silence) line.gone!();
+    }
+    return line?.state ?? NO_LINE;
   }
 
   /** `bytes` may be the game's own memory: the browser takes a copy. */

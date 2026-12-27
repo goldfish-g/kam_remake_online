@@ -11,7 +11,7 @@
   /* touch-action: the browser does not take touches for scrolling or zooming the page; a tap
      reaches the game as a click */
   #game { display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
-  #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; pointer-events: none; }
+  #status { position: fixed; inset: 0; display: grid; place-items: center; padding: 0 1em; text-align: center; font-size: 18px; pointer-events: none; }
   #notices { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16px); display: grid; gap: 8px; z-index: 10; }
   .notice { background: #2a2418; border: 1px solid #806a40; padding: 10px 14px; max-width: 640px; box-sizing: border-box; overflow-wrap: anywhere; display: flex; gap: 12px; align-items: center; white-space: pre-wrap; }
   .notice-1 { border-color: #c09030; }
@@ -76,6 +76,14 @@
     document.getElementById('status').textContent = '';
     document.getElementById('notices').innerHTML = '<div class="notice notice-2">The game could not be loaded.<button onclick="location.reload()">Reload</button></div>';
   }
+</script>
+<script>
+  // What older browsers lack: drawing outside of the page, and the exceptions of the game's program, tried with the
+  // least one that has a "try_table" (Docs/WebPort/PLAN.md, D5). Of Safari the version is that of the iPhone's system
+  var tooOld = !HTMLCanvasElement.prototype.transferControlToOffscreen || !WebAssembly.validate(new Uint8Array(
+    [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 8, 1, 6, 0, 31, 64, 0, 11, 11]));
+  if (tooOld) document.getElementById('status').textContent = 'This browser is too old for the game.' +
+    (CSS.supports('-webkit-touch-callout', 'none') ? ' It needs iOS 18.4.' : '');
 </script>
 <script type="module" src="main.js" onerror="again()"></script>
 </body>

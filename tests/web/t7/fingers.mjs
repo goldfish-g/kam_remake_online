@@ -2,19 +2,24 @@
 // folds: opened, closed, and closed on its side. What is looked at moves; nothing is built or commanded that
 // the player has not confirmed or meant.
 //
+// iphone, iphone-turned and ipad are WebKit at the sizes that Safari leaves a page there; its fingers are the page's
+// own events, and the game runs in the page (inframe.mjs).
+//
 //   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,letgo,hold,rest,mouse,results] [sharp] [/path/]
+import { fingersOn, inFrame } from './inframe.mjs';
 import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 // sharp: in as many pixels as the phone has, for looking at; a machine without a graphics card is slow at it
 const [names = 'open,closed,turned', parts = 'build,roads,army,letgo,hold,rest,mouse,results', ...more] = process.argv.slice(2);
 const sharp = more.includes('sharp'), path = more.find((a) => a.startsWith('/')) ?? '/';
-const SIZES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
+const SIZES = { open: [832, 604], closed: [411, 754], turned: [860, 380], iphone: [393, 659], 'iphone-turned': [734, 343], ipad: [1180, 746] };
 const server = await serve();
-const browser = await engines.chromium.launch(LAUNCH.chromium);
+const browsers = {};
 let failures = 0;
 
 for (const name of names.split(',')) {
-  const [width, height] = SIZES[name];
+  const [width, height] = SIZES[name], apple = name.startsWith('ip'), engine = apple ? 'webkit' : 'chromium';
+  const browser = browsers[engine] ??= await engines[engine].launch(LAUNCH[engine]);
   const check = (ok, text, more) => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${text}${more === undefined ? '' : ` (${JSON.stringify(more)})`}`); if (!ok) failures++; return ok; };
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: sharp ? 2.625 : 1, isMobile: true, hasTouch: true });
   const page = await context.newPage();
@@ -22,6 +27,7 @@ for (const name of names.split(',')) {
   page.on('console', (m) => { const t = m.text(); log.push(t); if (/PAGE ERROR|crashed|scene failed|Assert/i.test(t)) console.log('  ', t.slice(0, 300)); });
   page.on('pageerror', (e) => check(false, `no error in the page: ${e.message}`));
   page.on('dialog', (d) => d.accept().catch(() => {}));
+  if (apple) { await inFrame(page); await fingersOn(page); }
   await page.addInitScript(() => {
     const W = globalThis.Worker;
     globalThis.Worker = class extends W { constructor(...a) { super(...a); globalThis.theWorker ??= this; } };
@@ -40,14 +46,15 @@ for (const name of names.split(',')) {
   await shot('menu');
 
   // --- the fingers. Places are the game's; k makes the page's of them
-  const cdp = await context.newCDPSession(page);
+  const cdp = apple ? undefined : await context.newCDPSession(page);
   let k = 1;
   const down = new Map();
   const points = () => [...down].map(([id, [x, y]]) => ({ id, x: x * k, y: y * k }));
-  const press = async (id, x, y) => { down.set(id, [x, y]); await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points() }); };
-  const move = async (...to) => { for (const [id, x, y] of to) down.set(id, [x, y]); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points() }); };
-  const lift = async (id) => { down.delete(id); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: points() }); };
-  const lose = async () => { down.clear(); await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); };
+  const own = (what, ids) => page.evaluate(([what, all, at]) => { for (const { id, x, y } of all) theFinger(what, x, y, id, at); }, [what, points().filter((p) => ids.includes(p.id)), Date.now()]);
+  const press = async (id, x, y) => { down.set(id, [x, y]); await (cdp ? cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points() }) : own('down', [id])); };
+  const move = async (...to) => { for (const [id, x, y] of to) down.set(id, [x, y]); await (cdp ? cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points() }) : own('move', to.map(([id]) => id))); };
+  const lift = async (id) => { if (!cdp) await own('up', [id]); down.delete(id); if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: points() }); };
+  const lose = async () => { if (!cdp) await own('lost', [...down.keys()]); down.clear(); if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); };
   const tap = async ([x, y], ms = 700) => { await press(1, x, y); await sleep(40); await lift(1); await sleep(ms); };
   const pull = async ([x0, y0], [x1, y1], { steps = 8, up = true } = {}) => {
     await press(1, x0, y0);
@@ -79,7 +86,7 @@ for (const name of names.split(',')) {
   await sleep(700); t = await tell();
   check(same(was, t, 'view'), 'the map stays where it is', [was.view, t.view]);
   await shot('mission');
-  check(!!t.small === (name !== 'open'), 'it is laid out for the screen', t.size);
+  check(!!t.small === !['open', 'ipad'].includes(name), 'it is laid out for the screen', t.size);
   // The middle of what is seen of the map, and a place beside a plan that stands there
   const left = () => (t.small ? (t.panel ? 224 : 0) : 224);
   const middle = () => [(left() + t.size[0]) / 2, t.size[1] / 2];
@@ -467,7 +474,7 @@ for (const name of names.split(',')) {
     check(t.paused === 0, 'and go on');
     // Houses
     const zoomed = await scene('zoom 0.9; hand 0'); await sleep(400); t = await tell();
-    const house = t.houses.filter((h) => h[0] > left() + 30 + (t.panel && name === 'turned' ? 230 : 0) && h[0] < t.size[0] - 30 && h[1] > 60 && h[1] < t.size[1] - 90)[0];
+    const house = t.houses.filter((h) => h[0] > left() + 30 + (t.panel && name.endsWith('turned') ? 230 : 0) && h[0] < t.size[0] - 30 && h[1] > 60 && h[1] < t.size[1] - 90)[0];
     if (check(zoomed && !!house, 'there is a house', house)) {
       await tap(house, 80); await tap(house, 700); t = await tell(); await shot('house');
       check(/House/.test(t.selected) && t.panel === 1, 'a tap chooses it, and its page opens', [t.selected, t.panel]);
@@ -495,7 +502,7 @@ for (const name of names.split(',')) {
   }
   // The end of a mission: the results are laid out for the screen; the page with all the figures is one of the menu's kind
   if (parts.includes('results')) {
-    const [victory, figures, back] = { open: [[0.5, 0.6], [0.64, 0.25], [0.25, 0.937]], closed: [[0.5, 0.545], [0.75, 0.212], [0.243, 0.679]], turned: [[0.5, 0.65], [0.74, 0.24], [0.35, 0.937]] }[name];
+    const [victory, figures, back] = { open: [[0.5, 0.6], [0.64, 0.25], [0.25, 0.937]], closed: [[0.5, 0.545], [0.75, 0.212], [0.243, 0.679]], turned: [[0.5, 0.65], [0.74, 0.24], [0.35, 0.937]], iphone: [[0.5, 0.545], [0.75, 0.243], [0.243, 0.696]], ipad: [[0.5, 0.576], [0.526, 0.202], [0.285, 0.937]] }[name === 'iphone-turned' ? 'turned' : name];
     const touch = async ([x, y]) => { await page.touchscreen.tap(width * x, height * y); await sleep(1500); };
     const kind = () => page.evaluate(() => ['results', 'mission'].map((c) => document.body.classList.contains(c)).join());
     await scene('campaign TSK 4; ticks 1500; win; end 50'); await sleep(1000);
@@ -509,7 +516,7 @@ for (const name of names.split(',')) {
   check(!log.some((l) => /crashed|Assert/i.test(l)), 'no errors');
   await context.close();
 }
-await browser.close();
+for (const b of Object.values(browsers)) await b.close();
 server.stop();
 console.log(failures ? `${failures} failed` : 'all passed', `load ${await load()}`);
 process.exit(failures ? 1 : 0);

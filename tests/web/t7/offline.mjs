@@ -5,7 +5,7 @@
 // need one font in full.
 //
 // Usage: offline.mjs [chromium|firefox ...]
-import { LAUNCH, OUT, engines, line, serve, sleep } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, line, serve, sleep } from './lib.mjs';
 
 let failures = 0;
 for (const name of process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox']) {
@@ -71,7 +71,7 @@ for (const name of process.argv.length > 2 ? process.argv.slice(2) : ['chromium'
   await page.goto('http://127.0.0.1:8081/');
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 240000, polling: 100 });
   await sleep(1000);
-  await click(512, 514, 0); // Credits
+  await click(512, below(514), 0); // Credits
   const credits = await waited();
   await check('the credits fetch the one font they need, counting down', credits.length > 1 && has('fetched fonts-rest/grey') && !has('fetched fonts-rest/metal'), credits.join(' '));
   await sleep(15000);

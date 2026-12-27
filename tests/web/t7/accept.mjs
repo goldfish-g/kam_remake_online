@@ -8,7 +8,7 @@
 // map, and the campaign's goals are given by the harness, as nobody fights for them here.
 //
 //   tools/web.sh t7 accept <out> [chromium|firefox] [all|campaign|map]
-import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, below, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', part = 'all'] = process.argv.slice(2);
 await serve();
@@ -49,7 +49,7 @@ const begins = async () => { log = log.filter((l) => !l.startsWith('leave warnin
 const overAt = () => /the mission is over at tick (\d+)/.exec(log.filter((l) => l.includes('the mission is over')).pop() ?? '')?.[1];
 
 // Places on a screen of 1024 x 768
-const SINGLE_PLAYER = [512, 354], CAMPAIGNS = [512, 454], SINGLE_MAP = [512, 514], REPLAYS = [512, 434];
+const SINGLE_PLAYER = [512, 354], CAMPAIGNS = [512, 454], SINGLE_MAP = [512, 514], REPLAYS = [512, below(434)];
 const SECOND_CAMPAIGN = [200, 184], OPEN_CAMPAIGN = [754, 695], START_MISSION = [894, 733];
 const MAP_TYPE = [560, 106], MAP_IN_LIST = [642, 199], START_MAP = [372, 709], MOST_TICKS = 60000;
 // The list of replays: the five automatic saves of the game, then the one of its end

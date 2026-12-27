@@ -5,7 +5,7 @@
 //
 // With "languages" it goes through all of them and leaves a picture of each; otherwise it changes
 // options and keys, in the menu and in a mission, closes the page and looks again.
-import { LAUNCH, OUT, allHere, engines, serve, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, allHere, below, engines, serve, sleep, until } from './lib.mjs';
 
 const [name = 'chromium', what = 'settings'] = process.argv.slice(2);
 const SITE = 'http://127.0.0.1:8080/?trace';
@@ -28,7 +28,7 @@ async function visit() {
 }
 const click = async (x, y, ms = 600) => { await page.mouse.click(x, y); await sleep(ms); };
 const shot = (file) => page.screenshot({ path: `${OUT}/${file}.png` });
-const OPTIONS = [512, 474];
+const OPTIONS = [512, below(474)];
 
 // The settings file as the browser keeps it, read by a page of the site that runs no game
 const reader = await context.newPage();

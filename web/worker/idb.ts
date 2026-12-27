@@ -34,7 +34,8 @@ export async function openAssetCache(name = 'kmr-assets'): Promise<AssetCache> {
   const finished = (tx: IDBTransaction) =>
     new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      // The transaction has no error of its own yet when one of its requests has. A private window of Safari's refuses blobs
+      tx.onerror = (e) => reject(tx.error ?? (e.target as IDBRequest).error);
       tx.onabort = () => reject(tx.error ?? new Error('the browser refused to store the game files'));
     });
   return {

@@ -18,6 +18,8 @@ import { Pictures } from './pictures.ts';
 import { ScreenOn, screenOf } from './screen.ts';
 import { SoundLog } from './soundlog.ts';
 
+if ((globalThis as any).tooOld) throw new Error('This browser is too old for the game'); // index.html says so
+
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
 const audio = new AudioEngine();
@@ -398,6 +400,13 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// In Safari a finger that comes in from the side of the screen goes back to the page before, and out of the game, with
+// no question asked. A touch that begins there is the game's alone; the pointer events still tell of it
+const SIDE = 30;
+canvas.addEventListener('touchstart', (e) => {
+  if (e.cancelable && [...e.changedTouches].some((t) => t.clientX < SIDE || t.clientX > innerWidth - SIDE)) e.preventDefault();
+}, { passive: false });
 
 // Losing focus releases every held key and button first (DESIGN.md 10)
 function releaseAll(): void {
