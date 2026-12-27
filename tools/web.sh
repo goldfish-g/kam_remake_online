@@ -268,15 +268,21 @@ case "${1:-}" in
     mkdir -p "$OUT"
     C=kmr-web-t7-$CHECK-$$
     trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+    # HOST_WORK: a folder of ours as the Docker host names it. The site and the files beside it are then read from
+    # there and the browsers keep their files there, instead of a gigabyte being copied into every container
     docker create --name "$C" --init --shm-size=2g --network none --add-host kmr-server:127.0.0.1 --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" \
+      ${HOST_WORK:+-v "$HOST_WORK/$SITE:/w/site:ro" -v "$HOST_WORK/tmp/$C:/tmp"} ${HOST_WORK:+${WITH:+-v "$HOST_WORK/$WITH:/with"}} \
       "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1920x1080x24 -fbdir /tmp" node /e2e/t7/$CHECK.mjs "$@" >/dev/null
     tar -c --transform 's,^tests/web/,e2e/,' tests/web/t7 | docker cp - "$C:/"
     tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$C:/"
-    [ -z "${WITH:-}" ] || tar -c -C "$WITH" --transform 's,^\.,with,' . | docker cp - "$C:/"
-    site_tar - | docker cp - "$C:/"
+    if [ -z "${HOST_WORK:-}" ]; then
+      [ -z "${WITH:-}" ] || tar -c -C "$WITH" --transform 's,^\.,with,' . | docker cp - "$C:/"
+      site_tar - | docker cp - "$C:/"
+    fi
     rc=0
     docker start -a "$C" || rc=$?
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
+    [ -z "${HOST_WORK:-}" ] || docker run --rm --network none -v "$HOST_WORK/tmp:/t" "$BROWSERS_IMAGE" rm -rf "/t/$C"
     exit $rc ;;
   *)
     sed -n '2,42p' "$0" >&2; exit 2 ;;
