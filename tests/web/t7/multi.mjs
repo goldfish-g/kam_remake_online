@@ -6,6 +6,9 @@
 // The game compares a number of its own between the players at every tick and stops with "Random
 // check mismatch" when they differ, so a game that goes on is the same game on both sides.
 //
+// With AT=<address> they play on the site there instead, relay and game server included; a login it asks for comes
+// on standard input, as curl's --config has it (tools/web.sh t7 with AT and LOGIN).
+//
 // Usage: multi.mjs [parts] [seconds] [browser of the first] [browser of the second]
 // The second can be a phone that folds as well: open, closed or turned (Chromium, with fingers).
 //   delay    no game: how long a small message takes there and back, straight and through site and relay
@@ -14,6 +17,7 @@
 //   signal   the second, on a phone, shows the other a place on the map; only allies see it, so both are in one team
 //   windows  the second opens the windows for chat and allies, types with the page's keyboard
 //   over     the second, on a phone, leaves the game: what it is shown then, and what the first
+//   again    ... and the first, on a PC, too; they meet in a new room and play again
 //   keyboard a room with a password, and the talk in it, while a phone's keyboard lies over the lower part of the
 //            screen: a stand-in of about its size, as browsers here have none
 //   pictures the way into a game as both see it, sharper on a phone; either may be on one. Without "signal" and the
@@ -24,6 +28,7 @@
 //   nolock   ... and the page's lock, which is to prevent that, does nothing: the first has to stall then
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 // @ts-ignore the site has it
@@ -74,11 +79,14 @@ if (parts === 'delay') {
   console.log(`load ${await load()}`);
   process.exit(0);
 }
-const server = start('/with/server/KaM_DedicatedServer', [], '/with/server');
-const relay = start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-proxies', '1']);
+const AT = process.env.AT;
+const [, username, password] = (AT && readFileSync(0, 'utf8').match(/user\s*=?\s*"?([^:"\s]+):([^"\n]+)"?/)) || [];
+const login = username ? { httpCredentials: { username, password } } : {};
+const server = AT ? undefined : start('/with/server/KaM_DedicatedServer', [], '/with/server');
+const relay = AT ? undefined : start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-proxies', '1']);
 process.env.RELAY = '127.0.0.1:8090';
-const site = await serve();
-const health = () => fetch('http://127.0.0.1:8080/relay/health').then((r) => r.text(), (e) => e.message);
+const site = AT ? undefined : await serve();
+const health = () => fetch(new URL('relay/health', AT ?? 'http://127.0.0.1:8080/'), username ? { headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` } } : {}).then((r) => r.text(), (e) => e.message);
 check('the relay answers through the site', /^ok/.test(await health()), await health());
 
 // The second player's own line to the site, which can be cut
@@ -149,7 +157,7 @@ async function driven(kind, url, heard) {
   // the machine or the house. The game's own files may
   const local = engine === 'chromium' ? ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] : [];
   const browser = await engines[engine].launch({ ...LAUNCH[engine], args: [...LAUNCH[engine].args ?? [], ...local] });
-  const page = await browser.newPage(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true, deviceScaleFactor: parts.includes('pictures') ? 2 : 1 } : { viewport: { width: 1024, height: 768 } });
+  const page = await browser.newPage({ ...login, ...(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true, deviceScaleFactor: parts.includes('pictures') ? 2 : 1 } : { viewport: { width: 1024, height: 768 } }) });
   page.on('console', (m) => heard(m.text()));
   page.on('pageerror', (e) => heard(`PAGE ERROR ${e.message}`));
   await page.addInitScript(HOLD);
@@ -239,7 +247,7 @@ async function asPlayed(url, heard) {
 
 async function player(engine, name, port) {
   const log = [];
-  const url = `http://127.0.0.1:${port}/?trace`;
+  const url = `${AT ?? `http://127.0.0.1:${port}/`}?trace`;
   const mine = note(name);
   const heard = (l) => { if (log.at(-1) !== l || l.startsWith('[game] fingers')) log.push(l); if (!l.startsWith('[game] fingers')) mine(l); };
   const p = engine === 'played' ? await asPlayed(url, heard) : await driven(engine, url, heard);
@@ -271,13 +279,13 @@ async function player(engine, name, port) {
 
 /** The end of it, early if there is nothing more to see. */
 async function finish() {
-  await writeFile(`${OUT}/diary.txt`, [...diary, ...site.requests.filter((l) => l.includes('relay')).map((l) => `site: ${l}`)].join('\n'));
-  console.log(server.said.slice(-14).map((l) => `  server: ${l.slice(0, 200)}`).join('\n'));
-  console.log(relay.said.slice(-14).map((l) => `  relay: ${l.slice(0, 200)}`).join('\n'));
+  await writeFile(`${OUT}/diary.txt`, [...diary, ...(site?.requests ?? []).filter((l) => l.includes('relay')).map((l) => `site: ${l}`)].join('\n'));
+  if (server) console.log(server.said.slice(-14).map((l) => `  server: ${l.slice(0, 200)}`).join('\n'));
+  if (relay) console.log(relay.said.slice(-14).map((l) => `  relay: ${l.slice(0, 200)}`).join('\n'));
   for (const p of [a, b]) await p.close();
-  await site.stop();
-  relay.child.kill();
-  server.child.kill();
+  await site?.stop();
+  relay?.child.kill();
+  server?.child.kill();
   console.log(failures ? `${failures} failed` : 'all passed');
   process.exit(failures ? 1 : 0);
 }
@@ -548,19 +556,40 @@ if (hiding) {
   check('and it is seen again', await b.evaluate(() => document.visibilityState) === 'visible');
   at = await together('back at the game', at, 100);
 }
-if (parts.includes('over')) {
+/** Leaves the game as a player on a phone does, by its menu. */
+async function leave(p) {
+  await p.click(...(await p.tell()).tab3);
+  const [x, y] = (await p.tell()).controls;
+  await p.shot('8-menu');
+  await p.click(x + 9 + 90, y + 44 + 175);                   // leave the mission
+  await p.shot('8-asks');
+  await p.click(x + 9 + 90, y + 44 + 115, 3000);             // yes
+  p.sized();
+}
+if (parts.includes('over') || parts.includes('again')) {
   const inGame = () => b.evaluate(() => document.body.classList.contains('mission'));
-  let t = await b.tell();
-  await b.click(...t.tab3); t = await b.tell();
-  const [x, y] = t.controls;
-  await b.shot('8-menu');
-  await b.click(x + 9 + 90, y + 44 + 175);                   // leave the mission
-  await b.shot('8-asks');
-  await b.click(x + 9 + 90, y + 44 + 115, 3000);             // yes
-  b.sized();
+  await leave(b);
   check('the second has left', !await inGame() && !b.playing(), [await inGame(), b.playing()]);
   await Promise.all([a.shot('8-left'), b.shot('8-left')]);
-  await b.click(235, 723, 2500); await b.shot('8-after');
+  await b.click(235, 723, 2500); await b.shot('8-after');    // the film ends
+}
+if (parts.includes('again')) {
+  await a.shot('8-won');                                     // "You've won!", as nobody else is left
+  await a.click(508, 437, 3000);                             // "Victory"
+  check('the first has left too', !a.playing());
+  await a.click(235, 723, 2500);
+  for (const p of [a, b]) { await p.click(235, 723, 3000); await p.shot('A-servers'); } // back to the list of servers
+  check('nobody is in a room', await until(async () => /^ok 0/.test(await health()), 15000, 500), await health());
+  await a.click(470, 735, 3000); await a.click(300, 275); await a.click(835, 735, 3000);
+  await b.click(470, 735, 3000); await b.click(300, 275); await b.click(835, 735, 3000);
+  check('both are in a new room', /^ok 2/.test(await health()), await health());
+  await a.click(850, 150, 1500); await a.click(700, 210, 2000);
+  await b.click(610, 738, 1500); await b.shot('A-ready');
+  await a.click(610, 738);
+  check('and play again', await until(() => a.playing() && b.playing(), 60000, 250));
+  if (b.phone) b.sized(await b.tell());
+  await until(async () => (await a.tell()).tick > 50 && (await b.tell()).tick > 50, 45000, 500);
+  await together('in the second game', [0, 0], 50);
 }
 watching = false;
 await Promise.race([Promise.all(watches), sleep(5000)]);

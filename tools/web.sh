@@ -41,6 +41,9 @@
 #                                                       a check of trial T7: tests/web/t7/<check>.mjs
 #                                                       WITH=<dir> puts files of yours beside it, for
 #                                                       "transfer" (export and import, P6.6)
+#                                                       AT=<address> lets "multi" play on a site that is
+#                                                       served somewhere, LOGIN=<file> has its login as
+#                                                       curl's --config takes it
 #   tools/web.sh test                                   unit tests of the page's code
 #                                                       (tests/web/*.test.ts) in Node
 #
@@ -277,11 +280,12 @@ case "${1:-}" in
     : "${SITE:?set SITE to a site built before}"
     shift 3
     mkdir -p "$OUT"
-    C=kmr-web-t7-$CHECK-$$
+    C=kmr-web-t7-$CHECK-$$ NET=none
+    [ -z "${AT:-}" ] || NET=bridge
     trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
     # HOST_WORK: a folder of ours as the Docker host names it. The site and the files beside it are then read from
     # there and the browsers keep their files there, instead of a gigabyte being copied into every container
-    docker create --name "$C" --init --shm-size=2g --network none --add-host kmr-server:127.0.0.1 --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" \
+    docker create --name "$C" --init --shm-size=2g ${AT:+-i -e AT="$AT"} --network $NET --add-host kmr-server:127.0.0.1 --memory "${MEM_LIMIT:-4g}" --memory-swap "${MEM_LIMIT:-4g}" \
       ${HOST_WORK:+-v "$HOST_WORK/$SITE:/w/site:ro" -v "$HOST_WORK/tmp/$C:/tmp"} ${HOST_WORK:+${WITH:+-v "$HOST_WORK/$WITH:/with"}} \
       "$BROWSERS_IMAGE" xvfb-run -a -s "-screen 0 1920x1080x24 -fbdir /tmp" node /e2e/t7/$CHECK.mjs "$@" >/dev/null
     tar -c --transform 's,^tests/web/,e2e/,' tests/web/t7 | docker cp - "$C:/"
@@ -291,10 +295,10 @@ case "${1:-}" in
       site_tar - | docker cp - "$C:/"
     fi
     rc=0
-    docker start -a "$C" || rc=$?
+    docker start ${AT:+-i} -a "$C" < "${LOGIN:-/dev/null}" || rc=$?
     docker cp "$C:/out/." "$OUT/" 2>/dev/null || true
     [ -z "${HOST_WORK:-}" ] || docker run --rm --network none -v "$HOST_WORK/tmp:/t" "$BROWSERS_IMAGE" rm -rf "/t/$C"
     exit $rc ;;
   *)
-    sed -n '2,42p' "$0" >&2; exit 2 ;;
+    sed -n '2,45p' "$0" >&2; exit 2 ;;
 esac
