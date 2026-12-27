@@ -8,6 +8,7 @@
 //             the game starts without a connection all the same. With browsers as players have them
 //
 //   tools/web.sh t7 away <out> [chromium|firefox] [away|trouble|update|password ...]
+import { execFileSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
@@ -44,7 +45,10 @@ const open = async (how = 'open') => {
 const shut = async () => { const s = door.server; door.server = undefined; if (s) { s.closeAllConnections(); await new Promise((ok) => s.close(ok)); } };
 const HERE = 'http://127.0.0.1:8090/';
 
-const server = await serve();
+// "update" changes files of the site, which may be mounted for reading only: it is served from a folder of links
+const SITE = '/tmp/site';
+execFileSync('cp', ['-rs', '/w/site', SITE]);
+const server = await serve(8080, SITE);
 await open();
 console.log(`load ${await load()}`);
 
@@ -155,9 +159,9 @@ if (wanted('update')) {
   await v.page.close();
   // The next version: another page, another part of it, and the list of both
   const put = async (file, change) => {
-    const text = change(await readFile(`/w/site/${file}`, 'utf8'));
-    await writeFile(`/w/site/${file}`, text);
-    for (const e of ['.gz', '.br']) await rm(`/w/site/${file}${e}`, { force: true });
+    const text = change(await readFile(`${SITE}/${file}`, 'utf8'));
+    for (const e of ['', '.gz', '.br']) await rm(`${SITE}/${file}${e}`, { force: true });
+    await writeFile(`${SITE}/${file}`, text);
     return createHash('sha256').update(text).digest('hex');
   };
   const files = {

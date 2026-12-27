@@ -8,7 +8,8 @@
 #                                               is not built again
 #   tools/release.sh site <commit> <dir> <site dir>
 #                                               makes it and puts it into a site built before, with the commit's
-#                                               address, to which the menu's "Source code" leads
+#                                               address, to which the menu's "Source code" leads. The site keeps its
+#                                               game files and nothing else of what was there
 #   tools/release.sh servers <commit> <dir>     the images of relay and game server from that commit
 #                                               (tools/multiplayer.sh start then runs them)
 #   tools/release.sh pushed <commit>            whether the public branch has it
@@ -61,6 +62,8 @@ case "${1:-}" in
   site)
     C=$(full "${2:?commit}") D=$(realpath -m "${3:?dir}") S=$(realpath "${4:?site dir}")
     make "$C" "$D"
+    # Files the site had from another commit do not stay
+    find "$S" -mindepth 1 -maxdepth 1 ! -name assets ! -name manifest.json ! -name 'earlier.json*' -exec rm -rf {} +
     into "$C" "$D" "$S" ;;
   servers)
     C=$(full "${2:?commit}") D=$(realpath -m "${3:?dir}")
@@ -80,12 +83,16 @@ case "${1:-}" in
     get manifest.json > "$D/site/manifest.json"
     into "$C" "$D" "$D/site" 2>> "$D/log"
     bad=0 n=0
-    for f in $(cd "$D/site" && find . -type f ! -name '*.gz' ! -name '*.br' ! -name manifest.json ! -name shell.json | sed 's,^\./,,'); do
+    for f in $(cd "$D/site" && find . -type f ! -name '*.gz' ! -name '*.br' ! -name manifest.json | sed 's,^\./,,'); do
       n=$((n + 1))
       [ "$(get "$f" | sha256sum)" = "$(sha256sum < "$D/site/$f")" ] || { echo "differs: $f"; bad=$((bad + 1)); }
     done
     echo "$AT gives out $n files made from the source, $bad of them differ from what $C gives"
     if [ -n "${LOCAL:-}" ]; then
+      # Nothing else may lie there but the game's files and their lists
+      for f in $(docker exec kmr-web sh -c 'cd /w/site && find . -type f ! -path "./assets/*" ! -name "*.gz" ! -name "*.br"' | sed 's,^\./,,'); do
+        [ -f "$D/site/$f" ] || [ "$f" = earlier.json ] || { echo "not from the source: $f"; bad=$((bad + 1)); }
+      done
       [ "$(docker exec kmr-web cat /w/server.ts | sha256sum)" = "$(git show "$C:tests/bench/web/server.ts" | sha256sum)" ] || { echo "differs: the site's server"; bad=$((bad + 1)); }
       for i in kmr-relay kmr-gameserver; do
         r=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' $i)
@@ -99,5 +106,5 @@ case "${1:-}" in
     fi
     [ $bad = 0 ] ;;
   *)
-    sed -n '2,20p' "$0" >&2; exit 2 ;;
+    sed -n '2,21p' "$0" >&2; exit 2 ;;
 esac

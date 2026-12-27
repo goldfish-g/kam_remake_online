@@ -525,6 +525,8 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 **P8.3 Controls on the web** — the default keymap from T7b; fullscreen with keyboard lock where the browser offers it; an install manifest so the game can run in its own window. The first two are done since T7 (DESIGN.md 10); the manifest is left.
 
 **P8.4 Licence compliance** — a menu link to the exact source revision (AGPL-3.0); licences of vendored code listed.
+- **Built 2026-12-27.** "Source code (AGPL)" in the main menu, where the button to quit is on the desktop, opens this repository at the revision the site was built from (`source.mjs`, with a mouse and with fingers). The build writes the revision into the page's head, so anybody can read it there as well. [LICENCES.md](LICENCES.md) lists the foreign code in the program and in the servers.
+- **What is live is what is pushed.** `tools/release.sh` builds program and page from a commit alone, never from the working folder. The same commit gives the same program to the last bit: `a9097b86a` built again was the one that was live. `tools/release.sh check <address> <dir>` asks a site for its revision, looks for that on the public branch, builds it and compares every file made from source. Relay and game server carry their revision on their images, and the check compares their source with the site's.
 
 **P8.5 Upstream merge routine** — written procedure: merge, run the lint, convert new inline variables, rebuild all flavours, rerun fixtures and scenes. Done when: one real merge has been carried through it.
 
