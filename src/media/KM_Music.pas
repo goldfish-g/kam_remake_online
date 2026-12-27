@@ -50,6 +50,10 @@ type
     fToPlayAfterFade: UnicodeString;
     fFadedToPlayOther: Boolean;
     fOtherVolume: Single;
+    {$IFDEF KMR_BROWSER}
+    fNextTold: UnicodeString;
+    procedure TellNext;
+    {$ENDIF}
     procedure PlayFile(const FileName: UnicodeString);
     procedure PlayOtherFile(const FileName: UnicodeString);
     procedure ScanTracks(const aPath: UnicodeString);
@@ -369,6 +373,20 @@ begin
 end;
 
 
+// Tells the page which track comes after this one. It is fetched meanwhile, so that there is no silence
+// between them. The order may change at any time
+procedure TKMMusicLib.TellNext;
+var
+  next: UnicodeString;
+begin
+  if not fEnabled or (fIndex = -1) or (fCount < 2) then Exit;
+  next := fTracks[fTrackOrder[(fIndex + 1) mod fCount]];
+  if next = fNextTold then Exit;
+  fNextTold := next;
+  BASS_NextFile(UTF8Encode(next));
+end;
+
+
 {$ENDIF}
 procedure TKMMusicLib.PlayMenuTrack;
 var
@@ -639,6 +657,10 @@ begin
                   end;
                 end;
   end;
+
+  {$IFDEF KMR_BROWSER}
+  TellNext;
+  {$ENDIF}
 
   if fFadedToPlayOther and (fFadeState = fsFaded) and IsOtherEnded then
   begin

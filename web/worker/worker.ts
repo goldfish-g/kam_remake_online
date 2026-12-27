@@ -17,6 +17,7 @@ import type { Fault } from './crash.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
 import { Need, NextStep, Slots } from './ahead.ts';
 import { beside } from './download.ts';
+import { PaceWatch } from './pace.ts';
 import { RestWatch } from './rest.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
 import type { LaterPacks } from './later.ts';
@@ -319,6 +320,11 @@ function audioImports(fs: MemFS): Record<string, (...a: any[]) => any> {
         queueAudio({ op: 'musicPlay', stream, path, gain, data }, [data.buffer]);
       } else queueAudio({ op: 'musicPlay', stream, path, gain });
     },
+    // The track that will be asked for when this one has ended, if the page would have to fetch it
+    music_next: (ptr: number, len: number) => {
+      const node = fs.resolve(fs.root, text(ptr, len));
+      if (node?.kind === 'file' && node.lazy && !node.lazy.blob) queueAudio({ op: 'musicNext', url: new URL(`assets/${node.lazy.sha256}`, SITE).href });
+    },
     music_stop: (stream: number) => queueAudio({ op: 'musicStop', stream }),
     music_pause: (stream: number) => queueAudio({ op: 'musicPause', stream }),
     music_resume: (stream: number) => queueAudio({ op: 'musicResume', stream }),
@@ -402,6 +408,7 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       step = { ms: now - stepFrom, ticks };
       nextStep.end(now);
       if (ticks > 0) rest.moved(now); // a paused game steps on without a tick
+      if (ticks > 0) pace?.step(stepFrom, now);
       if (wakeMs > 0) wake(now);
     },
   };
@@ -508,6 +515,7 @@ function frame(now: number, cover = false): void {
   if (!running || !game) return;
   if (!ahead && visible && now < resumeAt) return schedule(); // the canvas has a later picture
   rest.frame(now);
+  pace?.frame(performance.now());
   try {
     if (stats) countedFrame(stats, now, cover);
     else playFrame(now, cover);
@@ -604,6 +612,7 @@ let spinTo = 0;
 let spinning = false;
 let slowest = 0; // ?bench=slow: how long a step takes at least
 const nextStep = new NextStep();
+let pace: PaceWatch | undefined;
 const rest = new RestWatch((resting) => post('resting', { on: resting }));
 const slices = new MessageChannel();
 slices.port1.onmessage = () => {
@@ -941,6 +950,9 @@ self.onmessage = (ev: MessageEvent) => {
         break;
       case 'remove':
         removeOwn(m.path);
+        break;
+      case 'pace':
+        pace = m.on ? new PaceWatch((p) => post('pace', { pace: p }), performance.now()) : undefined;
         break;
       case 'musicEnded':
         if (running && game) game.kmr_music_ended(m.stream);

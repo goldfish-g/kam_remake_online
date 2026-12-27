@@ -55,6 +55,9 @@ function BASS_ChannelSetAttribute(handle, attrib: DWORD; value: FLOAT): BOOL;
 function BASS_ChannelGetAttribute(handle, attrib: DWORD; var value: FLOAT): BOOL;
 function BASS_ChannelSlideAttribute(handle, attrib: DWORD; value: FLOAT; time: DWORD): BOOL;
 
+// The file that will be played after this one, for the host to have it ready. Not one of BASS's
+procedure BASS_NextFile(const aPath: UTF8String);
+
 // The host's word that a stream's track has played to its end (kmr_music_ended)
 procedure MusicEnded(aHandle: DWORD);
 
@@ -74,6 +77,7 @@ const
 // --- the page's music player (web/shell/music.ts) ---
 {$IFDEF KMR_SILENT}
 procedure music_play(aStream: Integer; aPath: PAnsiChar; aLen: Integer; aGain: Single); begin end;
+procedure music_next(aPath: PAnsiChar; aLen: Integer); begin end;
 procedure music_stop(aStream: Integer); begin end;
 procedure music_pause(aStream: Integer); begin end;
 procedure music_resume(aStream: Integer); begin end;
@@ -83,6 +87,7 @@ procedure music_fade(aStream: Integer; aTargetGain: Single; aMilliseconds: Integ
 // Plays a file of the virtual file system from its start, at a gain; the end comes back through
 // kmr_music_ended
 procedure music_play(aStream: Integer; aPath: PAnsiChar; aLen: Integer; aGain: Single); external 'audio' name 'music_play';
+procedure music_next(aPath: PAnsiChar; aLen: Integer); external 'audio' name 'music_next';
 procedure music_stop(aStream: Integer); external 'audio' name 'music_stop';
 procedure music_pause(aStream: Integer); external 'audio' name 'music_pause';
 procedure music_resume(aStream: Integer); external 'audio' name 'music_resume';
@@ -335,6 +340,12 @@ begin
   end;
   if gStreams[I].State in [ssPlaying, ssPaused] then
     music_fade(handle, value, time);
+end;
+
+
+procedure BASS_NextFile(const aPath: UTF8String);
+begin
+  music_next(PAnsiChar(aPath), System.Length(aPath));
 end;
 
 

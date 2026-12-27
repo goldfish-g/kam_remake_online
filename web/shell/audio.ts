@@ -69,7 +69,7 @@ interface Sound {
   decoded?: AudioBuffer;
   failed?: boolean; // this browser cannot decode it
 }
-interface Playing { op: PlayOp; channels: number; node: AudioBufferSourceNode; gain: GainNode; panner?: PannerNode }
+interface Playing { op: PlayOp; channels: number; node: AudioBufferSourceNode; gain: GainNode; panner?: PannerNode; from: number; level: number }
 
 // An OfflineAudioContext (tests) always runs; Node, for the unit tests, has neither kind
 const runs = (ctx: BaseAudioContext): boolean =>
@@ -85,6 +85,12 @@ const READY = 0.03;
 // stays as it is. Not with a DynamicsCompressorNode: how loud that leaves a sound differs by browser
 const BEND = 0.8;
 const MOST = 4; // times full scale the bend is worked out for
+
+// A sound that breaks off or changes its loudness at once clicks. Both take a moment
+const SOFT = 0.006; // seconds
+// The page's thread can stand still for a while. What the game asked for longer ago than this is not played
+// any more: it would all be heard at once, and belongs to pictures long gone
+const STALE = 500; // ms
 
 /** What becomes of a sample of the mix. */
 export const bent = (x: number): number =>
@@ -102,7 +108,58 @@ export class AudioEngine {
   private decoding = new Map<number, Promise<void>>(); // by sound
   private listener = { x: 0, y: 0, z: 0 };
   /** For trial T7 item c: plays started, dropped (no audio yet), and the delay from the worker. */
-  counts = { played: 0, dropped: 0, delayTotal: 0, delayMax: 0, maxPlaying: 0, undecodable: 0 };
+  counts = { played: 0, dropped: 0, stale: 0, delayTotal: 0, delayMax: 0, maxPlaying: 0, undecodable: 0 };
+
+  /** How old, in ms, what the game asks for may be to be played still. */
+  stale = STALE;
+  private isSteady = false;
+  private floor: ConstantSourceNode | undefined;
+  /**
+   * One stream to the device that never stops. Without this Chrome closes it after half a minute of silence
+   * and opens another at the next sound; the sound chip sleeps in between, and some crackle or go silent
+   * when it wakes. Something far too quiet to hear keeps it open. For PCs: a phone would pay with its battery.
+   */
+  get steady(): boolean { return this.isSteady; }
+  set steady(on: boolean) {
+    this.isSteady = on;
+    this.hold();
+  }
+  private hold(): void {
+    if (this.isSteady === !!this.floor || (this.isSteady && !this.ctx)) return;
+    if (!this.isSteady) {
+      this.floor!.stop();
+      this.floor = undefined;
+      return;
+    }
+    this.floor = this.ctx!.createConstantSource();
+    this.floor.offset.value = 1e-5;
+    this.floor.connect(this.ctx!.destination);
+    this.floor.start();
+  }
+  /** Where a film's sound can go as well, so that it opens no stream of its own; undefined: it has to. */
+  shared(): AudioContext | undefined {
+    return this.isSteady && this.ctx && runs(this.ctx) ? this.ctx as AudioContext : undefined;
+  }
+
+  private ready = READY;
+  /** With a stream of its own, and so much ready for the device: the sound test tries ways to play. */
+  again(ready: number): void {
+    const old = this.ctx as AudioContext | undefined;
+    for (const source of [...this.playing.keys()]) this.stop(source);
+    this.waiting.clear();
+    this.ctx = this.floor = undefined;
+    this.ready = ready;
+    this.start();
+    setTimeout(() => { old?.close().catch(() => {}); }, 200); // what faded out has been heard
+  }
+
+  private late = 0;
+  /** The longest a sound took from the game to here since this was last asked, in ms. */
+  latest(): number {
+    const ms = this.late;
+    this.late = 0;
+    return ms;
+  }
 
   private mending = false;
   /**
@@ -134,10 +191,11 @@ export class AudioEngine {
     // browser would otherwise resample one by one, seams and all, on a 48 kHz device
     if (!this.ctx) {
       let ctx: AudioContext;
-      try { ctx = new AudioContext({ latencyHint: READY, sampleRate: 44100 }); }
-      catch { ctx = new AudioContext({ latencyHint: READY }); }
+      try { ctx = new AudioContext({ latencyHint: this.ready, sampleRate: 44100 }); }
+      catch { ctx = new AudioContext({ latencyHint: this.ready }); }
       ctx.addEventListener('error', () => this.mend(ctx));
       this.attach(ctx);
+      this.hold();
     }
     const ctx = this.ctx as AudioContext;
     if (ctx.state === 'suspended' && !this.mending) ctx.resume().catch(() => {});
@@ -179,7 +237,7 @@ export class AudioEngine {
         if (p) {
           Object.assign(p.op, change);
           if (p.panner) place(p.panner, p.op.x, p.op.y, p.op.z);
-          p.gain.gain.value = levelOf(p.op, p.channels, this.listener);
+          this.level(p);
         }
         break;
       }
@@ -200,7 +258,15 @@ export class AudioEngine {
       l.positionY.value = y;
       l.positionZ.value = z;
     } else l.setPosition(x, y, z);
-    for (const p of this.playing.values()) if (p.panner) p.gain.gain.value = levelOf(p.op, p.channels, this.listener);
+    for (const p of this.playing.values()) if (p.panner) this.level(p);
+  }
+
+  private level(p: Playing): void {
+    const level = levelOf(p.op, p.channels, this.listener), g = p.gain.gain, now = this.ctx!.currentTime;
+    if (level === p.level) return;
+    if (Math.abs(level - p.level) < 0.02 || now <= p.from) g.value = level;
+    else g.setTargetAtTime(level, now, SOFT / 2);
+    p.level = level;
   }
 
   private fromPcm(ctx: BaseAudioContext, { format, freq, data }: NonNullable<Sound['pcm']>): AudioBuffer {
@@ -248,8 +314,13 @@ export class AudioEngine {
     const ctx = this.ctx;
     const sound = this.sounds.get(op.buffer);
     this.stop(op.source);
+    if (op.sent > 0) this.late = Math.max(this.late, now - op.sent);
     if (!ctx || !this.input || !sound || sound.failed || !runs(ctx)) {
       this.counts.dropped++;
+      return;
+    }
+    if (!op.loop && now - op.sent > this.stale && op.sent > 0) {
+      this.counts.stale++;
       return;
     }
     if (sound.pcm) {
@@ -269,7 +340,7 @@ export class AudioEngine {
     node.loop = op.loop;
     const channels = buffer.numberOfChannels;
     const gain = ctx.createGain();
-    gain.gain.value = levelOf(op, channels, this.listener);
+    const level = gain.gain.value = levelOf(op, channels, this.listener);
     let panner: PannerNode | undefined;
     if (op.relative || channels > 1) node.connect(gain);
     else {
@@ -282,7 +353,7 @@ export class AudioEngine {
       panner.connect(gain);
     }
     gain.connect(this.input!);
-    const entry = { op: { ...op }, channels, node, gain, panner };
+    const entry = { op: { ...op }, channels, node, gain, panner, from: ctx.currentTime, level };
     node.onended = () => {
       if (this.playing.get(op.source) === entry) this.playing.delete(op.source);
       gain.disconnect();
@@ -301,8 +372,14 @@ export class AudioEngine {
     const p = this.playing.get(source);
     if (!p) return;
     this.playing.delete(source);
-    try { p.node.stop(); } catch { /* not started */ }
-    p.gain.disconnect();
+    const now = this.ctx!.currentTime;
+    if (now <= p.from) { // nothing of it has been heard
+      try { p.node.stop(); } catch { /* not started */ }
+      p.gain.disconnect();
+      return;
+    }
+    p.gain.gain.setTargetAtTime(0, now, SOFT / 5);
+    p.node.stop(now + SOFT); // its end disconnects it
   }
 
   stats(): Record<string, number | string> {
@@ -310,7 +387,7 @@ export class AudioEngine {
     return {
       state: (this.ctx as AudioContext | undefined)?.state ?? 'none',
       sounds: this.sounds.size, playing: this.playing.size,
-      played: c.played, dropped: c.dropped, undecodable: c.undecodable, maxPlaying: c.maxPlaying,
+      played: c.played, dropped: c.dropped, stale: c.stale, undecodable: c.undecodable, maxPlaying: c.maxPlaying,
       delayAvgMs: c.played ? +(c.delayTotal / c.played).toFixed(2) : 0, delayMaxMs: +c.delayMax.toFixed(2),
     };
   }

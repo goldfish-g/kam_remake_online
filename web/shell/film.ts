@@ -13,11 +13,13 @@ export type FilmOp =
 export const PATIENCE_MS = 4000;
 
 type Over = (number: number, late: boolean) => void;
+/** Where the page mixes its sounds, if a film's is to go there (audio.ts, `shared`). */
+type Shared = () => AudioContext | undefined;
 let now: { number: number; video: HTMLVideoElement; stop: () => void } | undefined;
 
 /** `over`: the film with this number is over; `late`: because it did not come in time. */
-export function film(m: FilmOp, over: Over): void {
-  if (m.op === 'play') return play(m, over);
+export function film(m: FilmOp, over: Over, shared: Shared = () => undefined): void {
+  if (m.op === 'play') return play(m, over, shared);
   if (m.number !== now?.number) return;
   const { video, stop } = now;
   switch (m.op) {
@@ -29,13 +31,17 @@ export function film(m: FilmOp, over: Over): void {
   }
 }
 
-function play(m: FilmOp & { op: 'play' }, over: Over): void {
+function play(m: FilmOp & { op: 'play' }, over: Over, shared: Shared): void {
   now?.stop();
   const video = document.createElement('video');
   const url = m.data ? URL.createObjectURL(m.data) : m.url!;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const ctx = shared();
+  const sound = ctx?.createMediaElementSource(video);
+  sound?.connect(ctx!.destination);
   const stop = () => {
     clearTimeout(timer);
+    sound?.disconnect();
     document.removeEventListener('visibilitychange', seen);
     now = undefined;
     video.removeAttribute('src');

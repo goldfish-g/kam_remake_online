@@ -16,6 +16,7 @@ import { film } from './film.ts';
 import { MOST_FILES, OwnWindow } from './own.ts';
 import { Pictures } from './pictures.ts';
 import { ScreenOn, screenOf } from './screen.ts';
+import { SoundLog } from './soundlog.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
@@ -63,6 +64,7 @@ let fixedSize: { width: number; height: number } | undefined; // the speed test'
 // mouse of them
 const ADDRESS = new URLSearchParams(location.search);
 const FINGERS = matchMedia('(pointer: coarse)').matches && !ADDRESS.has('bench');
+audio.steady = !FINGERS;
 const MISSION = 1, RESULTS = 4; // KMR_VIEW_*
 let view = 0;
 let dense = 1; // pixels of the canvas to one of the game's
@@ -74,6 +76,9 @@ const screen = new ScreenOn(screenOf(document));
 Object.assign(globalThis, { kmrScreen: screen }); // for the checks in tests/web/t7
 let resting = false, online = false;
 const keepScreen = () => screen.want(FINGERS && started && ((view === MISSION && !resting) || online));
+// What becomes of the sound, for the project's test server; no other hears of it
+const soundLog = new SoundLog(audio, music, () => ({ view: started ? view : 0, online: started && online, film: !!document.querySelector('video') }));
+soundLog.onCounting = (on) => worker.postMessage({ type: 'pace', on });
 const NEED = 576, NEED_TURNED = 384; // what the side panel needs, and beside the small map (LayoutFingers)
 const MOST_PIXELS = 2.4e6;
 
@@ -429,6 +434,7 @@ window.addEventListener('resize', resized);
 
 // --- counters (?stats) and the speed test (?bench), for tests: trial T7, stats.ts and bench.ts ---
 const BENCH = ADDRESS.has('bench') ? new Set((ADDRESS.get('bench') || 'button').split(',')) : undefined;
+const hears = !BENCH || BENCH.has('sound'); // the speed test has counters of its own
 let report: StatsReport | undefined;
 let meter: SoundMeter | undefined;
 async function count(): Promise<void> {
@@ -449,7 +455,7 @@ async function bench(): Promise<void> {
   if (!BENCH || !report || !meter) return;
   const { runBench } = await import('./bench.ts');
   await runBench({
-    worker, send, report, meter, options: BENCH, begin: playerInput,
+    worker, send, report, meter, sound: { audio, music, log: soundLog }, options: BENCH, begin: playerInput,
     size(fixed) {
       fixedSize = fixed;
       return resized();
@@ -549,11 +555,13 @@ worker.onmessage = (ev: MessageEvent) => {
       if (inFingers() && !m.typing) document.getElementById('typed')?.blur(); // nothing left to type into
       if (was !== inFingers()) { releaseAll(); resized(); }
       keepScreen();
+      if (hears) soundLog.look();
       break;
     }
+    case 'pace': soundLog.paced(m.pace); break;
     case 'resting': resting = m.on; keepScreen(); break;
     case 'vibrate': navigator.vibrate?.(m.ms); break;
-    case 'film': film(m, (number, late) => worker.postMessage({ type: 'filmEnded', number, late })); break;
+    case 'film': film(m, (number, late) => worker.postMessage({ type: 'filmEnded', number, late }), () => audio.shared()); break;
     case 'openUrl': openTab(m); break;
     case 'clipboard': writeClipboard(m.text); break;
     case 'audio':
@@ -594,6 +602,7 @@ worker.onmessage = (ev: MessageEvent) => {
       online = m.on;
       stayAwake(online);
       keepScreen();
+      if (hears) soundLog.look();
       break;
     case 'crash':
       started = false;

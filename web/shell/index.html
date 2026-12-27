@@ -42,6 +42,8 @@
   body.results #coming, #coming:empty, #waiting:empty { display: none; }
   .bench ul { margin: 0 0 14px; padding-left: 20px; }
   .bench-progress { pointer-events: none; }
+  .bad-sound { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); z-index: 10; min-width: 220px; min-height: 72px; font: inherit; font-size: 22px; color: #e8dcc0; background: #4a3c22; border: 2px solid #c09030; }
+  .bad-sound:active { background: #80602c; }
   #touch-bar { position: fixed; top: 8px; right: 8px; display: none; gap: 8px; z-index: 5; }
   body.touch #touch-bar { display: flex; }
   /* A mission laid out for fingers has its own buttons; the keyboard is for names of saves */

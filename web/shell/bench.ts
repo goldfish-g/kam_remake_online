@@ -18,6 +18,8 @@
 // game, as it does, and in its own step, as it did until 2026-12-26 (WORK.md P6.4). It has eight such
 // points before, as a game of two hours.
 //
+// ?bench=sound is for the ear: soundtest.ts.
+//
 // ?bench=auto starts without the button, quick measures for a shorter time, dry leaves the draw
 // calls out (the game's own work, without a graphics card), slow makes every step take 28 ms as on the
 // phone, hold only loads the game and leaves it running (item a, a hidden page); several are joined by
@@ -26,6 +28,8 @@ import type { SegmentSummary } from '../worker/stats.ts';
 import type { StatsReport } from './stats.ts';
 import { SoundProbes } from './meter.ts';
 import type { SoundMeter, SoundSummary } from './meter.ts';
+import { soundTest } from './soundtest.ts';
+import type { SoundTestHost } from './soundtest.ts';
 
 export interface BenchHost {
   worker: Worker;
@@ -36,6 +40,8 @@ export interface BenchHost {
 
   report: StatsReport;
   meter: SoundMeter;
+  /** For ?bench=sound. */
+  sound: Pick<SoundTestHost, 'audio' | 'music' | 'log'>;
   options: Set<string>;
   /** Called on the button: sound and full screen need the player's input. */
   begin(): void;
@@ -134,12 +140,18 @@ export async function runBench(host: BenchHost): Promise<void> {
   const tries = options.has('short') ? SHORT : options.has('points') ? POINTS : options.has('ways') ? WAYS : undefined;
   if (!options.has('auto')) {
     const wakeLock = (navigator as any).wakeLock; // secure addresses only
-    say(`Keep this page in front for ${tries === SHORT || tries === POINTS ? 'a minute' : tries ? 'three minutes' : 'two minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
-    const button = document.createElement('button');
-    button.textContent = 'Start';
-    body.append(button);
-    button.focus();
-    await new Promise((done) => button.addEventListener('click', done, { once: true }));
+    say(options.has('sound') ? 'Listen, and press the button when the sound is bad.' : `Keep this page in front for ${tries === SHORT || tries === POINTS ? 'a minute' : tries ? 'three minutes' : 'two minutes'}, and do not touch it.${!wakeLock && navigator.maxTouchPoints > 0 ? ' The screen must not switch off.' : ''}`);
+    const starts = (options.has('sound') ? ['3 minutes', '20 minutes'] : ['Start']).map((text) => {
+      const button = document.createElement('button');
+      button.textContent = text;
+      return button;
+    });
+    const buttons = document.createElement('div');
+    buttons.append(...starts);
+    body.append(buttons);
+    starts[0].focus();
+    const pressed = await Promise.race(starts.map((b, i) => new Promise<number>((done) => b.addEventListener('click', () => done(i), { once: true }))));
+    if (pressed === 1) options.add('long');
     wakeLock?.request('screen').catch(() => {});
     host.begin();
   }
@@ -197,6 +209,11 @@ export async function runBench(host: BenchHost): Promise<void> {
 
   try {
     await wait(300);
+    if (options.has('sound')) {
+      await soundTest({ ...host.sound, options, scene, key: held, say, progress });
+      document.body.append(box);
+      return;
+    }
     const own = host.size();
     const loadMs = await (tries ? triesRun(tries) : fullRun());
     if (loadMs === undefined) return; // hold

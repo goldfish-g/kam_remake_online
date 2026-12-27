@@ -100,6 +100,11 @@ const server = createServer(async (req, res) => {
   }
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    // Asked before anything is counted (web/shell/soundlog.ts): reports are kept here
+    if (req.method === 'GET' && url.pathname === '/report') {
+      res.writeHead(204, { 'cache-control': 'no-store' }).end();
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/report') {
       const chunks: Buffer[] = [];
       let size = 0;

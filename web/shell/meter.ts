@@ -2,6 +2,7 @@
 // item c): how loud the mix gets and how much of it is beyond full scale, and how often the browser
 // had no samples ready for the device, which is heard as a crackle. Loaded only when asked for.
 import type { AudioEngine } from './audio.ts';
+import { gaps } from './soundlog.ts';
 
 const EVERY = 400; // ms; an analyser remembers 32,768 samples, 700 ms and more
 const SIZE = 32768;
@@ -21,13 +22,6 @@ export interface SoundSummary {
 }
 
 const round = (v: number, digits = 1) => +v.toFixed(digits);
-
-/** Chrome since 146: events and seconds in which the device waited. */
-function gaps(ctx: BaseAudioContext): { events: number; seconds: number } | undefined {
-  const s = (ctx as any).playbackStats ?? (ctx as any).playoutStats;
-  if (!s) return undefined;
-  return { events: s.underrunEvents ?? s.fallbackFramesEvents ?? 0, seconds: s.underrunDuration ?? (s.fallbackFramesDuration ?? 0) / 1000 };
-}
 
 /** The loudest samples that pass a node, left and right. */
 class Loudness {

@@ -2,6 +2,7 @@
 // (tools/web.sh t7 <check>): the project's test server over the site in /w/site, whose reports the
 // game's counters send (web/shell/stats.ts), and the browsers.
 import { spawn, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
@@ -14,9 +15,11 @@ export const engines = { chromium, firefox, webkit };
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export const load = async () => (await readFile('/proc/loadavg', 'utf8')).split(' ').slice(0, 3).join(' ');
 
+/** Another version of Chrome, if the folder beside the site (WITH) has one: "Chrome for Testing", unpacked. */
+const CHROME = '/with/chrome-linux64/chrome';
 /** Software WebGL, as in check.mjs: there is no graphics card in the container. */
 export const LAUNCH = {
-  chromium: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
+  chromium: { ...(existsSync(CHROME) ? { executablePath: CHROME } : {}), args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
   firefox: { headless: false },
   webkit: { headless: false },
 };
