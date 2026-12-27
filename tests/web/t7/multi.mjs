@@ -14,6 +14,8 @@
 //   signal   the second, on a phone, shows the other a place on the map; only allies see it, so both are in one team
 //   windows  the second opens the windows for chat and allies, types with the page's keyboard
 //   over     the second, on a phone, leaves the game: what it is shown then, and what the first
+//   pictures the way into a game as both see it, sharper on a phone; either may be on one. Without "signal" and the
+//            like it ends before the game
 //   map      they play a map of the first one's own, which the second gets from them
 //   hidden   the second looks at another tab for that many seconds, in a browser nothing keeps awake
 //   saver    ... that is saving power and hears no sound of the game: Chromium freezes such a tab after five minutes
@@ -114,7 +116,7 @@ async function driven(kind, url, heard) {
   // the machine or the house. The game's own files may
   const local = engine === 'chromium' ? ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] : [];
   const browser = await engines[engine].launch({ ...LAUNCH[engine], args: [...LAUNCH[engine].args ?? [], ...local] });
-  const page = await browser.newPage(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true } : { viewport: { width: 1024, height: 768 } });
+  const page = await browser.newPage(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true, deviceScaleFactor: parts.includes('pictures') ? 2 : 1 } : { viewport: { width: 1024, height: 768 } });
   page.on('console', (m) => heard(m.text()));
   page.on('pageerror', (e) => heard(`PAGE ERROR ${e.message}`));
   await page.addInitScript(HOLD);
@@ -258,6 +260,7 @@ if (parts.includes('map')) {
   await a.shot('0-own-map');
   await a.evaluate(() => { for (const x of document.querySelectorAll('.notice button, .question button')) x.click(); });
 }
+if (parts.includes('pictures')) await Promise.all([a.shot('0-menu'), b.shot('0-menu')]);
 for (const p of [a, b]) {
   await p.click(512, 395, 2500); // Multiplayer
   await p.click(753, 85);        // the name
@@ -267,6 +270,7 @@ for (const p of [a, b]) {
 }
 // The first opens the room, the second finds them in it
 await a.click(300, 275);
+if (parts.includes('pictures')) await a.shot('2-chosen');
 await a.click(835, 735, 3000);
 await b.click(470, 735, 3000); // the list anew
 await b.click(300, 275);
@@ -280,6 +284,13 @@ await a.click(300, 707);
 await a.type('Hello Bert');
 await a.key('Enter');
 await sleep(1500);
+if (parts.includes('pictures')) {
+  await b.click(300, 707);
+  await b.type('Hello Anna');
+  await b.key('Enter');
+  await sleep(1500);
+  await a.shot('3-chat');
+}
 await b.shot('3-chat');
 // The first chooses a map; both press the button below
 await a.click(850, 150, 1500); // the list of maps
@@ -298,6 +309,10 @@ if (parts.includes('signal')) for (const [p, y] of [[a, 139], [b, 162]]) {
 }
 await b.click(610, 738, 1500);
 await b.shot('5-ready');
+if (parts.includes('pictures')) {
+  await a.shot('5-ready');
+  if (parts === 'pictures') await finish();
+}
 await a.click(610, 738, 3000);
 for (const p of [a, b]) if (!check(`${p.name}: the game has begun`, await until(p.playing, 90000, 250))) await finish();
 await sleep(3000);
@@ -376,6 +391,13 @@ if (parts.includes('signal')) {
     t = await b.tell();
     check('and the button is free again', t.signalling === 0);
   }
+}
+if (parts.includes('pictures') && !a.phone) {
+  await a.key('Enter');
+  await a.type('Shall we attack together?');
+  await a.key('Enter');
+  await sleep(1000);
+  await a.shot('6-chat');
 }
 if (parts.includes('windows')) {
   let t = await b.tell();

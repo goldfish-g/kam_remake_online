@@ -31,7 +31,10 @@ case "${1:-}" in
     tar -c -C services/relay . | docker build -q -t $RELAY:latest -
     ;;
   start)
-    docker network inspect $NETWORK >/dev/null 2>&1 || docker network create --internal $NETWORK >/dev/null
+    # Internal alone is not closed: the host itself answers at the network's gateway. Isolated, it has no address
+    # there (Docker 28 and later; an older one refuses the option)
+    docker network inspect $NETWORK >/dev/null 2>&1 || docker network create --internal \
+      -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o com.docker.network.bridge.gateway_mode_ipv6=isolated $NETWORK >/dev/null
     docker rm -f $RELAY $SERVER >/dev/null 2>&1 || true
     docker run -d --name $SERVER --restart always --network $NETWORK --read-only --tmpfs /server:uid=65534,size=64m,exec --cap-drop ALL --security-opt no-new-privileges \
       --memory 256m --memory-swap 256m $SERVER:latest >/dev/null
