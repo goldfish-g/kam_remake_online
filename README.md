@@ -7,6 +7,10 @@ The KaM Remake mod reinvigorates the original “Knights and Merchants: The Shat
 
 See also our website: <http://www.kamremake.com/about/>
 
+## 🌐 In the browser
+
+This fork makes the game run in a browser: how is in [Docs/WebPort](Docs/WebPort/DESIGN.md), and its [source and licences](Docs/WebPort/LICENCES.md) are listed there. It is not made or supported by the KaM Remake team.
+
 ## 🗡️ Readme and installation guide
 
 [🇬🇧 English](Docs/Readme/getting-started_eng.md)

@@ -500,6 +500,7 @@ const REPORT: [string, () => void] = ['Save report', () => worker.postMessage({ 
 
 // A link of the game's, or one of its files
 function openTab({ url, file, name }: { url?: string; file?: Blob; name?: string }): void {
+  if (url === 'source') url = document.querySelector<HTMLLinkElement>('link[rel=code-repository]')!.href;
   if (url) window.open(url, '_blank', 'noopener');
   if (!file) return;
   const at = URL.createObjectURL(file);

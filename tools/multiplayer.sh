@@ -3,7 +3,8 @@
 # other. Both stand in a Docker network that leads nowhere: the relay reaches the game server and nothing
 # else, and neither can be reached but through the site's server (tools/web.sh start with RELAY).
 #
-#   tools/multiplayer.sh build            the two images; the server's program is compiled first
+#   tools/multiplayer.sh build            the two images; the server's program is compiled first. SOURCE=<commit> is
+#                                         written on them (tools/release.sh servers does all this for a commit)
 #   tools/multiplayer.sh start            starts both, or starts them anew
 #   tools/multiplayer.sh stop
 #   tools/multiplayer.sh log
@@ -27,8 +28,8 @@ case "${1:-}" in
     tar -xzf "$T/lnet.tgz" -C "$T/lnet" --strip-components=1
     LNET="$T/lnet" KEEP="$T/server" tools/build.sh server 2>"$T/log" || { tail -20 "$T/log" >&2; exit 1; }
     cp services/gameserver/Dockerfile services/gameserver/*.ini "$T/server/"
-    tar -c -C "$T/server" . | docker build -q -t $SERVER:latest -
-    tar -c -C services/relay . | docker build -q -t $RELAY:latest -
+    tar -c -C "$T/server" . | docker build -q --label org.opencontainers.image.revision="${SOURCE:-}" -t $SERVER:latest -
+    tar -c -C services/relay . | docker build -q --label org.opencontainers.image.revision="${SOURCE:-}" -t $RELAY:latest -
     ;;
   start)
     # Internal alone is not closed: the host itself answers at the network's gateway. Isolated, it has no address

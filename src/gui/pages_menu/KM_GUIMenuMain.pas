@@ -12,6 +12,9 @@ type
   private
     fOnPageChange: TKMMenuChangeEventText;
     procedure ButtonClick(Sender: TObject);
+    {$IFDEF KMR_BROWSER}
+    procedure SourceClick(Sender: TObject);
+    {$ENDIF}
   protected
     Panel_MainMenu: TKMPanel;
     Panel_MMButtons: TKMPanel;
@@ -30,7 +33,7 @@ type
 
 implementation
 uses
-  {$IFDEF KMR_BROWSER} KM_HostNet, {$ENDIF}
+  {$IFDEF KMR_BROWSER} KM_HostAPI, KM_HostNet, {$ENDIF}
   KM_Main,
   KM_GameApp,
   KM_ResTexts, KM_ResFonts, KM_ResTypes,
@@ -38,6 +41,16 @@ uses
 
 
 { TKMMenuMain }
+{$IFDEF KMR_BROWSER}
+// Who plays over a network is offered the source of what runs (LICENSE.txt, 13). The page knows the address:
+// the build has put its own revision into it
+procedure TKMMenuMain.SourceClick(Sender: TObject);
+begin
+  HostOpenURL('source');
+end;
+{$ENDIF}
+
+
 constructor TKMMenuMain.Create(aParent: TKMPanel; aOnPageChange: TKMMenuChangeEventText);
 begin
   inherited Create(gpMainMenu);
@@ -74,6 +87,11 @@ begin
       {$IFDEF KMR_BROWSER}
       // A page cannot close its own tab, and there is multiplayer only where the site has a relay
       Button_MM_Quit.Hide;
+      with TKMLabel.Create(Panel_MMButtons, 0, 290, 350, 30, '[$F8A070]Source code (AGPL)[]', fntMetal, taCenter) do
+      begin
+        TextVAlign := tvaMiddle;
+        OnClick := SourceClick;
+      end;
       if not net_available then
       begin
         Button_MM_MultiPlayer.Hide;

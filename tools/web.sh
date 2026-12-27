@@ -69,7 +69,8 @@ if [ "${1:-}" = --site ]; then
   for f in vfs wasi persist sha256; do $T web/wasi/$f.ts site/wasi/$f.js; done
   for f in web/worker/*.ts; do $T $f site/worker/$(basename $f .ts).js; done
   for f in web/shell/*.ts; do $T $f site/$(basename $f .ts).js; done
-  cp web/shell/index.html site/
+  # The revision the page's scripts and the program are from, for its players (tools/release.sh)
+  sed "s,\(rel=\"code-repository\" href=\"[^\"]*\),\1${SOURCE:+/tree/$SOURCE}," web/shell/index.html > site/index.html
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   rm -f site/kmr.symbols site/kmr.symbols.*
   [ ! -f wasm/KaM_RemakeWeb.symbols ] || cp wasm/KaM_RemakeWeb.symbols site/kmr.symbols
@@ -95,7 +96,9 @@ fi
 # The project's own files for players who start from their own installation (?own in the address;
 # DESIGN.md 7.3), as open/: texts this repository tracks, in formats the original game does not have
 open_files() {
-  git ls-files -z 'data/*.json' 'data/*.libx' 'data/*.txt' | tar -c --null -T - --transform 's,^,open/,'
+  # FILES: git's list of data/, where the folder is a copy of a commit alone (tools/release.sh)
+  if [ -n "${FILES:-}" ]; then grep -zE '\.(json|libx|txt)$' "$FILES"; else git ls-files -z 'data/*.json' 'data/*.libx' 'data/*.txt'; fi |
+    tar -c --null -T - --transform 's,^,open/,'
 }
 
 # What the page needs to start without a connection, for its service worker (DESIGN.md 7.5): shell.json
@@ -128,7 +131,7 @@ build_site() {
       tar -c -C "$before" --transform 's,^,site/,' manifest.json $(cd "$before" && ls earlier.json 2>/dev/null)
       tar -c -C "$before" --transform 's,^,before/,' assets
     }
-  } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
+  } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" -e SOURCE="${SOURCE:-}" "$IMAGE" \
       sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C / w/site'
 }
 
@@ -169,7 +172,7 @@ case "${1:-}" in
       tar -c tools/web.sh web tests/smoke/web/transpile.ts
       open_files
       tar -c -C "$WEB" --transform 's,^\.,wasm,' .
-    } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" "$IMAGE" \
+    } | docker run --rm -i --network none --memory 3g --memory-swap 3g -e RELEASE="$RELEASE" -e SOURCE="${SOURCE:-}" "$IMAGE" \
         sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && sh tools/web.sh --site && tar -c -C /w/site .' \
       | tar -x -C "$OUT"
     shell_of "$OUT"
