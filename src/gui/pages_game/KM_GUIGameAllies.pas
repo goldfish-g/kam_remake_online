@@ -3,19 +3,28 @@ unit KM_GUIGameAllies;
 interface
 uses
   KM_Controls, KM_ControlsBase, KM_ControlsDrop,
-  KM_Defaults;
+  KM_Defaults, KM_Points;
+
+const
+  ALLIES_ROWS = 7;
 
 type
   TKMGUIGameAllies = class
   private
     fLineIdToSlotIndex: array [0..MAX_LOBBY_SLOTS - 1] of Integer;
     fLineCount: Integer;
+    fHostLine: Integer;
+    fRoom: TKMPoint; // for fingers: the place there is
+    fFit: TKMPoint;
 
+    procedure PlaceLines;
     procedure Allies_Mute(Sender: TObject);
     procedure Update_Image_AlliesMute(aImage: TKMImage);
     procedure Allies_UpdateRoomMapping;
   protected
     Panel_Allies: TKMPanel;
+      Image_AlliesBack: TKMImage;
+      Label_AlliesHeader: array [0..MAX_LOBBY_SLOTS div ALLIES_ROWS - 1, 0..2] of TKMLabel;
       Label_PeacetimeRemaining: TKMLabel;
       Image_AlliesHostStar: TKMImage;
       Image_AlliesMute: array [0..MAX_LOBBY_SLOTS-1] of TKMImage;
@@ -38,6 +47,8 @@ type
     procedure Hide;
     function Visible: Boolean;
     procedure UpdateState;
+    procedure Fit(aLeft, aTop, aWidth, aHeight: Integer);
+    function Place: TKMRect;
   end;
 
 
@@ -50,7 +61,6 @@ uses
   KM_ResFonts, KM_ResLocales, KM_ResSound, KM_ResTexts, KM_ResTypes;
 
 const
-  ALLIES_ROWS = 7;
   PANEL_ALLIES_WIDTH = 840;
   PANEL_ALLIES_HEIGHT = 240;
 
@@ -68,7 +78,8 @@ begin
   Panel_Allies.Anchors := [anLeft, anBottom];
   Panel_Allies.Hide;
 
-    TKMImage.Create(Panel_Allies,0,0,PANEL_ALLIES_WIDTH,190,409).ImageAnchors := [anLeft, anRight, anTop];
+    Image_AlliesBack := TKMImage.Create(Panel_Allies,0,0,PANEL_ALLIES_WIDTH,190,409);
+    Image_AlliesBack.ImageAnchors := [anLeft, anRight, anTop];
 
     Label_PeacetimeRemaining := TKMLabel.Create(Panel_Allies,400,15,'',fntOutline,taCenter);
     Image_AlliesHostStar := TKMImage.Create(Panel_Allies, 50, 82, 20, 20, 77, rxGuiMain);
@@ -82,9 +93,9 @@ begin
 
       if (I mod ALLIES_ROWS) = 0 then // Header for each column
       begin
-        TKMLabel.Create(Panel_Allies, 80  + dx, 60, 140, 20, gResTexts[TX_LOBBY_HEADER_PLAYERS], fntOutline, taLeft);
-        TKMLabel.Create(Panel_Allies, 230 + dx, 60, 140, 20, gResTexts[TX_LOBBY_HEADER_TEAM], fntOutline, taLeft);
-        TKMLabel.Create(Panel_Allies, 360 + dx, 60, gResTexts[TX_LOBBY_HEADER_PINGFPS], fntOutline, taCenter);
+        Label_AlliesHeader[I div ALLIES_ROWS, 0] := TKMLabel.Create(Panel_Allies, 80  + dx, 60, 140, 20, gResTexts[TX_LOBBY_HEADER_PLAYERS], fntOutline, taLeft);
+        Label_AlliesHeader[I div ALLIES_ROWS, 1] := TKMLabel.Create(Panel_Allies, 230 + dx, 60, 140, 20, gResTexts[TX_LOBBY_HEADER_TEAM], fntOutline, taLeft);
+        Label_AlliesHeader[I div ALLIES_ROWS, 2] := TKMLabel.Create(Panel_Allies, 360 + dx, 60, gResTexts[TX_LOBBY_HEADER_PINGFPS], fntOutline, taCenter);
       end;
 
       Image_AlliesWinLoss[I] := TKMImage.Create(Panel_Allies, 42 + dx, 81 + dy, 16, 16, 0, rxGuiMain);
@@ -235,6 +246,7 @@ begin
 
     if gNetworking.HostSlotIndex = slotIndex then
     begin
+      fHostLine := I;
       Image_AlliesHostStar.Visible := True;
       Image_AlliesHostStar.Left := 190 + (I div ALLIES_ROWS)*380;
       Image_AlliesHostStar.Top := 80 + (I mod ALLIES_ROWS)*20;
@@ -292,6 +304,9 @@ begin
 
     Inc(I);
   end;
+
+  if fRoom.X > 0 then
+    PlaceLines;
 end;
 
 
@@ -353,6 +368,90 @@ begin
     Label_PeacetimeRemaining.Caption := Format(gResTexts[TX_MP_PEACETIME_REMAINING], [TimeToString(gGame.GetPeacetimeRemaining)])
   else
     Label_PeacetimeRemaining.Caption := '';
+end;
+
+
+// For fingers: the window is as wide and as high as the players need, and no wider than the screen
+procedure TKMGUIGameAllies.Fit(aLeft, aTop, aWidth, aHeight: Integer);
+begin
+  fFit := KMPoint(aLeft, aTop);
+  fRoom := KMPoint(aWidth, aHeight);
+  PlaceLines;
+end;
+
+
+procedure TKMGUIGameAllies.PlaceLines;
+const
+  LINE_W = 420;
+  HEAD = 64;
+  FOOT = 24;
+var
+  I, columns, rows, lineW, lineH, x, y: Integer;
+begin
+  columns := 1 + Ord((fLineCount > ALLIES_ROWS) and (fRoom.X >= 2 * 360));
+  rows := Max((fLineCount + columns - 1) div columns, 1);
+  lineW := Min(fRoom.X div columns, LINE_W);
+  lineH := EnsureRange((fRoom.Y - HEAD - FOOT) div rows, 18, 28);
+
+  Panel_Allies.Anchors := [anLeft, anTop];
+  Panel_Allies.Left := fFit.X;
+  Panel_Allies.Top := fFit.Y;
+  Panel_Allies.Width := lineW * columns;
+  Panel_Allies.Height := HEAD + rows * lineH + FOOT;
+  Image_AlliesBack.Width := Panel_Allies.Width;
+  Image_AlliesBack.Height := Panel_Allies.Height;
+  Image_AlliesBack.ImageStretch;
+  Image_AlliesClose.Left := Panel_Allies.Width - 52;
+  Image_AlliesClose.Top := 10;
+  Label_PeacetimeRemaining.Left := Panel_Allies.Width div 2;
+
+  for I := Low(Label_AlliesHeader) to High(Label_AlliesHeader) do
+  begin
+    Label_AlliesHeader[I, 0].Left := I * lineW + 50;
+    Label_AlliesHeader[I, 1].Left := I * lineW + lineW - 186;
+    Label_AlliesHeader[I, 2].Left := I * lineW + lineW - 80;
+    for x := 0 to 2 do
+    begin
+      Label_AlliesHeader[I, x].Top := 42;
+      Label_AlliesHeader[I, x].Visible := I < columns;
+    end;
+  end;
+
+  for I := 0 to MAX_LOBBY_SLOTS - 1 do
+  begin
+    x := (I div rows) * lineW;
+    y := HEAD + (I mod rows) * lineH;
+    Image_AlliesWinLoss[I].Left := x + 8;
+    Image_AlliesWinLoss[I].Top := y + 1;
+    // It is hit beside the sign too
+    Image_AlliesMute[I].Left := x + 20;
+    Image_AlliesMute[I].Top := y + 6 - lineH div 2;
+    Image_AlliesMute[I].Width := 30;
+    Image_AlliesMute[I].Height := lineH;
+    Image_AlliesMute[I].ImageCenter;
+    Image_AlliesFlag[I].Left := x + 50;
+    Image_AlliesFlag[I].Top := y + 2;
+    Label_AlliesPlayer[I].Left := x + 70;
+    Label_AlliesPlayer[I].Top := y;
+    Label_AlliesPlayer[I].Width := lineW - 70 - 208;
+    Label_AlliesTeam[I].Left := x + lineW - 186;
+    Label_AlliesTeam[I].Top := y;
+    Label_AlliesTeam[I].Width := 60;
+    Label_AlliesPing[I].Left := x + lineW - 87;
+    Label_AlliesPing[I].Top := y;
+    Label_AlliesPingFpsSlash[I].Left := x + lineW - 80;
+    Label_AlliesPingFpsSlash[I].Top := y;
+    Label_AlliesFPS[I].Left := x + lineW - 73;
+    Label_AlliesFPS[I].Top := y;
+  end;
+  Image_AlliesHostStar.Left := (fHostLine div rows) * lineW + lineW - 208;
+  Image_AlliesHostStar.Top := HEAD + (fHostLine mod rows) * lineH - 2;
+end;
+
+
+function TKMGUIGameAllies.Place: TKMRect;
+begin
+  Result := Panel_Allies.Rect;
 end;
 
 

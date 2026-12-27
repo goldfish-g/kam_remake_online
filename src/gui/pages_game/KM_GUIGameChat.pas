@@ -57,6 +57,7 @@ type
     procedure Show;
     procedure Hide;
     function Visible: Boolean;
+    procedure Fit(aLeft, aTop, aWidth, aHeight: Integer);
   end;
 
 
@@ -377,7 +378,7 @@ begin
 
   C := TKMControl(Sender);
   //Position the menu next to the icon, but do not overlap players name
-  Menu_Chat.ShowAt(C.AbsLeft, C.AbsTop - Menu_Chat.Height);
+  Menu_Chat.ShowAt(C.AbsLeft, Max(C.AbsTop - Menu_Chat.Height, 0));
 end;
 
 
@@ -449,6 +450,46 @@ end;
 function TKMGUIGameChat.Visible: Boolean;
 begin
   Result := Panel_Chat.Visible;
+end;
+
+
+// For fingers: as wide as there is room, the line for typing high enough to be hit, and nothing to drag
+procedure TKMGUIGameChat.Fit(aLeft, aTop, aWidth, aHeight: Integer);
+const
+  PAD = 32;
+  LINE_H = 28;
+var
+  lineTop: Integer;
+begin
+  Panel_Chat.Anchors := [anLeft, anTop];
+  Panel_Chat.Left := aLeft;
+  Panel_Chat.Top := aTop;
+  Panel_Chat.Width := aWidth;
+  Panel_Chat.Height := aHeight;
+
+  Image_Chat.Width := aWidth;
+  Image_Chat.Height := aHeight;
+  Image_Chat.ImageStretch;
+  Image_ChatClose.Left := aWidth - 52;
+  Image_ChatClose.Top := 10;
+  Dragger_Chat.Hide;
+  Button_ChatActionsAllowed.Hide;
+
+  lineTop := aHeight - 22 - LINE_H;
+  Memo_ChatText.Left := PAD;
+  Memo_ChatText.Top := 42;
+  Memo_ChatText.Width := aWidth - 2 * PAD;
+  Memo_ChatText.Height := lineTop - 8 - 42;
+  Memo_ChatText.ScrollToBottom;
+
+  Button_ChatRecipient.Left := PAD;
+  Button_ChatRecipient.Top := lineTop;
+  Button_ChatRecipient.Height := LINE_H;
+  Edit_ChatMsg.Left := PAD + Byte(Button_ChatRecipient.IsSetVisible) * (Button_ChatRecipient.Width + 4);
+  Edit_ChatMsg.Top := lineTop;
+  Edit_ChatMsg.Width := aWidth - PAD - Edit_ChatMsg.Left;
+  Edit_ChatMsg.Height := LINE_H;
+  Menu_Chat.ItemHeight := 32;
 end;
 
 

@@ -7,7 +7,10 @@ unit it replaces.
 
 | Unit | Web behaviour |
 |---|---|
-| `KM_NetClientLNet` | WebSocket to the relay (work package P7.1). Until then, connecting fails with a message. |
-| `KM_HTTPClientLNet` | `fetch` through the relay (P7.2). Until then, requests fail with a message. |
+| `KM_NetClientLNet` | A WebSocket to the relay (`Docs/WebPort/DESIGN.md` 9.1). What has arrived is asked for from `UpdateStateIdle`. |
+| `KM_HTTPClientLNet` | `fetch` through the relay: of the address asked for, only the page and its question count. |
 | `KM_NetServerLNet` | A page cannot accept connections, so starting a server raises, as LNet does when it cannot listen. |
 | `KM_NetUDPLNet` | No LAN discovery in the browser: sending and listening do nothing. |
+
+`KM_HostNet` holds the calls to the browser's side, `web/worker/net.ts`. A build without a browser has no
+connections: there each one fails at once.

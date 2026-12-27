@@ -1,0 +1,462 @@
+// Two browsers play each other on a server of our own (Docs/WebPort/WORK.md P7.1 to P7.4, trial T8):
+// the site, the relay (services/relay) and the game server (services/gameserver) all in this container,
+// which has no network. WITH=<dir> holds the programs kmr-relay and server/KaM_DedicatedServer; the
+// site has to have been made for a relay (tools/web.sh relay).
+//
+// The game compares a number of its own between the players at every tick and stops with "Random
+// check mismatch" when they differ, so a game that goes on is the same game on both sides.
+//
+// Usage: multi.mjs [parts] [seconds] [browser of the first] [browser of the second]
+// The second can be a phone that folds as well: open, closed or turned (Chromium, with fingers).
+//   delay    no game: how long a small message takes there and back, straight and through site and relay
+//   play     both give orders and play for that many seconds
+//   drop     the second loses the connection for six seconds and finds back into the game
+//   signal   the second, on a phone, shows the other a place on the map; only allies see it, so both are in one team
+//   windows  the second opens the windows for chat and allies, types with the page's keyboard
+//   over     the second, on a phone, leaves the game: what it is shown then, and what the first
+//   map      they play a map of the first one's own, which the second gets from them
+//   hidden   the second looks at another tab for that many seconds, in a browser nothing keeps awake
+//   saver    ... that is saving power and hears no sound of the game: Chromium freezes such a tab after five minutes
+//   nolock   ... and the page's lock, which is to prevent that, does nothing: the first has to stall then
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { connect, createServer } from 'node:net';
+// @ts-ignore the site has it
+import { writeZip } from '/w/site/worker/zip.js';
+import { LAUNCH, OUT, display, engines, load, pastFilms, realBrowser, savingPower, serve, sleep, until } from './lib.mjs';
+
+const [parts = 'play,drop', seconds = '60', first = 'chromium', second = 'chromium'] = process.argv.slice(2);
+let failures = 0;
+const from = Date.now();
+const check = (what, ok, more) => {
+  if (!ok) failures++;
+  console.log(`${ok ? 'ok   ' : 'FAILS'} ${((Date.now() - from) / 1000).toFixed(0)}s: ${what}${more === undefined ? '' : ` (${typeof more === 'string' ? more.trim() : JSON.stringify(more)})`}`);
+  return ok;
+};
+await mkdir(OUT, { recursive: true });
+
+/** What was said, by whom and when. */
+const clock = () => ((Date.now() - from) / 1000).toFixed(1).padStart(6);
+const diary = [];
+const note = (who) => (l) => diary.push(`${clock()} ${who}: ${l.slice(0, 300)}`);
+/** A program of ours beside the site, with what it says. */
+function start(program, args, cwd) {
+  const said = [];
+  const child = spawn(program, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { for (const l of String(d).split('\n').filter(Boolean)) { said.push(l); note(program.split('/').at(-1))(l); } });
+  child.on('error', (e) => said.push(e.message));
+  return { said, child };
+}
+if (parts === 'delay') {
+  const echo = createServer((s) => { s.setNoDelay(true); s.pipe(s); }).listen(7007, '127.0.0.1');
+  const relay = start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Echo=127.0.0.1:7007']);
+  process.env.RELAY = '127.0.0.1:8090';
+  const site = await serve();
+  const straight = connect(7007, '127.0.0.1').setNoDelay(true);
+  await once(straight, 'connect');
+  const socket = new WebSocket('ws://127.0.0.1:8080/relay/connect?host=127.0.0.1&port=7007');
+  await once(socket, 'message'); // "connected"
+  const message = new Uint8Array(60).fill(7);
+  const ways = { straight: () => { straight.write(message); return once(straight, 'data'); }, relayed: () => { socket.send(message); return once(socket, 'message'); } };
+  for (let round = 0; round < 3; round++) for (const [name, way] of Object.entries(ways)) {
+    const times = [];
+    for (let i = 0; i < 300; i++) { const t = performance.now(); await way(); times.push(performance.now() - t); await sleep(5); }
+    times.sort((x, y) => x - y);
+    console.log(`       ${name}: middle ${times[150].toFixed(2)} ms, 95 % under ${times[285].toFixed(2)}, longest ${times[299].toFixed(2)}`);
+  }
+  socket.close(); straight.destroy(); echo.close(); relay.child.kill();
+  await site.stop();
+  console.log(`load ${await load()}`);
+  process.exit(0);
+}
+const server = start('/with/server/KaM_DedicatedServer', [], '/with/server');
+const relay = start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-proxies', '1']);
+process.env.RELAY = '127.0.0.1:8090';
+const site = await serve();
+const health = () => fetch('http://127.0.0.1:8080/relay/health').then((r) => r.text(), (e) => e.message);
+check('the relay answers through the site', /^ok/.test(await health()), await health());
+
+// The second player's own line to the site, which can be cut
+const lines = new Set();
+let cut = false;
+createServer((here) => {
+  if (cut) return void here.destroy();
+  const there = connect(8080, '127.0.0.1');
+  lines.add(here);
+  for (const s of [here, there]) { s.setNoDelay(true); s.on('error', () => {}); s.on('close', () => { here.destroy(); there.destroy(); lines.delete(here); }); }
+  here.pipe(there).pipe(here);
+}).listen(8081, '127.0.0.1');
+
+const HOLD = () => { const W = globalThis.Worker; globalThis.Worker = class extends W { constructor(...a) { super(...a); globalThis.theWorker ??= this; } }; };
+
+/** The game plays, and nothing is heard of it; says when the browser puts the page to sleep. */
+const SILENT = () => {
+  const { get } = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'destination');
+  Object.defineProperty(AudioContext.prototype, 'destination', { get() {
+    if (!this.nowhere) { this.nowhere = this.createGain(); this.nowhere.gain.value = 0; this.nowhere.connect(get.call(this)); }
+    return this.nowhere;
+  } });
+  // Only a tab with much to do is put to sleep, and this small game has little
+  const busy = 'setInterval(() => { const t = performance.now(); while (performance.now() < t + 20); }, 60)';
+  setTimeout(() => new Worker(URL.createObjectURL(new Blob([busy]))), 30000); // the first worker is the game's
+  document.addEventListener('freeze', () => console.log('the page is put to sleep'));
+  document.addEventListener('resume', () => console.log('the page wakes'));
+};
+
+/** Screens of a phone that folds, as in fingers.mjs. */
+const PHONES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
+
+/** A browser driven by Playwright, which keeps its pages awake. */
+async function driven(kind, url, heard) {
+  const phone = PHONES[kind], engine = phone ? 'chromium' : kind;
+  // display() hands the game's worker over itself, and Chromium lets no file from nowhere speak to an address of
+  // the machine or the house. The game's own files may
+  const local = engine === 'chromium' ? ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] : [];
+  const browser = await engines[engine].launch({ ...LAUNCH[engine], args: [...LAUNCH[engine].args ?? [], ...local] });
+  const page = await browser.newPage(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true } : { viewport: { width: 1024, height: 768 } });
+  page.on('console', (m) => heard(m.text()));
+  page.on('pageerror', (e) => heard(`PAGE ERROR ${e.message}`));
+  await page.addInitScript(HOLD);
+  // Drawing is the processor's work here, and two games are drawn: a few pictures a second will do
+  if (!phone) await display(page, 10);
+  await page.goto(url);
+  // On a phone places are the menus' own, 1024 x 768 in the middle of the screen; in a game the screen's (size)
+  let size;
+  const cdp = phone && await page.context().newCDPSession(page);
+  const touch = async (what, x, y) => {
+    if (what === 'move' && !touch.down) return;
+    const [w, h] = phone, s = Math.max(1024 / w, 768 / h);
+    const at = size ? [x * w / size, y * w / size] : [(x + (w * s - 1024) / 2) / s, (y + (h * s - 768) / 2) / s];
+    touch.down = what !== 'up';
+    await cdp.send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[what], touchPoints: what === 'up' ? [] : [{ x: at[0], y: at[1] }] });
+  };
+  return {
+    phone,
+    /** The game's own width on the phone's screen, from now on; without it the menus again. */
+    sized: (t) => { size = t && t.size[0] + (t.small && phone[0] > phone[1] ? 48 : 0); },
+    evaluate: (f, a) => page.evaluate(f, a),
+    mouse: phone ? touch : async (what, x, y) => { await page.mouse.move(x, y); if (what === 'down') await page.mouse.down(); if (what === 'up') await page.mouse.up(); },
+    key: (key) => page.keyboard.press(key),
+    text: (text) => page.keyboard.type(text, { delay: 40 }),
+    picture: (path) => page.screenshot({ path }),
+    close: () => browser.close(),
+  };
+}
+
+/** Chromium as a player runs it, looked after through its debugging port alone: its hidden pages may sleep. */
+async function asPlayed(url, heard) {
+  if (parts.includes('saver')) await savingPower('/tmp/profile-multi');
+  const browser = await realBrowser('chromium', 'about:blank', '/tmp/profile-multi', false, ['--remote-debugging-port=9333']);
+  const list = () => fetch('http://127.0.0.1:9333/json').then((r) => r.json(), () => []);
+  const target = await until(async () => (await list()).find((t) => t.type === 'page'), 30000, 250);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((ok) => socket.addEventListener('open', ok));
+  const waiting = new Map();
+  let id = 0;
+  const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, { ok, no }); socket.send(JSON.stringify({ id, method, params })); });
+  socket.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data);
+    const w = waiting.get(m.id);
+    if (w) { waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); }
+    if (m.method === 'Runtime.consoleAPICalled') heard(m.params.args.map((a) => a.value ?? a.description).join(' '));
+    // The game runs in a worker, which is a target of its own
+    if (m.method === 'Target.attachedToTarget') socket.send(JSON.stringify({ id: ++id, method: 'Runtime.enable', sessionId: m.params.sessionId }));
+    if (m.method === 'Runtime.exceptionThrown') heard(`PAGE ERROR ${m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text}`);
+  });
+  await send('Runtime.enable');
+  await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${HOLD})()` });
+  if (parts.includes('nolock')) await send('Page.addScriptToEvaluateOnNewDocument', { source: 'LockManager.prototype.request = () => new Promise(() => {});' });
+  if (parts.includes('saver')) await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${SILENT})()` });
+  await send('Page.navigate', { url });
+  const evaluate = async (f, a) => (await send('Runtime.evaluate', { expression: `(${f})(${JSON.stringify(a)})`, returnByValue: true, awaitPromise: true })).result.value;
+  const mouse = (what, x, y) => send('Input.dispatchMouseEvent', { type: { down: 'mousePressed', up: 'mouseReleased', move: 'mouseMoved' }[what], x, y, button: what === 'move' ? 'none' : 'left', buttons: what === 'down' ? 1 : 0, clickCount: what === 'move' ? 0 : 1 });
+  const KEYS = { 'Control+A': ['a', 'KeyA', 65, 2], Enter: ['Enter', 'Enter', 13, 0] };
+  return {
+    evaluate, mouse,
+    key: async (name) => {
+      const [key, code, vk, modifiers] = KEYS[name];
+      for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers });
+    },
+    text: async (text) => { for (const c of text) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c, windowsVirtualKeyCode: c.toUpperCase().charCodeAt(0) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: c, windowsVirtualKeyCode: c.toUpperCase().charCodeAt(0) }); await sleep(40); } },
+    picture: async (path) => writeFile(path, Buffer.from((await send('Page.captureScreenshot')).data, 'base64')),
+    /** Another tab before it, and back */
+    async cover() {
+      const other = await (await fetch('http://127.0.0.1:9333/json/new?about:blank', { method: 'PUT' })).json();
+      return () => fetch(`http://127.0.0.1:9333/json/close/${other.id}`).then(() => fetch(`http://127.0.0.1:9333/json/activate/${target.id}`));
+    },
+    close: () => browser.close(),
+  };
+}
+
+async function player(engine, name, port) {
+  const log = [];
+  const url = `http://127.0.0.1:${port}/?trace`;
+  const mine = note(name);
+  const heard = (l) => { if (log.at(-1) !== l || l.startsWith('[game] fingers')) log.push(l); if (!l.startsWith('[game] fingers')) mine(l); };
+  const p = engine === 'played' ? await asPlayed(url, heard) : await driven(engine, url, heard);
+  await until(() => p.evaluate(() => !!globalThis.theWorker && !document.getElementById('status')).catch(() => false), 90000, 250);
+  await sleep(700);
+  await pastFilms({ evaluate: p.evaluate, keyboard: { press: () => p.key('Enter') }, waitForTimeout: sleep });
+  return {
+    ...p, log, name,
+    async click(x, y, ms = 800) { await p.mouse('move', x, y); await sleep(60); await p.mouse('down', x, y); await sleep(40); await p.mouse('up', x, y); await sleep(ms); },
+    async pull([x0, y0], [x1, y1]) {
+      await p.mouse('move', x0, y0); await sleep(150); await p.mouse('down', x0, y0);
+      for (let i = 1; i <= 12; i++) { await p.mouse('move', x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12); await sleep(40); }
+      await p.mouse('up', x1, y1); await sleep(400);
+    },
+    async type(text) { await p.text(text); await sleep(300); },
+    // A picture of a page drawn by the processor can hold the game up
+    async shot(what) { const t = Date.now(); const why = await p.picture(`${OUT}/multi-${name}-${what}.png`).then(() => '', (e) => `, and there is none: ${e.message.split('\n')[0]}`); mine(`picture ${what} took ${((Date.now() - t) / 1000).toFixed(1)} s${why}`); },
+    /** What the game says of itself: its tick, what is planned */
+    async tell(ms = 30000) {
+      const at = log.length;
+      await p.evaluate(() => { theWorker.postMessage({ type: 'scene', steps: 'fingers' }); });
+      const line = await until(() => log.slice(at).find((l) => l.startsWith('[game] fingers {')), ms, 25);
+      return line ? JSON.parse(line.slice('[game] fingers '.length)) : undefined;
+    },
+    // The page asks before it is left only while a game is on
+    playing: () => log.filter((l) => l.startsWith('leave warning')).at(-1) === 'leave warning true',
+  };
+}
+
+/** The end of it, early if there is nothing more to see. */
+async function finish() {
+  await writeFile(`${OUT}/diary.txt`, [...diary, ...site.requests.filter((l) => l.includes('relay')).map((l) => `site: ${l}`)].join('\n'));
+  console.log(server.said.slice(-14).map((l) => `  server: ${l.slice(0, 200)}`).join('\n'));
+  console.log(relay.said.slice(-14).map((l) => `  relay: ${l.slice(0, 200)}`).join('\n'));
+  for (const p of [a, b]) await p.close();
+  await site.stop();
+  relay.child.kill();
+  server.child.kill();
+  console.log(failures ? `${failures} failed` : 'all passed');
+  process.exit(failures ? 1 : 0);
+}
+
+const hiding = parts.includes('hidden');
+const a = await player(first, 'Anna', 8080), b = await player(hiding ? 'played' : second, 'Bert', 8081);
+// A map of the first one's own: one of the game's under another name, dropped on the page
+if (parts.includes('map')) {
+  const { packs } = JSON.parse(await readFile('/w/site/manifest.json', 'utf8'));
+  const files = [];
+  for (const pack of packs) for (const f of pack.files) {
+    if (!f.path.startsWith('MapsMP/A New Dawn/')) continue;
+    const data = (await readFile(`/w/site/assets/${pack.sha256}`)).subarray(f.offset, f.offset + f.size);
+    files.push({ path: f.path.replaceAll('A New Dawn', 'A Field of Ours'), data: new Uint8Array(data) });
+  }
+  const zip = Buffer.from(await (await writeZip(files)).arrayBuffer()).toString('base64');
+  await a.evaluate((zip) => {
+    const d = new DataTransfer();
+    d.items.add(new File([Uint8Array.from(atob(zip), (c) => c.charCodeAt(0))], 'map.zip'));
+    document.getElementById('game').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }));
+  }, zip);
+  check('the first brings in a map of their own', await until(() => a.log.some((l) => l.startsWith('[files] opened')), 20000, 200));
+  await a.shot('0-own-map');
+  await a.evaluate(() => { for (const x of document.querySelectorAll('.notice button, .question button')) x.click(); });
+}
+for (const p of [a, b]) {
+  await p.click(512, 395, 2500); // Multiplayer
+  await p.click(753, 85);        // the name
+  await p.key('Control+A');
+  await p.type(p.name);
+  await p.shot('1-servers');
+}
+// The first opens the room, the second finds them in it
+await a.click(300, 275);
+await a.click(835, 735, 3000);
+await b.click(470, 735, 3000); // the list anew
+await b.click(300, 275);
+await b.shot('2-chosen');
+await b.click(835, 735, 3000);
+if (!check('both are connected', /^ok 2/.test(await health()), await health())) {
+  for (const p of [a, b]) await p.shot('3-not-together');
+  await finish();
+}
+await a.click(300, 707);
+await a.type('Hello Bert');
+await a.key('Enter');
+await sleep(1500);
+await b.shot('3-chat');
+// The first chooses a map; both press the button below
+await a.click(850, 150, 1500); // the list of maps
+await a.click(700, parts.includes('map') ? 193 : 210, 2000);
+await a.shot('4-map');
+if (parts.includes('map')) {
+  await b.shot('4-map');
+  await b.click(860, 178, 1500);  // "Download map"
+  check('the second gets the map', await until(() => b.log.some((l) => /kept .*MapsDL|MapsDL.*Field of Ours/.test(l)), 30000, 250));
+  await b.shot('4-map-here');
+}
+if (parts.includes('signal')) for (const [p, y] of [[a, 139], [b, 162]]) {
+  await p.click(455, y, 1200); // the list of teams
+  await p.click(430, y + 40, 1200);
+  await p.shot('4-team');
+}
+await b.click(610, 738, 1500);
+await b.shot('5-ready');
+await a.click(610, 738, 3000);
+for (const p of [a, b]) if (!check(`${p.name}: the game has begun`, await until(p.playing, 90000, 250))) await finish();
+await sleep(3000);
+if (b.phone) b.sized(await b.tell());
+
+/** Both games are where they should be: near each other, and `more` ticks on. */
+async function together(what, before = [0, 0], more = 1) {
+  const t = await Promise.all([a.tell(), b.tell()]);
+  const at = t.map((x) => x?.tick ?? -1);
+  check(`${what}: the same game goes on for both`, Math.abs(at[0] - at[1]) < 40 && at.every((x, i) => x >= before[i] + more) && a.playing() && b.playing(), at);
+  return at;
+}
+
+/** A road, and a house where there is room for it. */
+async function orders(p) {
+  let t = await p.tell();
+  if (p.phone) return void await p.shot('6-phone'); // building with fingers: fingers.mjs
+  const [x, y] = t.controls, was = t;
+  await p.click(26, 390);                                    // the page for building
+  await p.click(x + 9 + 16, y + 124 + 16);                   // roads
+  await p.pull([590, 500], [790, 500]);
+  let house = false;
+  for (const [mx, my] of [[420, 520], [820, 380], [420, 300], [860, 560], [640, 650], [340, 420]]) {
+    t = await p.tell();
+    if (t.tool === 0) await p.click(26, 390);
+    await p.click(x + 9 + 16, y + 164 + 16, 400);            // the first house that can be built
+    await p.click(mx, my, 1200);
+    t = await p.tell();
+    if ((house = t.housePlans > was.housePlans)) break;
+  }
+  await p.shot('6-orders');
+  check(`${p.name} plans a road and a house`, house && t.fieldPlans > was.fieldPlans, [t.fieldPlans, t.housePlans]);
+}
+
+// How long each game takes to answer, all the while: one that stands still is given up by the server after 20 seconds
+let watching = true;
+const slow = { Anna: [], Bert: [] };
+const watch = async (p) => {
+  while (watching) {
+    const t = Date.now();
+    const said = await p.tell(60000).catch(() => undefined);
+    if (Date.now() - t > 1500) { note(p.name)(`took ${((Date.now() - t) / 1000).toFixed(1)} s to answer`); slow[p.name].push(`${((t - from) / 1000).toFixed(0)}s: ${((Date.now() - t) / 1000).toFixed(1)} s${said ? `, at ${said.tick}` : ', no answer'}`); }
+    await sleep(2000);
+  }
+};
+const watches = [watch(a), watch(b)];
+let at = await together('at the start');
+if (parts.includes('play')) {
+  await Promise.all([orders(a), orders(b)]);
+  at = await together('after the orders', at, 50);
+  const steps = Math.max(1, Math.round(+seconds / 30));
+  for (let i = 0; i < steps; i++) {
+    await sleep(30000);
+    if (i % 10 === 9 || i === steps - 1) {
+      const now = await together(`after ${(i + 1) * 30} s`, at, 150);
+      console.log(`       ${((now[0] - at[0]) / (i % 10 + 1) / 30).toFixed(1)} ticks a second; load ${await load()}; ${(await health()).trim()}`);
+      at = now;
+    }
+  }
+}
+if (parts.includes('signal')) {
+  let t = await b.tell();
+  if (check('the phone has a button for signals', !!t.signal, t.signal)) {
+    await b.click(...t.signal); t = await b.tell();
+    await b.shot('6-signal');
+    check('it stays pressed', t.signalling === 1 && t.signals === 0, [t.signalling, t.signals]);
+    await b.click(...t.signal); t = await b.tell();
+    check('a second tap lets go of it', t.signalling === 0);
+    await b.click(...t.signal);
+    const [x, y] = [t.size[0] / 2 + 60, t.size[1] / 2 - 40];
+    await b.click(x, y, 200);
+    // It lasts for a few seconds only
+    const seen = await until(async () => { const both = await Promise.all([a.tell(), b.tell()]); return both.every((one) => one.signals === 1) && both; }, 6000, 100);
+    check('both see the signal', !!seen, seen && seen.map((one) => one.tick));
+    await Promise.all([a.shot('6-signal'), b.shot('6-signal-sent')]);
+    t = await b.tell();
+    check('and the button is free again', t.signalling === 0);
+  }
+}
+if (parts.includes('windows')) {
+  let t = await b.tell();
+  const [wide, high] = t.size, { chat, allies } = t, before = (await a.tell()).said;
+  const keyboard = () => b.evaluate(() => [getComputedStyle(document.getElementById('touch-bar')).display !== 'none', document.activeElement?.id === 'typed']);
+  await b.click(...chat); t = await b.tell();
+  let [left, top, right, bottom] = t.window;
+  await b.shot('6-chat');
+  // A phone's keyboard takes about half of the screen
+  check('the chat is on the screen, above the keyboard', right > left && left >= 0 && top >= 0 && right <= wide && bottom - 22 <= Math.max(high * 0.45, 150), [t.window, t.size]);
+  check('there is a button for the keyboard', (await keyboard())[0]);
+  await b.evaluate(() => { document.getElementById('keyboard').click(); });
+  await b.type('Hello Anna'); await b.key('Enter'); await sleep(1500);
+  await b.shot('6-chat-said');
+  const heard = (await a.tell()).said;
+  check('what is typed reaches the other', heard > before + 10, [before, heard]);
+  await b.click(left + 32 + 30, bottom - 22 - 14); await b.shot('6-chat-to');
+  await b.click(left + 32 + 30, bottom - 22 - 14); // away with the list, or its last line
+  await b.click(right - 36, top + 26); t = await b.tell();
+  check('the cross closes it, and the keyboard goes', t.window[2] === 0 && String(await keyboard()) === 'false,false', [t.window, await keyboard()]);
+  await b.click(...allies); t = await b.tell();
+  [left, top, right, bottom] = t.window;
+  await b.shot('6-allies');
+  check('the players are on the screen', right > left && left >= 0 && top >= 0 && right <= wide && bottom <= high, [t.window, t.size]);
+  await b.click(right - 36, top + 26); t = await b.tell();
+  check('and the cross closes them', t.window[2] === 0, t.window);
+}
+if (parts.includes('drop')) {
+  cut = true;
+  for (const s of lines) s.destroy();
+  await sleep(6000);
+  const alone = [(await a.tell())?.tick, (await b.tell())?.tick];
+  await a.shot('7-alone');
+  await b.shot('7-alone');
+  check('without the second the first waits', alone[0] < at[0] + 300, [at, alone]);
+  cut = false;
+  const back = await until(async () => { const t = await b.tell(); return t && t.tick > (alone[1] ?? 0) + 100; }, 90000, 1000);
+  await a.shot('8-back');
+  await b.shot('8-back');
+  if (check('the second finds back', !!back)) at = await together('and then', at, 100);
+}
+if (hiding) {
+  const uncover = await b.cover();
+  await sleep(2000);
+  check('the second looks at another tab', await b.evaluate(() => document.visibilityState) === 'hidden');
+  const start = Date.now(), was = (await a.tell()).tick;
+  let last = was, slowest = Infinity;
+  while (Date.now() - start < +seconds * 1000) {
+    await sleep(20000);
+    const now = (await a.tell()).tick;
+    slowest = Math.min(slowest, (now - last) / 20);
+    last = now;
+  }
+  check('the first plays on at full speed meanwhile', slowest > 9, [slowest, (last - was) / ((Date.now() - start) / 1000)]);
+  await uncover();
+  await sleep(3000);
+  check('and it is seen again', await b.evaluate(() => document.visibilityState) === 'visible');
+  at = await together('back at the game', at, 100);
+}
+if (parts.includes('over')) {
+  const inGame = () => b.evaluate(() => document.body.classList.contains('mission'));
+  let t = await b.tell();
+  await b.click(...t.tab3); t = await b.tell();
+  const [x, y] = t.controls;
+  await b.shot('8-menu');
+  await b.click(x + 9 + 90, y + 44 + 175);                   // leave the mission
+  await b.shot('8-asks');
+  await b.click(x + 9 + 90, y + 44 + 115, 3000);             // yes
+  b.sized();
+  check('the second has left', !await inGame() && !b.playing(), [await inGame(), b.playing()]);
+  await Promise.all([a.shot('8-left'), b.shot('8-left')]);
+  await b.click(235, 723, 2500); await b.shot('8-after');
+}
+watching = false;
+await Promise.race([Promise.all(watches), sleep(5000)]);
+for (const [name, times] of Object.entries(slow)) console.log(`       ${name} took long to answer: ${times.join('; ') || 'never'}`);
+await a.shot('9-end');
+await b.shot('9-end');
+for (const p of [a, b]) {
+  // Firefox writes down each line it could not open, and while the connection is cut there are some
+  const bad = p.log.filter((l) => /PAGE ERROR|mismatch|exception|error|crash/i.test(l) && !(parts.includes('drop') && /establish a connection to the server at ws:/.test(l)));
+  check(`${p.name}: no errors`, bad.length === 0, bad.slice(0, 3).join(' | '));
+}
+await finish();

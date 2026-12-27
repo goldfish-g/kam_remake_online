@@ -26,6 +26,7 @@ type
     procedure SetItemIndex(aValue: Integer);
     function GetItemIndex: Integer;
     function GetItemTag(aIndex: Integer): Integer;
+    procedure SetItemHeight(aValue: Byte);
   protected
     Shape_Background: TKMShape;
     ColumnBox_List: TKMColumnBox;
@@ -36,6 +37,7 @@ type
     procedure Clear;
     property ItemIndex: Integer read GetItemIndex write SetItemIndex;
     property ItemTags[aIndex: Integer]: Integer read GetItemTag;
+    property ItemHeight: Byte write SetItemHeight; // before the items are added
     procedure ShowAt(X,Y: Integer);
     procedure HideMenu;
 
@@ -101,6 +103,12 @@ end;
 procedure TKMPopUpMenu.SetItemIndex(aValue: Integer);
 begin
   ColumnBox_List.ItemIndex := aValue;
+end;
+
+
+procedure TKMPopUpMenu.SetItemHeight(aValue: Byte);
+begin
+  ColumnBox_List.ItemHeight := aValue;
 end;
 
 

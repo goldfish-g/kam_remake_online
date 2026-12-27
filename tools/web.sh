@@ -201,6 +201,15 @@ case "${1:-}" in
       | tar -x -C "$OUT"
     shell_of "$OUT"
     ;;
+  relay)
+    OUT=${2:?usage: tools/web.sh relay <site dir> [no]}
+    {
+      tar -c web/tools
+      tar -c -C "$OUT" --transform 's,^,site/,' manifest.json
+    } | docker run --rm -i --network none --memory 1g --memory-swap 1g "$IMAGE" \
+        sh -c 'mkdir -p /w && cd /w && tar -x --ignore-zeros && node --no-warnings web/tools/pack.ts --relay site "$1" >&2 && tar -c -C site .' - "${3:-}" \
+      | tar -x -C "$OUT"
+    ;;
   start)
     GAME=${2:?usage: WEB=<dir> tools/web.sh start <game folder> [port]}
     PORT=${3:-8767}
@@ -208,7 +217,7 @@ case "${1:-}" in
     docker rm -f "$NAME-next" >/dev/null 2>&1 || true
     # It starts again by itself after a reboot, its site being in the container. Not unless-stopped:
     # the host stops its containers as it shuts down, and those would stay off (owner, 2026-12-24)
-    docker create --name "$NAME-next" --restart always -p "$PORT:$PORT" --memory 1g --memory-swap 1g "$IMAGE" \
+    docker create --name "$NAME-next" --restart always -p "$PORT:$PORT" --memory 1g --memory-swap 1g ${RELAY:+-e RELAY="$RELAY"} "$IMAGE" \
       node --no-warnings /w/server.ts /w/site "$PORT" /w/reports >/dev/null
     tar -c --transform 's,^tests/bench/web/,w/,' tests/bench/web/server.ts | docker cp - "$NAME-next:/"
     site_tar "$GAME" | docker cp - "$NAME-next:/"
@@ -216,6 +225,8 @@ case "${1:-}" in
       docker rm -f "$NAME-before" >/dev/null 2>&1 || true
       retire "$NAME-before" "$NAME-next"
     fi
+    # Beside the relay, in a network that leads nowhere else (tools/multiplayer.sh)
+    [ -z "${RELAY:-}" ] || docker network connect "${RELAY_NETWORK:-kmr-multiplayer}" "$NAME-next"
     docker rename "$NAME-next" "$NAME"
     docker start "$NAME" >/dev/null
     sleep 2

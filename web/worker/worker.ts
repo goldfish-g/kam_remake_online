@@ -22,6 +22,7 @@ import type { LaterPacks } from './later.ts';
 import type { ManifestPack } from '../tools/pack.ts';
 import { firstLanguage, needsAllLetters } from './language.ts';
 import { keptForOwn, ownFiles } from './own.ts';
+import { Net, netImports } from './net.ts';
 import type { AssetCache } from './assets.ts';
 import type { Chosen, OwnFiles, OwnHost } from './own.ts';
 import { examine, exportAll, exportOne, folderNumber, isOwn, remove, store } from './transfer.ts';
@@ -233,6 +234,7 @@ function removeOwn(path: string): void {
   kept(folder === 'Modding graphics');
 }
 
+let online = false; // the site has a relay (services/relay), and the game's files are its own
 function storeFiles(id: number, choices: Choice[]): void {
   if (offered?.id !== id) return;
   const { items } = offered;
@@ -254,7 +256,7 @@ function storeFiles(id: number, choices: Choice[]): void {
   let shown = false;
   if (running && game)
     for (const [folder, name] of [...last].sort(([a], [b]) => b - a)) withText(name, (ptr, len) => { shown = game!.kmr_files_imported(folder, ptr, len) !== 0 || shown; });
-  post('importDone', { id, results, shown });
+  post('importDone', { id, results, shown, online });
 }
 
 // The module's "audio" imports (DESIGN.md 8.1; work package P6.1): what the OpenAL stand-in
@@ -782,10 +784,12 @@ async function start(m: StartMessage): Promise<void> {
   const glBackend = backend = new GLBackend(gl);
   glBackend.dry = !!m.stats?.dry;
   if (m.stats) renderer = glBackend.renderer();
+  online = assets.manifest.relay === true && !mine;
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.importsFor(module),
     sys: sysImports(),
     audio: audioImports(fs),
+    net: netImports(new Net(SITE, (line) => console.log(`[net] ${line}`), (on) => post('online', { on })), () => online, (ptr, len) => new Uint8Array(game!.memory.buffer, ptr >>> 0, len)),
     gl: glBackend.imports(),
   } as WebAssembly.Imports);
   game = instance.exports as unknown as GameExports;

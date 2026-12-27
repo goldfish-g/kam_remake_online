@@ -30,6 +30,7 @@ type
 
 implementation
 uses
+  {$IFDEF KMR_BROWSER} KM_HostNet, {$ENDIF}
   KM_Main,
   KM_GameApp,
   KM_ResTexts, KM_ResFonts, KM_ResTypes,
@@ -71,14 +72,16 @@ begin
       Button_MM_Quit.OnClick         := ButtonClick;
 
       {$IFDEF KMR_BROWSER}
-      // There is no multiplayer in the browser yet (Docs/WebPort/WORK.md P7), and a page cannot close
-      // its own tab
-      Button_MM_MultiPlayer.Hide;
+      // A page cannot close its own tab, and there is multiplayer only where the site has a relay
       Button_MM_Quit.Hide;
-      Button_MM_MapEd.Top   := 40;
-      Button_MM_Replays.Top := 80;
-      Button_MM_Options.Top := 120;
-      Button_MM_Credits.Top := 160;
+      if not net_available then
+      begin
+        Button_MM_MultiPlayer.Hide;
+        Button_MM_MapEd.Top   := 40;
+        Button_MM_Replays.Top := 80;
+        Button_MM_Options.Top := 120;
+        Button_MM_Credits.Top := 160;
+      end;
       {$ENDIF}
 end;
 

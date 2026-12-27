@@ -57,6 +57,12 @@ begin
   Button_FingerSpeed.Font := fntOutline;
   Button_FingerSpeed.OnClick := FingerSpeedClick;
 
+  // Where the pause button is in a game of one's own: with others there is no pause
+  Button_FingerSignal := TKMSignButton.Create(Panel_Main, 0, 0, 44, 38, 54, rxGui, bsGame);
+  Button_FingerSignal.Sign := fsNoSign;
+  Button_FingerSignal.OnClick := FingerSignalClick;
+  Button_FingerSignal.Hide;
+
   Button_FingerArmy := TKMButton.Create(Panel_Main, 0, 0, 48, 42, 0, rxGui, bsGame);
   Button_FingerArmy.OnClick := FingerArmyClick;
   Button_FingerArmy.Hide;
@@ -178,6 +184,12 @@ begin
     Image_Message[I].Left := atLeft;
   Panel_MessageLog.Left := atLeft;
   LayoutMessage;
+  // The phone's keyboard comes over the lower half of the screen, so the chat is above, clear of the buttons there. So is the
+  // list of players, which the signs at the left would cover otherwise
+  step := IfThen(fSmall and fTurned, 0, 54);
+  fGuiGameChat.Fit(atLeft, step, Min(600, Panel_Main.Width - atLeft),
+                   IfThen(step = 0, 168, EnsureRange(Panel_Main.Height * 44 div 100 + 22 - step, 168, 236)));
+  fGuiGameAllies.Fit(atLeft, step, Panel_Main.Width - atLeft, Panel_Main.Height - step);
 
   Panel_Strip.Visible := fSmall;
   if fSmall then
@@ -210,6 +222,7 @@ begin
       InStrip(Button_Strip[T], Byte(T));
     InStrip(Button_FingerPause, 4);
     InStrip(Button_FingerSpeed, 5);
+    InStrip(Button_FingerSignal, 4);
   end
   else
   begin
@@ -217,6 +230,8 @@ begin
     Button_FingerPause.Top := 8;
     Button_FingerSpeed.Left := atLeft + 60;
     Button_FingerSpeed.Top := 8;
+    Button_FingerSignal.Left := Button_FingerPause.Left;
+    Button_FingerSignal.Top := Button_FingerPause.Top;
   end;
 
   // Not side by side: the one is not hit for the other
@@ -328,6 +343,21 @@ end;
 procedure TKMGamePlayInterface.FingerPauseClick(Sender: TObject);
 begin
   HandlePauseKey(gResKeys[kfPause]);
+end;
+
+
+// The next tap on the map, or on the small one, shows the place to the others
+procedure TKMGamePlayInterface.FingerSignalClick(Sender: TObject);
+begin
+  if fPlacingBeacon then
+    Beacon_Cancel
+  else
+  begin
+    gCursor.Draft := nil;
+    if gCursor.Mode <> cmNone then
+      fGuiGameBuild.NoTool;
+    HandleMiscKeys(gResKeys[kfBeacon]);
+  end;
 end;
 
 
@@ -777,7 +807,7 @@ var
   I: Integer;
 begin
   Result := By(Button_FingerDone) or By(Button_FingerDrop) or By(Button_FingerArmy) or By(Button_FingerNext)
-            or By(Button_FingerPause) or By(Button_FingerSpeed);
+            or By(Button_FingerPause) or By(Button_FingerSpeed) or By(Button_FingerSignal);
   for I := Low(Button_FingerKept) to High(Button_FingerKept) do
     Result := Result or By(Button_FingerKept[I]);
 end;
@@ -1326,6 +1356,9 @@ begin
     Button_FingerPause.Sign := fsPause;
   Button_FingerPause.Visible := not asked and ((fUIMode = umSP) or ((fUIMode = umMP) and SpeedChangeAllowedInMP));
   Button_FingerSpeed.Visible := Button_FingerPause.Visible;
+  Button_FingerSignal.Visible := not asked and (fUIMode in [umMP, umSpectate]) and not Button_FingerPause.Visible;
+  Button_FingerSignal.Held := fPlacingBeacon;
+  Button_FingerSignal.FlagColor := gMySpectator.Hand.FlagColor;
   Button_FingerSpeed.Caption := Label_ClockSpeedActual.Caption;
   if fUIMode = umSP then
   begin
@@ -1415,12 +1448,31 @@ begin
       Inc(atX, Ord(FieldworksList.Fields[I].FieldType <> ftNone));
     Add('fieldPlans', IntToStr(atX));
   end;
+  atX := 0;
+  for I := 0 to Alerts.Count - 1 do
+    Inc(atX, Ord(Alerts[I].AlertType = atBeacon));
+  Add('signals', IntToStr(atX));
+  Add('said', IntToStr(Length(gGameApp.Chat.Messages)));
+  // The rest is about what only a screen for fingers has
+  if not gFingerScreen then Exit(Result + '}');
   Add('done', Middle(Button_FingerDone));
   Add('allowed', IntToStr(Ord(Button_FingerDone.Enabled)));
   Add('drop', Middle(Button_FingerDrop));
   Add('back', Middle(Button_Back));
   Add('pause', Middle(Button_FingerPause));
   Add('faster', Middle(Button_FingerSpeed));
+  Add('signal', Middle(Button_FingerSignal));
+  Add('signalling', IntToStr(Ord(fPlacingBeacon)));
+  Add('chat', Middle(Image_Chat));
+  Add('allies', Middle(Image_MPAllies));
+  if fGuiGameChat.Visible then
+    R := fGuiGameChat.PanelChatRect
+  else
+  if fGuiGameAllies.Visible then
+    R := fGuiGameAllies.Place
+  else
+    R := KMRECT_ZERO;
+  Add('window', Format('[%d,%d,%d,%d]', [R.Left, R.Top, R.Right, R.Bottom]));
   Add('army', Middle(Button_FingerArmy));
   for T := tbBuild to tbMenu do
     if fSmall then

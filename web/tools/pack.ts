@@ -15,6 +15,9 @@
 //        node --no-warnings web/tools/pack.ts --films <folder> <site folder>
 //                                               the films as tools/films.sh makes them, in place of
 //                                               all the site has
+//        node --no-warnings web/tools/pack.ts --relay <site folder> [no]
+//                                               the site has a relay beside it (services/relay), or none:
+//                                               then the game offers no multiplayer
 //
 // Only erasable TypeScript syntax is used, so Node can run these files directly.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -57,7 +60,7 @@ export interface ManifestFile { path: string; offset: number; size: number; sha2
  *  `later`: true: fetched after the start; 'asked': only when the game opens a file of it. */
 export interface ManifestPack { id: string; sha256: string; size: number; sent?: number; files: ManifestFile[]; later?: true | 'asked' }
 export interface LazyFile { path: string; size: number; sha256: string }
-export interface Manifest { format: 1; gameRevision: string; packs: ManifestPack[]; lazy: LazyFile[] }
+export interface Manifest { format: 1; gameRevision: string; packs: ManifestPack[]; lazy: LazyFile[]; relay?: true }
 
 // Mission files: the map scanner reads and checksums them for every map (DESIGN.md 6.4)
 const MISSION = new Set(['dat', 'map', 'txt', 'libx', 'script']);
@@ -303,6 +306,16 @@ if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--ad
   }
   const films = putFilms(folder, site).lazy.filter((f) => f.path.endsWith('.webm'));
   console.log(`${films.length} films, ${MB(films.reduce((n, f) => n + f.size, 0))}`);
+} else if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--relay') {
+  const [site, no] = process.argv.slice(3);
+  const file = join(site ?? '', 'manifest.json');
+  if (!site || !existsSync(file)) {
+    console.error('usage: node pack.ts --relay <site folder> [no]');
+    process.exit(2);
+  }
+  const { relay: _, ...manifest } = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
+  writeList(file, no ? manifest : { ...manifest, relay: true });
+  console.log(no ? 'no relay' : 'with a relay');
 } else if (import.meta.url === `file://${process.argv[1]}`) {
   const [game, site, revision, before] = process.argv.slice(2);
   if (!game || !site || !revision || !existsSync(game)) {

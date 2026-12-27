@@ -126,7 +126,7 @@ export const xdo = (...args) => { try { return run('xdotool', args.map(String)).
  * A browser as a player runs it: its own window, no automation driving it, which would keep hidden
  * pages awake and swallow the browser's shortcuts. The profile lasts as long as `profile`.
  */
-export async function realBrowser(name, url, profile = `/tmp/profile-${name}`, app = false) {
+export async function realBrowser(name, url, profile = `/tmp/profile-${name}`, app = false, more = []) {
   if (!realBrowser.manager) {
     realBrowser.manager = spawn('openbox', [], { stdio: 'ignore' });
     await sleep(500);
@@ -145,7 +145,7 @@ export async function realBrowser(name, url, profile = `/tmp/profile-${name}`, a
   }
   const args = name === 'firefox' ? ['-no-remote', '-profile', profile, '-width', '1600', '-height', '1000', url]
     : ['--no-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', `--user-data-dir=${profile}`,
-      '--window-size=1600,1000', '--window-position=0,0', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--password-store=basic', app ? `--app=${url}` : url];
+      '--window-size=1600,1000', '--window-position=0,0', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--password-store=basic', ...more, app ? `--app=${url}` : url];
   const child = spawn(exe, args, { stdio: 'ignore', env: { ...process.env, HOME: '/tmp' } });
   let gone = false;
   child.on('exit', () => { gone = true; });
@@ -156,6 +156,13 @@ export async function realBrowser(name, url, profile = `/tmp/profile-${name}`, a
     title() { const w = windowOf(); return w ? xdo('getwindowname', w) : ''; },
     async close() { child.kill('SIGTERM'); for (let i = 0; i < 50 && !gone; i++) await sleep(100); if (!gone) child.kill('SIGKILL'); },
   };
+}
+
+/** The settings of a Chromium in `profile` whose Energy Saver is always on (3; as chosen by hand: 1 when the battery is
+ * low, 2 whenever it runs on one). It then puts busy tabs to sleep that were hidden and silent for five minutes. */
+export async function savingPower(profile) {
+  await mkdir(profile, { recursive: true });
+  await writeFile(join(profile, 'Local State'), JSON.stringify({ performance_tuning: { battery_saver_mode: { state: 3 } } }));
 }
 
 /** Waits until `test` gives something, at most `ms`. */

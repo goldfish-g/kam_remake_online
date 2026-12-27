@@ -16,6 +16,7 @@ type
     Sign: TKMFingerSign;
     Small: Boolean; // the sign stands in the corner, beside the button's picture
     Number: string; // in the other corner
+    Held: Boolean; // it stays pressed
     procedure Paint; override;
   end;
 
@@ -101,8 +102,13 @@ var
   X, Y, from, dim: Integer;
   atX, atY, size: Single;
   shade: TKMSignShade;
+  was: TKMControlStateSet;
 begin
+  was := State;
+  if Held then
+    State := State + [csOver, csDown];
   inherited;
+  State := was;
   if Number <> '' then
     TKMRenderUI.WriteText(AbsLeft + 4, AbsTop + 2, 20, Number, fntOutline, taLeft);
   if Sign = fsNoSign then Exit;

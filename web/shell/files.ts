@@ -10,7 +10,7 @@ import { element, question } from './box.ts';
 export type PlanItem = Omit<Item, 'files'>;
 export interface Plan { id: number; items: PlanItem[]; refused: Refused[]; left: number }
 /** What became of each: its name in the game, or why there is none. `shown`: the list on the screen has one of them. */
-export interface Done { id: number; results: { name?: string; why?: string }[]; shown: boolean }
+export interface Done { id: number; results: { name?: string; why?: string }[]; shown: boolean; online: boolean }
 export interface Chosen { path: string; file: File }
 
 export interface FilesHost {
@@ -50,9 +50,10 @@ export function wentWrong(refused: Refused[], taken: number): string | undefined
 }
 
 /** Where it is, when the list on the screen does not show it. */
-export function whereItIs(items: { folder: Folder; name: string }[]): string {
+export function whereItIs(items: { folder: Folder; name: string }[], online = false): string {
+  const maps = online ? 'Multiplayer' : 'Map Editor';
   const list = {
-    Saves: 'Load Game', SavesMP: 'Replay Viewer', SavesCMP: 'Campaigns', Maps: 'Play Single Map', MapsMP: 'Map Editor', MapsDL: 'Map Editor',
+    Saves: 'Load Game', SavesMP: online ? 'Multiplayer' : 'Replay Viewer', SavesCMP: 'Campaigns', Maps: 'Play Single Map', MapsMP: maps, MapsDL: maps,
     Campaigns: 'Campaigns', Music: 'Options', 'Modding graphics': 'Options',
   }[items[0].folder];
   return items.length === 1 ? `"${items[0].name}" is under "${list}" now.` : `${items.length} things are in the game now.`;
@@ -144,7 +145,7 @@ export class Files {
     const wrong = wentWrong([...failed, ...plan.refused], plan.items.length);
     if (wrong) this.host.notice(wrong);
     const here = plan.items.flatMap(({ kind, folder, title }, i) => (m.results[i].name === undefined ? [] : [{ folder, name: kind === 'progress' ? title : m.results[i].name! }]));
-    if (here.length > 0 && !m.shown) this.host.notice(whereItIs(here));
+    if (here.length > 0 && !m.shown) this.host.notice(whereItIs(here, m.online));
   }
 
   // --- out ---

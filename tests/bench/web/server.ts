@@ -2,10 +2,12 @@
 // browsers send back: each T3 result in a file of its own; the game's counters (web/shell/stats.ts)
 // in one file for each visit, replaced as the visit goes on. A WebSocket on /echo gets back what it
 // sends (trial T7 item a: does a hidden page keep its connection?).
+// With RELAY=<host:port> what comes for /relay/ goes on to the relay (services/relay), WebSockets too.
 // Usage: node server.ts <web root> <port> <reports directory>
 // A file with a .br or .gz copy next to it is sent compressed to browsers that accept that: brotli
 // only over HTTPS (or to localhost), gzip everywhere.
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { Socket } from 'node:net';
 import { readFile, readdir, rename, rm, writeFile, mkdir, access, stat } from 'node:fs/promises';
@@ -14,6 +16,7 @@ import { join, extname, relative as within, resolve, sep } from 'node:path';
 const root = resolve(process.argv[2]);
 const port = Number(process.argv[3] ?? 8080);
 const reports = resolve(process.argv[4] ?? 'reports');
+const relay = process.env.RELAY;
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -41,7 +44,23 @@ async function hashOf(path: string): Promise<string> {
   return hash;
 }
 
+/** The same request to the relay, which learns for whom it is: every proxy adds the address it saw. */
+function toRelay(req: IncomingMessage) {
+  const seen = [req.headers['x-forwarded-for'], req.socket.remoteAddress].filter(Boolean).join(', ');
+  const [host, port] = relay!.split(':');
+  // The password before the site is nothing the relay needs to know
+  const { authorization: _, ...headers } = req.headers;
+  return request({ host, port, method: req.method, path: req.url!.slice('/relay'.length), headers: { ...headers, 'x-forwarded-for': seen } });
+}
+
 const server = createServer(async (req, res) => {
+  if (relay && req.method === 'GET' && req.url?.startsWith('/relay/')) {
+    const on = toRelay(req);
+    on.on('response', (r) => { res.writeHead(r.statusCode!, r.headers); r.pipe(res); });
+    on.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    on.end();
+    return;
+  }
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'POST' && url.pathname === '/report') {
@@ -134,7 +153,28 @@ const server = createServer(async (req, res) => {
 
 // WebSocket frames as RFC 6455 has them: short text messages come back, pings are answered, and a
 // close is confirmed. Nothing the echo check does not send (long or split messages) is handled
-server.on('upgrade', (req, socket: Socket) => {
+server.on('upgrade', (req, socket: Socket, head: Buffer) => {
+  if (relay && req.url?.startsWith('/relay/connect?')) {
+    const on = toRelay(req);
+    const end = () => { socket.destroy(); on.destroy(); };
+    socket.on('error', end);
+    on.on('error', end);
+    on.on('response', end); // no WebSocket: refused
+    on.on('upgrade', (r, there: Socket, first: Buffer) => {
+      there.on('error', end);
+      for (const s of [socket, there]) s.setNoDelay(true);
+      const lines = [];
+      for (let i = 0; i < r.rawHeaders.length; i += 2) lines.push(`${r.rawHeaders[i]}: ${r.rawHeaders[i + 1]}\r\n`);
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join('')}\r\n`);
+      if (first.length) socket.write(first);
+      if (head.length) there.write(head);
+      socket.pipe(there).pipe(socket);
+      socket.on('close', () => there.destroy());
+      there.on('close', () => socket.destroy());
+    });
+    on.end();
+    return;
+  }
   const key = req.headers['sec-websocket-key'];
   if (req.url !== '/echo' || !key) return void socket.destroy();
   const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');

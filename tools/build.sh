@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds one flavour of the game inside the toolchain image (Docs/WebPort/DESIGN.md 1.1).
 #
-#   tools/build.sh headless-native|headless-wasm|sdl-legacy|sdl-layer|web [extra compiler options]
+#   tools/build.sh headless-native|headless-wasm|sdl-legacy|sdl-layer|web|server [extra compiler options]
 #
 # Prints the compiler output on standard error. With KEEP=<dir>, the built program is copied
 # into <dir>.
@@ -59,6 +59,15 @@ case "$FLAVOUR" in
     PROGRAM=${PROGRAM:-src/web/KaM_RemakeWeb.lpr}
     DEFINES="-dKMR_WEB -dKMR_GL_LAYER -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
     ;;
+  server)
+    # The game's dedicated server for Linux (services/gameserver). Its connections are the game's own, over
+    # the LNet library, whose folder is in LNET; all else that speaks to the network is the web build's
+    # stand-in, so this server cannot announce itself anywhere
+    TARGET=native
+    PROGRAM=${PROGRAM:-Utils/DedicatedServer/KaM_DedicatedServer.dpr}
+    DEFINES="-dKMR_WEB -dKMR_HEADLESS -dNO_ASYNC_LOAD -dDBG_SKIP_SECURE_AUTH"
+    : "${LNET:?set LNET to the folder of the LNet library (tools/multiplayer.sh)}"
+    ;;
   *)
     echo "unknown flavour $FLAVOUR" >&2; exit 2;;
 esac
@@ -69,6 +78,7 @@ tar -c \
   --exclude=src/ext/pascalscript_submodule/Samples --exclude=src/ext/pascalscript_submodule/Help \
   --exclude=src/forms \
   KaM_Remake.inc KM_Revision.inc KM_NetProtocolRevision.inc KM_TextIDs.inc src Utils/HeadlessSim tests/fpc \
+  $([ "$FLAVOUR" = server ] && echo "Utils/DedicatedServer services/gameserver --transform s,^lib/,lnet/, -C $LNET lib") \
 | { rc=0; docker run --rm -i --memory "${MEM_LIMIT:-6g}" --memory-swap "${MEM_LIMIT:-6g}" -e TARGET="$TARGET" -e PROGRAM="$PROGRAM" -e DEFINES="$DEFINES" -e EXTRA="$*" -e KEEP="${KEEP:-}" -e OPT="${OPT:-1}" -e REAL_GL="$REAL_GL" "$IMAGE" sh -c '
   set -u
   mkdir -p /w && cd /w && tar -x
@@ -80,6 +90,8 @@ tar -c \
   done
   # The sdl flavours draw with the real dglOpenGL in src/ext; the others with the stand-in
   [ "$REAL_GL" = 1 ] && rm -f src/web/shim/dglOpenGL.pas src/web/shim/dglopengl.pas
+  # The dedicated server has the transport of the desktop game
+  [ -d lnet ] && cp src/net/KM_NetServerLNet.pas src/web/net/ && ln -sf KM_NetServerLNet.pas src/web/net/km_netserverlnet.pas
   # Patches to the PascalScript submodule (src/web/patches/pascalscript), applied to this copy only
   for p in src/web/patches/pascalscript/*.patch; do
     [ -f "$p" ] || continue
@@ -96,6 +108,7 @@ tar -c \
   PATHS=""
   # WebAssembly only: stand-ins for the Unix units that WASI lacks
   [ "$TARGET" = wasm ] && PATHS="-Fusrc/web/shim/wasm"
+  [ -d lnet ] && PATHS="$PATHS -Fuservices/gameserver -Fulnet -Filnet -Filnet/sys -Fu$UNITS/fcl-net"
   for d in src/web/shim src/web/net src/web src/web/gl; do [ -d "$d" ] && PATHS="$PATHS -Fu$d -Fi$d"; done
   for d in $(find src -type d -not -path "src/ext*" -not -path "src/web*" | sort); do PATHS="$PATHS -Fu$d -Fi$d"; done
   PATHS="$PATHS -Fusrc/ext -Fisrc/ext -Fusrc/ext/pascalscript_submodule/Source -Fisrc/ext/pascalscript_submodule/Source -Fi."

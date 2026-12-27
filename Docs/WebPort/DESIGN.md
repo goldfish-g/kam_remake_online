@@ -170,8 +170,6 @@ procedure kmr_finger(aPhase, aId, aX, aY: Integer; aNowMs: Double);   // down, m
 procedure kmr_paste(aText: PAnsiChar; aLen: Integer);
 
 // completions
-procedure kmr_ws_event(aConn, aKind: Integer; aData: Pointer; aLen: Integer);  // kind: open, data, closed, error
-procedure kmr_http_done(aRequest, aStatus: Integer; aBody: Pointer; aLen: Integer);
 procedure kmr_dialog_result(aDialog, aAnswer: Integer);
 function kmr_files_imported(aFolder: Integer; aName: PAnsiChar; aLen: Integer): LongBool; // what came into a folder of the game last; its list selects it, and is open (6.5)
 procedure kmr_music_ended(aChannel: Integer);
@@ -639,43 +637,60 @@ The original game's short films, at the places where the desktop version plays t
 
 ## 9. Networking
 
+As built in P7.1 to P7.6. A site offers multiplayer only if it says that it has a relay (`"relay": true` in its `manifest.json`, put there by `tools/web.sh relay`). Without that word the button is hidden, as it was before.
+
 ### 9.1 Client transport
 
-`TKMNetClientWS` has the same public members as `TKMNetClientLNet` (`ConnectTo`, `Disconnect`, `SendData`, `SendBufferEmpty`, `MyIPString`, `UpdateStateIdle`, and the five event properties). It is selected in `src/net/KM_NetClient.pas:25-29` under `KMR_WEB`.
+`src/web/net/KM_NetClientLNet.pas` takes the place of the desktop's unit of the same name, with the same class and the same public members, so nothing above the transport changes. The host's side is `web/worker/net.ts`; the calls between them are in `src/web/net/KM_HostNet.pas`:
 
 ```pascal
-function  ws_open(aUrl: PAnsiChar; aLen: Integer): Integer;       // connection id
-procedure ws_send(aConn: Integer; aData: Pointer; aSize: Integer);
-procedure ws_close(aConn: Integer);
-function  http_get(aUrl: PAnsiChar; aLen: Integer): Integer;      // request id
+function  net_available: LongBool;                                       // the site has a relay
+function  net_open(aHost: PAnsiChar; aLen, aPort: Integer): Integer;     // a connection's number
+function  net_state(aId: Integer): Integer;                              // connecting, open, closed, or why there is none
+procedure net_send(aId: Integer; aData: Pointer; aSize: Integer);
+function  net_unsent(aId: Integer): Integer;
+function  net_read(aId: Integer; aData: Pointer; aMax: Integer): Integer;
+procedure net_close(aId: Integer);
+function  net_get(aUrl: PAnsiChar; aLen: Integer; aIsUTF8: LongBool): Integer; // a page of the master server
+function  net_got(aId: Integer): Integer;                                // its size, "not yet" or "failed"
+procedure net_take(aId: Integer; aData: Pointer);
 ```
 
-Events from `kmr_ws_event` are queued and delivered from `UpdateStateIdle`, in arrival order. That is the same calling context the LNet transport uses, so nothing above the transport changes. The existing framing (`src/net/KM_NetClient.pas:189-260`) reassembles packets from a byte stream, so WebSocket message boundaries carry no meaning.
+The game asks for what has arrived, from `UpdateStateIdle`, in the order it came. That is where the LNet transport delivers as well, and nothing calls into the game while it is at work. The framing above (`src/net/KM_NetClient.pas`) reassembles packets from a stream of bytes, so the borders of WebSocket messages mean nothing.
 
 ### 9.2 Relay
 
-- `wss://<relay>/connect?host=<name or address>&port=<n>`, binary messages only.
-- The relay opens a TCP connection with `TCP_NODELAY` and copies bytes both ways.
-- Close codes: 4001 target not allowed, 4002 connect failed, 4003 rate limited; 1000 when the server closes.
-- **Allow-list:** servers currently returned by the master server for supported protocol revisions (refreshed every 30 seconds), plus a static list. Only the listed port of each.
-- Limits per client address: concurrent connections and bytes per second.
+`services/relay` (Go). It is reached at `relay/` beside the site, through the site's own server, so it needs no address and no certificate of its own.
+
+- `relay/connect?host=<name>&port=<n>`, binary messages. The relay opens a TCP connection with `TCP_NODELAY` and copies bytes both ways. It sends the one text message `connected` once the server has answered; before that the game counts as connecting.
+- Close codes: 4001 not a server it leads to, 4002 the server does not answer, 4003 too many connections; 1000 when the server closes.
+- **Allow-list:** the servers it was started with. Only if it was started with a master server as well: that one's list, refreshed every 30 seconds, the listed port alone, and never an address of a private network, whatever a name on the list leads to.
+- Limits for each player's address: connections at once, and bytes per second.
+- The page contacts nothing but these paths of its own site, whatever address the game asks for.
+- While there is a connection to a server the page holds a lock (`navigator.locks`), so that Chrome does not freeze its tab to save power and leave the others waiting (T8.md, finding 2).
 
 ### 9.3 Master server
 
-The master server is plain HTTP (`src/settings/KM_ServerSettings.pas:156`), which an HTTPS page cannot call. The relay proxies three read-only endpoints (`src/net/KM_NetServerLocator.pas:129-151`):
+The list of servers is asked for at the relay, too:
 
-| Path on relay | Forwards to | Cached |
-|---|---|---|
-| `/master/serverquery.php` | same path on the master server | 5 seconds |
-| `/master/announcements.php` | same | 5 minutes |
-| `/master/maps.php` | same | no |
+| Path on relay | Without a master server | With one | Kept for |
+|---|---|---|---|
+| `master/serverquery.php` | the relay's own servers | those and the master server's | 5 seconds |
+| `master/announcements.php` | a text file, or nothing | the master server's | 5 minutes |
+| `master/maps.php` | nothing happens | passed on | |
 
-`serveradd.php` is not proxied; web clients never announce servers. `TKMHTTPClientWeb` uses `http_get`; the web build's master address points at the relay.
+`serveradd.php` does not exist here: nothing announces a server.
 
-### 9.4 Removed in the web build
+### 9.4 The server
 
-- UDP scan for LAN servers: the poller is constructed with a null scanner (`src/net/KM_Networking.pas:273`).
-- Starting a server inside the game, and its menu entries.
+`services/gameserver` is the game's own dedicated server for Linux, unchanged. `tools/multiplayer.sh` starts it with the relay in a Docker network that leads nowhere else: neither can reach the network of the house or the internet, and neither can be reached but through the site's server.
+
+The server knows players by their address, and all browsers come from the relay's. A ban from a room therefore meets all of them until the room is empty.
+
+### 9.5 Not in the web build
+
+- The search for servers in the local network: the poller has a scanner that finds nothing.
+- Starting a server inside the game, and typing in a server's address: the two buttons are hidden, as a page can be no server and the relay leads to listed ones only.
 
 ---
 
@@ -716,7 +731,7 @@ Captured on the page's main thread and forwarded to the worker in order.
 
   An order by a tap waits 250 ms and three pictures: a second tap at the same place or a second finger within that time makes it none. After something was chosen or confirmed, a second tap at the same place does nothing for 400 ms. A plan or a draft belongs to its tool: another tool, another page or something chosen on the map ends it, nothing of it is built and it does not come back. A message leaves it as it is; in a pause it stays and the tick is grey.
 
-  **Layout.** In a mission the page gives the game the window's own size in CSS pixels, at least 576 high beside the side panel, and draws up to 2.4 million pixels (a whole number for each of the game's). Below 560 wide or 480 high the panel does not stay: a strip of the game's boards below the map, or beside it on a screen on its side, holds the four pages, pause and speed, and the panel comes over the map when it is needed. The buttons the game lacked are its own stone buttons; the tick and the signs for pause and going on are drawn like the signs of the side panel (`src/web/KM_WebControls.pas`). The results after a mission, a page for 1024 x 768, are laid out anew on a smaller screen (`src/web/KM_GUIGameResultsSP.fingers.web.inc`): the figures beside the charts, or in turns with them where it is narrow. The detailed statistics behind them stay as they are.
+  **Layout.** In a mission the page gives the game the window's own size in CSS pixels, at least 576 high beside the side panel, and draws up to 2.4 million pixels (a whole number for each of the game's). Below 560 wide or 480 high the panel does not stay: a strip of the game's boards below the map, or beside it on a screen on its side, holds the four pages, pause and speed (in a game with others, which has neither, a button for signals in their place: it stays pressed until the next tap on the map or the small map gives the signal, and a second tap on it lets go), and the panel comes over the map when it is needed. The chat and the list of players of a multiplayer game are no wider than the screen and stand at its top, as the phone's keyboard covers the lower half. The buttons the game lacked are its own stone buttons; the tick and the signs for pause and going on are drawn like the signs of the side panel (`src/web/KM_WebControls.pas`). The results after a mission, a page for 1024 x 768, are laid out anew on a smaller screen (`src/web/KM_GUIGameResultsSP.fingers.web.inc`): the figures beside the charts, or in turns with them where it is narrow. The detailed statistics behind them stay as they are.
 - **Trace.** With `?trace` in the address, the page logs every event it sends the game to the console.
 - **Browser shortcuts** (T7b). Default handling is prevented for every key while the canvas has focus, except for `isBrowserKey` in `web/shell/keys.ts`: F11, F12, Ctrl+R or Cmd+R, and Ctrl+F5. F5 alone goes to the game, which uses it. The keys that browsers never hand to a page in a normal window are Ctrl+N, T, W and Tab. The game binds none of them, but Ctrl+W closes the window, after the question about the running game.
 - **Escape in full screen.** Browsers leave full screen on Escape and do not pass the key on. In Chromium, on a secure address, the page therefore locks it (`navigator.keyboard.lock(['Escape'])`) while in full screen: a press goes to the game, and holding it leaves full screen. Firefox has no keyboard lock, so there Escape leaves full screen and a second press reaches the game.

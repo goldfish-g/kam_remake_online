@@ -202,7 +202,7 @@ constructor TKMMenuMultiplayer.Create(aParent: TKMPanel; aOnPageChange: TKMMenuC
   end;
 
 var
-  I: Integer;
+  I, detailsTop: Integer;
 begin
   inherited Create(gpMultiplayer);
 
@@ -230,6 +230,11 @@ begin
 
     Button_MP_FindServer := TKMButton.Create(Panel_MultiPlayer, 675, 204, 320, 30, gResTexts[TX_MP_MENU_FIND_SERVER], bsMenu);
     Button_MP_FindServer.OnClick := MP_FindServerClick;
+    {$IFDEF KMR_BROWSER}
+    // A page can be no server, and the relay leads to the servers on the list alone. Their details have the room
+    Button_MP_CreateServer.Hide;
+    Button_MP_FindServer.Hide;
+    {$ENDIF}
 
     //Master server announcement
     Memo_MP_Announcement := TKMMemo.Create(Panel_MultiPlayer, 45, 45, 620, 189, fntGrey, bsMenu);
@@ -255,11 +260,12 @@ begin
     Label_Servers_Status.Hide;
 
     //Server details area
+    detailsTop := {$IFDEF KMR_BROWSER} 170 {$ELSE} 240 {$ENDIF};
     //Bevel first, before ScrollPanel
-    with TKMBevel.Create(Panel_MultiPlayer, 675, 240, SERVER_DETAILS_W, 465) do
+    with TKMBevel.Create(Panel_MultiPlayer, 675, detailsTop, SERVER_DETAILS_W, 705 - detailsTop) do
       AnchorsStretch;
 
-    Panel_MPServerDetails := TKMScrollPanel.Create(Panel_MultiPlayer, 675, 240, SERVER_DETAILS_W, 465, [saVertical], bsMenu, ssCommon);
+    Panel_MPServerDetails := TKMScrollPanel.Create(Panel_MultiPlayer, 675, detailsTop, SERVER_DETAILS_W, 705 - detailsTop, [saVertical], bsMenu, ssCommon);
     Panel_MPServerDetails.AnchorsStretch;
     Panel_MPServerDetails.Padding.SetBottom(5); //Small padding at the bottom
 

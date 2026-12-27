@@ -12,7 +12,7 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
 | T6 GL compatibility layer, native | **Passed** 2026-12-20: drawn through the layer on OpenGL 3.3 core, every one of the twelve scenes matches the legacy OpenGL 1.x renderer in at least 99.98 per cent of its pixels (two identical to the pixel); heaviest scene 252 draw calls and 1.5 ms of layer time per frame | [T6.md](T6.md) |
 | T7 Browser vertical slice | Started 2026-12-24, measured to 2026-12-25: hidden tab, keys, sound, storage, on-demand files, load time and memory passed in Chromium and Firefox. Open: the frame rate on the owner's PC and phone, and the play-through by hand | [T7.md](T7.md) |
-| T8 Multiplayer through the relay | Not started | |
+| T8 Multiplayer through the relay | **Passed on our own server** 2026-12-27: Chromium and Firefox play each other for 30 minutes in step, a lost connection heals, a hidden player stalls nobody. A public server and native players wait for the owner's choice (G3) | [T8.md](T8.md) |
 | Heavy scripts (P6.13) | Built 2026-12-25 with the owner's consent: the browser version runs scripts by a faster route with the same results. The big battle's tick went from 16.5 to 6.3 ms on the build host; the phone's test is open | [heavy-scripts.md](heavy-scripts.md) |
 | Smaller downloads (P8.2, first part) | Built and checked 2026-12-25: 9.3 instead of 85.5 MB until the menu, the rest while the game runs; the same game results. Live since 2026-12-25 | [downloads.md](downloads.md) |
 
@@ -56,6 +56,9 @@ NATIVE=<dir> WASM=<dir> tools/replays.sh <game folder> <recording> <out dir>
                                                      # T5: a recorded game replayed on both, and compared
 SITE=<site> tools/web.sh t7 same <out dir> <browser> <map.dat>[=<AI>] ...
                                                      # records a game played by the site's own program
+SITE=<site with a relay> WITH=<dir> tools/web.sh t7 multi <out dir> [parts] [seconds] [browser] [browser]
+                                                     # T8: two browsers play each other; <dir> holds the relay and the server
+SITE=<site> tools/web.sh t7 asleep <out dir>         # T8: which hidden tabs Chromium puts to sleep to save power
 KEEP=<dir> tools/build.sh sdl-legacy                 # P3: the game on the native SDL host, legacy renderer
 tools/sdl.sh start <game folder> <dir>               # runs it under Xvfb and Mesa; then x, shot, cursor, log, stop
 EXTRA=<official canyon folder> tools/scenes.sh <game folder> <dir> <out dir> [scene...]

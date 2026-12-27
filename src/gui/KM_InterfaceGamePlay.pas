@@ -106,6 +106,7 @@ type
     procedure ShowSidePanel(aShow: Boolean);
     procedure StripClick(Sender: TObject);
     procedure FingerPauseClick(Sender: TObject);
+    procedure FingerSignalClick(Sender: TObject);
     procedure FingerSpeedClick(Sender: TObject);
     procedure FingerArmyClick(Sender: TObject);
     procedure FingerNextClick(Sender: TObject);
@@ -287,7 +288,7 @@ type
     Panel_Strip: TKMPanel;            // the row of buttons of a small screen
       Image_Strip: array [0..5] of TKMImage;
       Button_Strip: array [tbBuild..tbMenu] of TKMButton;
-    Button_FingerPause, Button_FingerDone: TKMSignButton;
+    Button_FingerPause, Button_FingerDone, Button_FingerSignal: TKMSignButton;
     Button_FingerSpeed, Button_FingerArmy, Button_FingerDrop: TKMButton;
     Button_FingerNext: TKMSignButton;
     Button_FingerKept: array [0..9] of TKMSignButton;

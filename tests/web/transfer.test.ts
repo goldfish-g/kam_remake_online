@@ -439,6 +439,8 @@ test('what the player is told: nothing if all is well, else one sentence', () =>
   assert.equal(wentWrong([{ name: 'A', why: 'it is damaged' }, { name: 'B', why: 'x' }], 0), '"A" and 1 more could not be opened: it is damaged.');
   assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }]), '"Town" is under "Play Single Map" now.');
   assert.equal(whereItIs([{ folder: 'Maps', name: 'Town' }, { folder: 'Saves', name: 'S' }]), '2 things are in the game now.');
+  assert.equal(whereItIs([{ folder: 'MapsMP', name: 'Field' }]), '"Field" is under "Map Editor" now.');
+  assert.equal(whereItIs([{ folder: 'MapsMP', name: 'Field' }], true), '"Field" is under "Multiplayer" now.');
   assert.equal(whereItIs([{ folder: 'Music', name: 'Mine.mp3' }]), '"Mine.mp3" is under "Options" now.');
 });
 

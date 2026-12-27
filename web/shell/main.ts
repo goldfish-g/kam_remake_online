@@ -578,6 +578,7 @@ worker.onmessage = (ev: MessageEvent) => {
       if (m.enable) window.addEventListener('beforeunload', holdPage);
       else window.removeEventListener('beforeunload', holdPage);
       break;
+    case 'online': stayAwake(m.on); break;
     case 'crash':
       started = false;
       window.removeEventListener('beforeunload', holdPage); // there is nothing left to lose
@@ -586,6 +587,18 @@ worker.onmessage = (ev: MessageEvent) => {
     case 'stopped': showNotice(`The game has stopped: ${m.reason}.`, 0); started = false; break;
   }
 };
+
+// While it saves power, Chrome puts a tab to sleep that has been hidden and silent for five minutes and has much to
+// do, and the others in the game would wait for it. A lock keeps it awake if the page holds it; one of the worker's
+// does not (Docs/WebPort/trials/T8.md). There are none at an address that is not secure
+let sleepy: (() => void) | undefined;
+function stayAwake(on: boolean): void {
+  sleepy?.();
+  sleepy = undefined;
+  if (!on) return;
+  const over = new Promise<void>((ok) => { sleepy = ok; });
+  navigator.locks?.request(`kmr-online-${Math.random()}`, () => over).catch(() => {});
+}
 
 // The worker's files may fail to load as well: an error without a message (all others come from the worker
 // itself), or no word from it at all

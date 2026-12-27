@@ -486,17 +486,26 @@ Order: P6.1 and P6.3 come before P5.10 (T7 and G2), so that T7's hand play-throu
 
 The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of our own only. Nothing is announced to the official master server, and no player reaches official servers, before the owner has chosen between playing with desktop players and rooms for browser players only. The relay reaches nothing else in the network it stands in.
 
-**P7.1 WebSocket transport** — `TKMNetClientWS` and the `net` imports (§9.1). Done when: the client connects to a local dedicated server through a local relay and enters the lobby.
+**P7.1 WebSocket transport** — the WebSocket client in the place of the LNet one, and the `net` imports (§9.1). Done when: the client connects to a local dedicated server through a local relay and enters the lobby.
+- **Built 2026-12-27.** `src/web/net/KM_NetClientLNet.pas` and `web/worker/net.ts`. Two browsers meet, talk and play (`tests/web/t7/multi.mjs`, T8.md). The browser's console says how each connection went.
 
-**P7.2 HTTP client** — `TKMHTTPClientWeb` over `http_get`; master address pointed at the relay. Done when: the server list and announcements show.
+**P7.2 HTTP client** — the game's requests to the master server go through the relay. Done when: the server list and announcements show.
+- **Built 2026-12-27.** The list holds our own server alone. Nothing asks the official master server, and the text beside the list is empty.
 
 **P7.3 Relay** — the Go service of §9.2 and §9.3 with allow-list, limits, health endpoint and a container image. Touches: `services/relay/`.
+- **Built 2026-12-27,** with the game's own server beside it (`services/gameserver`); `tools/multiplayer.sh` builds and starts both in a Docker network that leads nowhere. The image is built only if the relay's tests pass.
 
-**P7.4 Poller without LAN scan** — null scanner under `KMR_WEB` (`src/net/KM_Networking.pas:273`); room queries and pings through the relay.
+**P7.4 Poller without LAN scan** — a scanner that finds nothing; room queries and pings through the relay.
+- **Built 2026-12-27.** Without a relay the menu has no multiplayer, as before.
 
 **P7.5 Lobby file transfer and reconnection** — map and save transfer land in `MapsDL` and `SavesMP` in the overlay; a dropped WebSocket reconnects into the running game.
+- **Built 2026-12-27.** Both work with the game's own means (T8.md). The note about a map brought in for several players now names the place where it is played.
 
 **P7.6 Hidden tabs in multiplayer** — the hidden-mode driver under real lockstep load, and Chrome's freezing of hidden, silent tabs while its Energy Saver is on (T7.md a). Done when: a player hidden for five minutes does not stall the others.
+- **Built 2026-12-27.** The game plays on at full speed in a hidden tab. Against Chrome's freezing the page holds a lock while there is a connection; one held by the worker does not help (T8.md, finding 2).
+
+**P7.9 Signals with fingers** — the desktop's key for a signal to the allies, as a button of the finger controls (point 23 of their list). Done when: a phone signals, and the ally sees it.
+- **Built 2026-12-27** (`multi.mjs play,signal`).
 
 **P7.7 Parity with the official build (T5)** — runs the owner's replays through `headless-ref` and `headless-wasm`; triages divergences; then either enables cross-play or applies the revision segregation of D15. Done when: `Docs/WebPort/trials/T5.md` states outcome A, B or C and what was done. Started 2026-12-08 with replays recorded by the official build under Wine. Early read: outcome A on one single-player recording, for both targets. Comparisons build the release's own upstream commit with the port's changes applied (D16, P0.1).
 
