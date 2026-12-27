@@ -2,11 +2,11 @@
 // folds: opened, closed, and closed on its side. What is looked at moves; nothing is built or commanded that
 // the player has not confirmed or meant.
 //
-//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,letgo,hold,rest,mouse] [sharp] [/path/]
+//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,letgo,hold,rest,mouse,results] [sharp] [/path/]
 import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 // sharp: in as many pixels as the phone has, for looking at; a machine without a graphics card is slow at it
-const [names = 'open,closed,turned', parts = 'build,roads,army,letgo,hold,rest,mouse', ...more] = process.argv.slice(2);
+const [names = 'open,closed,turned', parts = 'build,roads,army,letgo,hold,rest,mouse,results', ...more] = process.argv.slice(2);
 const sharp = more.includes('sharp'), path = more.find((a) => a.startsWith('/')) ?? '/';
 const SIZES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
 const server = await serve();
@@ -492,6 +492,19 @@ for (const name of names.split(',')) {
     await openBuild(); await click(toolAt('road')); t = was = await tell();
     await click([middle()[0], middle()[1]], 'right'); t = await tell();
     check(was.tool === 2 && t.tool === 0, 'the right button puts a tool down', [was.tool, t.tool]);
+  }
+  // The end of a mission: the results are laid out for the screen; the page with all the figures is one of the menu's kind
+  if (parts.includes('results')) {
+    const [victory, figures, back] = { open: [[0.5, 0.6], [0.64, 0.25], [0.25, 0.937]], closed: [[0.5, 0.545], [0.75, 0.212], [0.243, 0.679]], turned: [[0.5, 0.65], [0.74, 0.24], [0.35, 0.937]] }[name];
+    const touch = async ([x, y]) => { await page.touchscreen.tap(width * x, height * y); await sleep(1500); };
+    const kind = () => page.evaluate(() => ['results', 'mission'].map((c) => document.body.classList.contains(c)).join());
+    await scene('campaign TSK 4; ticks 1500; win; end 50'); await sleep(1000);
+    await touch(victory); await pastFilms(page); await sleep(700); await shot('results');
+    let now = await kind(); check(now === 'true,true', 'the results are laid out for fingers', now);
+    await touch(figures); await shot('figures');
+    now = await kind(); check(now === 'false,false', 'all the figures are a page of their own', now);
+    await touch(back); await shot('results-again');
+    now = await kind(); check(now === 'true,true', 'and back', now);
   }
   check(!log.some((l) => /crashed|Assert/i.test(l)), 'no errors');
   await context.close();

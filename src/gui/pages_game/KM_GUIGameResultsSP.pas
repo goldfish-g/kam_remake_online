@@ -42,6 +42,9 @@ type
     procedure BackClick(Sender: TObject);
     procedure ContinueClick(Sender: TObject);
     procedure RepeatClick(Sender: TObject);
+    {$IFDEF KMR_BROWSER}
+    procedure RememberPage;
+    {$ENDIF}
   protected
     Panel_Results: TKMPanel;
       Label_Results: TKMLabel;
@@ -61,6 +64,14 @@ type
       Button_Back,
       Button_Restart,
       Button_ContinueCampaign: TKMButton;
+    {$IFDEF KMR_BROWSER}
+    Button_Figures: TKMButtonFlat; // on a narrow screen: what the page has beside the charts
+    fNarrow: Boolean;
+    fPage: array of record
+      Control: TKMControl;
+      Left, Top, Width, Height: Integer;
+    end;
+    {$ENDIF}
   public
     constructor Create(aParent: TKMPanel; aOnStopGame: TUnicodeStringWDefEvent; aOnShowDetailedStats: TKMEvent);
 
@@ -70,11 +81,15 @@ type
     function Visible: Boolean;
     procedure Hide;
     procedure UpdateState(aTick: Cardinal);
+    {$IFDEF KMR_BROWSER}
+    procedure Fit(aWidth, aHeight: Integer);
+    {$ENDIF}
   end;
 
 
 implementation
 uses
+  {$IFDEF KMR_BROWSER}Math,{$ENDIF}
   KM_ResTexts, KM_Game, KM_GameApp, KM_GameParams, KM_HandsCollection,
   KM_CommonUtils, KM_Resource, KM_Hand, KM_RenderUI, KM_ResFonts,
   KM_ResWares, KM_HandStats,
@@ -98,7 +113,15 @@ begin
   fOnStopGame := aOnStopGame;
   fOnShowDetailedStats := aOnShowDetailedStats;
   Create_Results(aParent);
+  {$IFDEF KMR_BROWSER}
+  RememberPage;
+  {$ENDIF}
 end;
+
+
+{$IFDEF KMR_BROWSER}
+{$I KM_GUIGameResultsSP.fingers.web.inc}
+{$ENDIF}
 
 
 procedure TKMGameResultsSP.Reinit;
@@ -337,6 +360,10 @@ begin
   Button_ResultsCitizens.Down := Sender = Button_ResultsCitizens;
   Button_ResultsHouses.Down := Sender = Button_ResultsHouses;
   Button_ResultsWares.Down := Sender = Button_ResultsWares;
+  {$IFDEF KMR_BROWSER}
+  Button_Figures.Down := Sender = Button_Figures;
+  Panel_Stats.Visible := not fNarrow or (Sender = Button_Figures);
+  {$ENDIF}
 end;
 
 
@@ -356,6 +383,11 @@ begin
   GraphToggle(Button_ResultsArmy);
 
   Panel_Results.Show;
+  {$IFDEF KMR_BROWSER}
+  Button_Figures.Visible := fNarrow;
+  if fNarrow then
+    GraphToggle(Button_Figures);
+  {$ENDIF}
 end;
 
 

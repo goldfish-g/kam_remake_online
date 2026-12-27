@@ -55,6 +55,7 @@ const
   KMR_VIEW_MISSION = 1;
   KMR_VIEW_PAGE = 2;
   KMR_VIEW_EDITOR = 3;
+  KMR_VIEW_RESULTS = 4; // laid out for fingers, as a mission
 
   // What to do with the film that is shown; back and forward go by a second
   KMR_FILM_STOP = 0;

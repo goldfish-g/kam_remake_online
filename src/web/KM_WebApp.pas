@@ -226,6 +226,9 @@ begin
   if gGameApp.Game.GamePlayInterface = nil then
     view := KMR_VIEW_EDITOR
   else
+  if gGameApp.Game.GamePlayInterface.ResultsForFingers then
+    view := KMR_VIEW_RESULTS
+  else
   if gGameApp.Game.GamePlayInterface.StatsOpened then
     view := KMR_VIEW_PAGE
   else

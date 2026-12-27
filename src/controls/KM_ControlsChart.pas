@@ -68,6 +68,7 @@ type
     property LineCount:Integer read fCount;
     property Font: TKMFont read fFont write fFont;
     property LegendWidth: Word read fLegendWidth write fLegendWidth;
+    property ItemHeight: Byte read fItemHeight write fItemHeight;
     property LegendCaption: String read fLegendCaption write fLegendCaption;
     property Peacetime: Cardinal read fPeaceTime write fPeaceTime;
 
@@ -364,12 +365,17 @@ var
 
   procedure RenderHorizontalAxisTicks;
   var
-    I, best: Integer;
+    I, best, most: Integer;
   begin
+    most := 7;
+    {$IFDEF KMR_BROWSER}
+    // On a narrow chart fewer, or one label runs into the next
+    most := EnsureRange((G.Right - G.Left) div 60, 2, 7);
+    {$ENDIF}
     //Find first time interval that will have less than 10 ticks
     best := 0;
     for I := Low(INTERVAL_TIME) to High(INTERVAL_TIME) do
-      if (fMaxTime-fMinTime) div INTERVAL_TIME[I] < 7 then
+      if (fMaxTime-fMinTime) div INTERVAL_TIME[I] < most then
       begin
         best := INTERVAL_TIME[I];
         Break;

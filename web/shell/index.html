@@ -39,7 +39,7 @@
   #waiting, .line { position: fixed; top: 40%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: 12px 18px; background: #2a2418; border: 1px solid #c09030; text-align: center; pointer-events: none; z-index: 15; }
   body.mission #coming { top: 8px; bottom: auto; left: auto; right: 56px; } /* clear of the buttons */
   @media (orientation: landscape) and (max-height: 479px) { body.mission #coming { right: 108px; } } /* and of their strip */
-  #coming:empty, #waiting:empty { display: none; }
+  body.results #coming, #coming:empty, #waiting:empty { display: none; }
   .bench ul { margin: 0 0 14px; padding-left: 20px; }
   .bench-progress { pointer-events: none; }
   #touch-bar { position: fixed; top: 8px; right: 8px; display: none; gap: 8px; z-index: 5; }

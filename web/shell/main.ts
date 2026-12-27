@@ -58,13 +58,14 @@ let fixedSize: { width: number; height: number } | undefined; // the speed test'
 
 // A screen for fingers: a phone, a tablet. There the game lays out a mission for them, large enough to be
 // hit, and gets them as they are (KM_WebFingers). The game draws that in as many pixels as the display
-// has, or nearly. Its menus and results are pages for 1024 x 768, where touch.ts makes a mouse of them
+// has, or nearly, and the results after it. The menus are pages for 1024 x 768, where touch.ts makes a
+// mouse of them
 const ADDRESS = new URLSearchParams(location.search);
 const FINGERS = matchMedia('(pointer: coarse)').matches && !ADDRESS.has('bench');
-const MISSION = 1; // KMR_VIEW_MISSION
+const MISSION = 1, RESULTS = 4; // KMR_VIEW_*
 let view = 0;
 let dense = 1; // pixels of the canvas to one of the game's
-const inFingers = () => FINGERS && view === MISSION && !fixedSize;
+const inFingers = () => FINGERS && (view === MISSION || view === RESULTS) && !fixedSize;
 const NEED = 576, NEED_TURNED = 384; // what the side panel needs, and beside the small map (LayoutFingers)
 const MOST_PIXELS = 2.4e6;
 
@@ -75,7 +76,8 @@ function fitCanvas(): { width: number; height: number } {
   dense = 1;
   if (inFingers()) {
     const small = cssWidth < 590 || cssHeight < 480;
-    scale = Math.max(0.95, (small ? (cssWidth > cssHeight ? NEED_TURNED : 0) : NEED) / cssHeight);
+    const upright = view === RESULTS ? Math.max(660, 360 * cssHeight / cssWidth) : 0;
+    scale = Math.max(0.95, (small ? (cssWidth > cssHeight ? NEED_TURNED : upright) : NEED) / cssHeight);
     // Whole ones: the game's pictures stay even
     dense = Math.max(1, Math.floor(Math.min(devicePixelRatio / scale + 0.25, Math.sqrt(MOST_PIXELS / (cssWidth * cssHeight)) / scale)));
   }
@@ -531,6 +533,7 @@ worker.onmessage = (ev: MessageEvent) => {
       const was = inFingers();
       view = m.view;
       document.body.classList.toggle('mission', inFingers());
+      document.body.classList.toggle('results', view === RESULTS);
       document.body.classList.toggle('typing', m.typing);
       if (was !== inFingers()) { releaseAll(); resized(); }
       break;

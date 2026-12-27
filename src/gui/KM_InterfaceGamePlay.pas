@@ -96,10 +96,12 @@ type
     fPull: (puNothing, puMap, puPlan, puStroke);
     fViewHeld: TKMPointF;
     fViewZoom, fViewApart: Single;
+    fResultsSeen, fResultsFit: Boolean;
 
     procedure Create_Fingers;
     procedure FitFingers(var X, Y: Word);
     procedure LayoutFingers;
+    procedure FitResults;
     procedure LayoutMessage;
     procedure ShowSidePanel(aShow: Boolean);
     procedure StripClick(Sender: TObject);
@@ -433,6 +435,9 @@ type
     property GuiGameSpectator: TKMGUIGameSpectator read fGuiGameSpectator;
 
     function StatsOpened: Boolean;
+    {$IFDEF KMR_BROWSER}
+    function ResultsForFingers: Boolean;
+    {$ENDIF}
     procedure SelectEntity(aEntity: TKMHandEntity);
     procedure SelectNHighlightEntityByUID(aUID: Integer);
 
@@ -1088,13 +1093,17 @@ begin
   showSwords := (Panel_Main.Height >= PANEL_MIN_HEIGHT);
   Sidebar_Middle.Visible := showSwords;
 
-  Panel_Stats.Top := (Panel_Main.Height - Panel_Stats.Height) div 2;
+  // First its height, which its place depends on
   Panel_Stats.Height := Min(Panel_Main.Height, MENU_DESIGN_Y);
+  Panel_Stats.Top := (Panel_Main.Height - Panel_Stats.Height) div 2;
 
   Panel_Stats_Background.Left := -Panel_Stats.Left;
   Panel_Stats_Background.Top := -Panel_Stats.Top;
   Panel_Stats_Background.Width := X;
   Panel_Stats_Background.Height := Y;
+  {$IFDEF KMR_BROWSER}
+  FitResults;
+  {$ENDIF}
 
   // Needs to be -10 when the swords are hidden so it fits 1024x576
   Panel_Controls.Top := Sidebar_Top.Height - 10 + (10+Sidebar_Middle.Height) * Byte(showSwords);

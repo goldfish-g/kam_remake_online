@@ -102,11 +102,42 @@ begin
   if not gFingerScreen then Exit;
   fSmall := (X < SMALL_WIDTH) or (Y < SMALL_HEIGHT);
   fTurned := X > Y;
-  if not fSmall then Exit;
+  // The results have the whole screen
+  if not fSmall or fGuiGameResultsSP.Visible then Exit;
   if fTurned then
     Dec(X, STRIP)
   else
     Dec(Y, STRIP);
+end;
+
+
+function TKMGamePlayInterface.ResultsForFingers: Boolean;
+begin
+  Result := gFingerScreen and fGuiGameResultsSP.Visible;
+end;
+
+
+// The results are a page for 1024 x 768. A smaller screen for fingers has them laid out anew
+procedure TKMGamePlayInterface.FitResults;
+var
+  fit: Boolean;
+begin
+  if not gFingerScreen then Exit;
+  fit := fGuiGameResultsSP.Visible and ((Panel_Main.Width < MENU_DESIGN_X) or (Panel_Main.Height < MENU_DESIGN_Y));
+  if not fit and not fResultsFit then Exit;
+  fResultsFit := fit;
+  Panel_Stats.Width := IfThen(fit, Panel_Main.Width, MENU_DESIGN_X);
+  Panel_Stats.Height := IfThen(fit, Panel_Main.Height, Min(Panel_Main.Height, MENU_DESIGN_Y));
+  Panel_Stats.Left := (Panel_Main.Width - Panel_Stats.Width) div 2;
+  Panel_Stats.Top := (Panel_Main.Height - Panel_Stats.Height) div 2;
+  Panel_Stats_Background.Left := -Panel_Stats.Left;
+  Panel_Stats_Background.Top := -Panel_Stats.Top;
+  Panel_Stats_Background.Width := Panel_Main.Width;
+  Panel_Stats_Background.Height := Panel_Main.Height;
+  if fit then
+    fGuiGameResultsSP.Fit(Panel_Main.Width, Panel_Main.Height)
+  else
+    fGuiGameResultsSP.Fit(0, 0);
 end;
 
 
@@ -917,7 +948,7 @@ end;
 procedure TKMGamePlayInterface.FingerTap(X, Y: Integer);
 var
   entity: TKMHandEntity;
-  atX, atY: Integer;
+  atX, atY, covered: Integer;
 begin
   if FingersBlocked or IsQuietAt(X, Y) or BesideButton(X, Y) then Exit;
 
@@ -971,9 +1002,12 @@ begin
       if fSmall then
       begin
         ShowSidePanel(not (gMySpectator.Selected is TKMUnitGroup) and (gMySpectator.Selected <> nil));
-        // What was tapped is not covered by the panel that comes with it
-        if fPanelOpen and (atX < 224 + 40) then
-          fViewport.Position := KMPointF(fViewport.Position.X - (224 + 40 + (Panel_Main.Width - 224 - 40) / 3 - atX) / CELL_SIZE_PX / fViewport.Zoom,
+        // What was tapped is not covered by the panel that comes with it, nor by the small map beside that
+        covered := 224 + 40;
+        if (Sidebar_Top.Left > 0) and (atY < Sidebar_Top.Height + 60) then
+          covered := Sidebar_Top.Left + Sidebar_Top.Width + 40;
+        if fPanelOpen and (atX < covered) then
+          fViewport.Position := KMPointF(fViewport.Position.X - (covered + (Panel_Main.Width - covered) / 3 - atX) / CELL_SIZE_PX / fViewport.Zoom,
                                          fViewport.Position.Y);
       end;
     end;
@@ -1212,6 +1246,11 @@ var
   R: TKMRect;
 begin
   if Panel_Strip = nil then Exit;
+  if fResultsSeen <> fGuiGameResultsSP.Visible then
+  begin
+    fResultsSeen := fGuiGameResultsSP.Visible;
+    Resize(gRender.ScreenX, gRender.ScreenY);
+  end;
   ms := EnsureRange(aNow - fFrameAt, 0, 100);
   fFrameAt := aNow;
 
