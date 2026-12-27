@@ -15,6 +15,7 @@ import { Files, dropped } from './files.ts';
 import { film } from './film.ts';
 import { MOST_FILES, OwnWindow } from './own.ts';
 import { Pictures } from './pictures.ts';
+import { ScreenOn, screenOf } from './screen.ts';
 
 // Sound (audio.ts). The engine and its class are reachable from the console and the browser
 // tests: kmrAudio.engine.stats(), and kmrAudio.Engine for checks against an OfflineAudioContext
@@ -66,6 +67,13 @@ const MISSION = 1, RESULTS = 4; // KMR_VIEW_*
 let view = 0;
 let dense = 1; // pixels of the canvas to one of the game's
 const inFingers = () => FINGERS && (view === MISSION || view === RESULTS) && !fixedSize;
+
+// A phone's screen stays on in a mission that is not paused for long, and as long as the game is
+// connected to others
+const screen = new ScreenOn(screenOf(document));
+Object.assign(globalThis, { kmrScreen: screen }); // for the checks in tests/web/t7
+let resting = false, online = false;
+const keepScreen = () => screen.want(FINGERS && started && ((view === MISSION && !resting) || online));
 const NEED = 576, NEED_TURNED = 384; // what the side panel needs, and beside the small map (LayoutFingers)
 const MOST_PIXELS = 2.4e6;
 
@@ -409,7 +417,9 @@ window.addEventListener('focus', () => started && send({ kind: 'focus', active: 
 document.addEventListener('visibilitychange', () => {
   if (started && document.hidden) releaseAll();
   worker.postMessage({ type: 'visibility', visible: !document.hidden });
+  screen.again();
 });
+window.addEventListener('pointerdown', () => screen.again(), { capture: true, passive: true });
 function resized(): { width: number; height: number } {
   const s = fitCanvas();
   if (started) worker.postMessage({ type: 'resize', ...s, dense });
@@ -538,8 +548,10 @@ worker.onmessage = (ev: MessageEvent) => {
       document.body.classList.toggle('typing', m.typing);
       if (inFingers() && !m.typing) document.getElementById('typed')?.blur(); // nothing left to type into
       if (was !== inFingers()) { releaseAll(); resized(); }
+      keepScreen();
       break;
     }
+    case 'resting': resting = m.on; keepScreen(); break;
     case 'vibrate': navigator.vibrate?.(m.ms); break;
     case 'film': film(m, (number, late) => worker.postMessage({ type: 'filmEnded', number, late })); break;
     case 'openUrl': openTab(m); break;
@@ -578,13 +590,22 @@ worker.onmessage = (ev: MessageEvent) => {
       if (m.enable) window.addEventListener('beforeunload', holdPage);
       else window.removeEventListener('beforeunload', holdPage);
       break;
-    case 'online': stayAwake(m.on); break;
+    case 'online':
+      online = m.on;
+      stayAwake(online);
+      keepScreen();
+      break;
     case 'crash':
       started = false;
+      keepScreen();
       window.removeEventListener('beforeunload', holdPage); // there is nothing left to lose
       showNotice(m.started ? 'The game stopped with an error.' : `The game could not start: ${m.text}`, 2, [REPORT, RELOAD]);
       break;
-    case 'stopped': showNotice(`The game has stopped: ${m.reason}.`, 0); started = false; break;
+    case 'stopped':
+      showNotice(`The game has stopped: ${m.reason}.`, 0);
+      started = false;
+      keepScreen();
+      break;
   }
 };
 

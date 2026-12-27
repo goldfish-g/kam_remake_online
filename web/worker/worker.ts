@@ -17,6 +17,7 @@ import type { Fault } from './crash.ts';
 import { EchoCheck, FrameStats } from './stats.ts';
 import { Need, NextStep, Slots } from './ahead.ts';
 import { beside } from './download.ts';
+import { RestWatch } from './rest.ts';
 import { MemoryAssetCache, besideFetcher, isSound, lazyFetcher, loadAssets, syncGet, syncRead } from './assets.ts';
 import type { LaterPacks } from './later.ts';
 import type { ManifestPack } from '../tools/pack.ts';
@@ -383,7 +384,10 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       const data = lazy?.blob ?? (node?.kind === 'file' && !lazy ? new Blob([node.data.slice(0, node.size) as BlobPart]) : undefined);
       post('film', { op: 'play', number, volume, stretch: stretch !== 0, data, url: lazy && new URL(`assets/${lazy.sha256}`, SITE).href });
     },
-    sys_view: (view: number, typing: number) => post('view', { view, typing: typing !== 0 }),
+    sys_view: (view: number, typing: number) => {
+      rest.moved(performance.now());
+      post('view', { view, typing: typing !== 0 });
+    },
     sys_vibrate: (ms: number) => post('vibrate', { ms }),
     sys_film_do: (number: number, what: number) => post('film', { op: ['stop', 'pause', 'resume', 'back', 'forward'][what], number }),
     // The game's step within a frame, for the counters
@@ -397,6 +401,7 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       while (ticks > 0 && now < stepFrom + slowest) now = performance.now();
       step = { ms: now - stepFrom, ticks };
       nextStep.end(now);
+      if (ticks > 0) rest.moved(now); // a paused game steps on without a tick
       if (wakeMs > 0) wake(now);
     },
   };
@@ -502,6 +507,7 @@ function frame(now: number, cover = false): void {
   scheduled = false;
   if (!running || !game) return;
   if (!ahead && visible && now < resumeAt) return schedule(); // the canvas has a later picture
+  rest.frame(now);
   try {
     if (stats) countedFrame(stats, now, cover);
     else playFrame(now, cover);
@@ -598,6 +604,7 @@ let spinTo = 0;
 let spinning = false;
 let slowest = 0; // ?bench=slow: how long a step takes at least
 const nextStep = new NextStep();
+const rest = new RestWatch((resting) => post('resting', { on: resting }));
 const slices = new MessageChannel();
 slices.port1.onmessage = () => {
   spinning = false;

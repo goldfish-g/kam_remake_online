@@ -16,6 +16,7 @@
 //   drop     the second loses the connection for six seconds and finds back into the game
 //   signal   the second, on a phone, shows the other a place on the map; only allies see it, so both are in one team
 //   windows  the second opens the windows for chat and allies, types with the page's keyboard
+//   screen   a phone's screen stays on in the room and in the game (a browser without a window never does that)
 //   over     the second, on a phone, leaves the game: what it is shown then, and what the first
 //   again    ... and the first, on a PC, too; they meet in a new room and play again
 //   keyboard a room with a password, and the talk in it, while a phone's keyboard lies over the lower part of the
@@ -64,7 +65,8 @@ if (parts === 'delay') {
   const site = await serve();
   const straight = connect(7007, '127.0.0.1').setNoDelay(true);
   await once(straight, 'connect');
-  const socket = new WebSocket('ws://127.0.0.1:8080/relay/connect?host=127.0.0.1&port=7007');
+  const pass = await (await fetch('http://127.0.0.1:8080/relay/pass')).text();
+  const socket = new WebSocket(`ws://127.0.0.1:8080/play?pass=${pass}&host=127.0.0.1&port=7007`, { headers: { origin: 'http://127.0.0.1:8080' } });
   await once(socket, 'message'); // "connected"
   const message = new Uint8Array(60).fill(7);
   const ways = { straight: () => { straight.write(message); return once(straight, 'data'); }, relayed: () => { socket.send(message); return once(socket, 'message'); } };
@@ -156,7 +158,7 @@ async function driven(kind, url, heard) {
   // display() hands the game's worker over itself, and Chromium lets no file from nowhere speak to an address of
   // the machine or the house. The game's own files may
   const local = engine === 'chromium' ? ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] : [];
-  const browser = await engines[engine].launch({ ...LAUNCH[engine], args: [...LAUNCH[engine].args ?? [], ...local] });
+  const browser = await engines[engine].launch({ ...LAUNCH[engine], ...(phone && parts.includes('screen') && { headless: false }), args: [...LAUNCH[engine].args ?? [], ...local] });
   const page = await browser.newPage({ ...login, ...(phone ? { viewport: { width: phone[0], height: phone[1] }, isMobile: true, hasTouch: true, deviceScaleFactor: parts.includes('pictures') ? 2 : 1 } : { viewport: { width: 1024, height: 768 } }) });
   page.on('console', (m) => heard(m.text()));
   page.on('pageerror', (e) => heard(`PAGE ERROR ${e.message}`));
@@ -387,6 +389,9 @@ if (parts.includes('keyboard')) {
 }
 // The first chooses a map; both press the button below
 await a.click(850, 150, 1500); // the list of maps
+// A phone's screen stays on with others in the room already (screen.mjs has the rest)
+const keptOn = async (where) => { for (const p of [a, b]) if (p.phone && parts.includes('screen')) check(`${p.name}: the phone's screen stays on ${where}`, await p.evaluate(() => (globalThis.kmrScreen ? kmrScreen.on : false)), await p.evaluate(() => globalThis.kmrScreen?.counts)); };
+await keptOn('in the room');
 await a.click(700, parts.includes('map') ? 193 : 210, 2000);
 await a.shot('4-map');
 if (parts.includes('map')) {
@@ -454,6 +459,7 @@ const watch = async (p) => {
 const watches = [watch(a), watch(b)];
 await until(async () => (await a.tell()).tick > 0 && (await b.tell()).tick > 0, 30000, 500); // the first save comes before
 let at = await together('at the start');
+await keptOn('in the game');
 // The second was not there yet for the first line. Either has less than this if one of the two sentences is missing
 if (parts.includes('keyboard')) for (const [p, least] of [[a, 140], [b, 100]]) {
   const { said } = await p.tell();
