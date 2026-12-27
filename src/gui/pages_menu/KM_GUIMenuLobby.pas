@@ -136,6 +136,9 @@ type
 
     procedure ResetDropColorRandom(aI: Integer);
     procedure UpdateDropColor_BlockColSel(I: Integer);
+    {$IFDEF KMR_BROWSER}
+    procedure LayoutForFingers;
+    {$ENDIF}
   protected
     Panel_Lobby: TKMPanel;
       Panel_Settings: TKMPanel;
@@ -225,7 +228,8 @@ uses
   KM_Networking, KM_NetRoom,
   KM_MapTypes, KM_MapUtilsExt,
   KM_GameAppSettings,
-  KM_ServerSettings;
+  KM_ServerSettings
+  {$IFDEF KMR_BROWSER}, KM_WebControls{$ENDIF};
 
 const
   PANEL_SETUP_OPTIONS_TOP = 574;
@@ -264,7 +268,47 @@ begin
   CreateChatMenu(aParent);
   CreatePlayerMenus(aParent);
   CreateSettingsPopUp(aParent);
+  {$IFDEF KMR_BROWSER}
+  LayoutForFingers;
+  {$ENDIF}
 end;
+
+
+{$IFDEF KMR_BROWSER}
+// A phone's keyboard comes over the lower half of the screen. So the chat is above, as it is in the game, and the
+// players are below it; the window for the room's password is higher up
+procedure TKMMenuLobby.LayoutForFingers;
+const
+  CHAT_H = 200;
+  LINE_H = 28;
+  DROP_DOWN_MAX = 5; // from the next row on the longest list would end below the page
+var
+  I: Integer;
+begin
+  if not gFingerScreen then Exit;
+
+  Memo_Posts.Anchors := [anLeft, anTop];
+  Memo_Posts.Top := 61;
+  Memo_Posts.Height := CHAT_H;
+  Button_Post.Anchors := [anLeft, anTop];
+  Button_Post.Top := Memo_Posts.Bottom + 2;
+  Button_Post.Height := LINE_H;
+  Edit_Post.Anchors := [anLeft, anTop];
+  Edit_Post.Top := Button_Post.Top;
+  Edit_Post.Height := LINE_H;
+  Panel_Players.Top := Edit_Post.Top + LINE_H + 5;
+
+  for I := DROP_DOWN_MAX + 1 to MAX_LOBBY_SLOTS do
+  begin
+    DropBox_PlayerSlot[I].DropUp := True;
+    DropBox_Loc[I].DropUp := True;
+    DropBox_Team[I].DropUp := True;
+    DropBox_Colors[I].DropUp := True;
+  end;
+
+  Panel_Settings.Top := 100;
+end;
+{$ENDIF}
 
 
 destructor TKMMenuLobby.Destroy;
@@ -391,6 +435,9 @@ begin
     Bevel_SpecsDivide.Hide;
   end;
   Bevel_Players.Height := Panel_Players.Height;
+  {$IFDEF KMR_BROWSER}
+  if gFingerScreen then Exit; // the chat is above the players
+  {$ENDIF}
   Memo_Posts.Top := Panel_Players.Top + Panel_Players.Height + 5;
   Memo_Posts.Height := Edit_Post.Top - Memo_Posts.Top - 2;
 end;
@@ -841,7 +888,7 @@ begin
 
   C := TKMControl(Sender);
   // Position the menu next to the icon, but do not overlap players name
-  PopUpMenu_Chat.ShowAt(C.AbsLeft, C.AbsTop - PopUpMenu_Chat.Height);
+  PopUpMenu_Chat.ShowAt(C.AbsLeft, Max(C.AbsTop - PopUpMenu_Chat.Height, 0));
 end;
 
 

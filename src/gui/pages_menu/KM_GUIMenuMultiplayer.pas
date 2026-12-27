@@ -125,7 +125,8 @@ uses
   KM_RenderUI,
   KM_GUIMenuLobby,
   KM_MapTypes,
-  KM_CommonUtils, KM_Console;
+  KM_CommonUtils, KM_Console
+  {$IFDEF KMR_BROWSER}, KM_WebControls{$ENDIF};
 
 
 const
@@ -187,6 +188,9 @@ constructor TKMMenuMultiplayer.Create(aParent: TKMPanel; aOnPageChange: TKMMenuC
   begin
     Panel_MPPassword := TKMPanel.Create(aParent, 362, 250, 320, 300);
     Panel_MPPassword.AnchorsCenter;
+    {$IFDEF KMR_BROWSER}
+    if gFingerScreen then Panel_MPPassword.Top := 100; // clear of a phone's keyboard
+    {$ENDIF}
       TKMBevel.Create(Panel_MPPassword, -2000,  -2000, 5000, 5000);
       TKMImage.Create(Panel_MPPassword, -20, -75, 340, 310, 15, rxGuiMain);
       TKMBevel.Create(Panel_MPPassword,   0,  0, 320, 300);

@@ -14,6 +14,8 @@
 //   signal   the second, on a phone, shows the other a place on the map; only allies see it, so both are in one team
 //   windows  the second opens the windows for chat and allies, types with the page's keyboard
 //   over     the second, on a phone, leaves the game: what it is shown then, and what the first
+//   keyboard a room with a password, and the talk in it, while a phone's keyboard lies over the lower part of the
+//            screen: a stand-in of about its size, as browsers here have none
 //   pictures the way into a game as both see it, sharper on a phone; either may be on one. Without "signal" and the
 //            like it ends before the game
 //   map      they play a map of the first one's own, which the second gets from them
@@ -108,6 +110,37 @@ const SILENT = () => {
 
 /** Screens of a phone that folds, as in fingers.mjs. */
 const PHONES = { open: [832, 604], closed: [411, 754], turned: [860, 380] };
+/** How high a phone's keyboard stands, rather too high than too low, and one that lies over the page as it does. */
+const KEYS = { open: 340, closed: 340, turned: 230 };
+const KEYBOARD = (high) => addEventListener('DOMContentLoaded', () => {
+  const k = document.createElement('div');
+  k.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${high}px;z-index:99;display:none;background:#23262b;padding:${high / 5}px 1% 0;box-sizing:border-box`;
+  for (let i = 0; i < 30; i++) {
+    const key = document.createElement('div');
+    key.style.cssText = `float:left;width:9%;height:${high / 5}px;margin:0 .5% ${high / 40}px;background:#4a4f57;border-radius:6px`;
+    k.append(key);
+  }
+  document.body.append(k);
+  for (const what of ['pointerdown', 'mousedown', 'touchstart']) k.addEventListener(what, (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('focusin', (e) => { if (e.target.id === 'typed') k.style.display = 'block'; });
+  document.addEventListener('focusout', (e) => { if (e.target.id === 'typed') k.style.display = 'none'; });
+});
+
+/**
+ * Two browsers that draw a phone's screen each by software are late to tell the page that a finger was lifted: up to
+ * half a second for a tap of 100 ms, which the page then takes for a long press. No part here needs a long press, so
+ * one takes two seconds; and the diary has the late ones.
+ */
+const LATE = () => {
+  const later = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms, ...more) => later(f, ms === 500 ? 2000 : ms, ...more); // LONG_PRESS_MS in touch.ts
+  let down;
+  addEventListener('pointerdown', (e) => { down = { at: e.timeStamp, heard: performance.now() }; }, true);
+  addEventListener('pointerup', (e) => {
+    const heard = performance.now() - down.heard;
+    if (heard > 250) console.log(`[test] a finger was down for ${Math.round(e.timeStamp - down.at)} ms by the browser's clock, for ${Math.round(heard)} ms by what the page heard`);
+  }, true);
+};
 
 /** A browser driven by Playwright, which keeps its pages awake. */
 async function driven(kind, url, heard) {
@@ -120,6 +153,8 @@ async function driven(kind, url, heard) {
   page.on('console', (m) => heard(m.text()));
   page.on('pageerror', (e) => heard(`PAGE ERROR ${e.message}`));
   await page.addInitScript(HOLD);
+  if (phone) await page.addInitScript(LATE);
+  if (phone && parts.includes('keyboard')) await page.addInitScript(KEYBOARD, KEYS[kind]);
   // Drawing is the processor's work here, and two games are drawn: a few pictures a second will do
   if (!phone) await display(page, 10);
   await page.goto(url);
@@ -131,10 +166,18 @@ async function driven(kind, url, heard) {
     const [w, h] = phone, s = Math.max(1024 / w, 768 / h);
     const at = size ? [x * w / size, y * w / size] : [(x + (w * s - 1024) / 2) / s, (y + (h * s - 768) / 2) / s];
     touch.down = what !== 'up';
-    await cdp.send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[what], touchPoints: what === 'up' ? [] : [{ x: at[0], y: at[1] }] });
+    if (what === 'down') touch.at = Date.now();
+    if (what === 'up' && Date.now() - touch.at > 250) heard(`[test] a finger was held down for ${Date.now() - touch.at} ms`);
+    const taken = cdp.send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[what], touchPoints: what === 'up' ? [] : [{ x: at[0], y: at[1] }] });
+    if (what === 'down') taken.catch(() => {}); // a finger does not wait for the browser
+    else await taken;
   };
   return {
     phone,
+    /** Whether a line of the menus, down to y, is above the keyboard; and where it and the keyboard are. */
+    clear: (y) => { const [w, h] = phone, s = Math.max(1024 / w, 768 / h), at = Math.round((y + (h * s - 768) / 2) / s); return [at < h - KEYS[kind], at, h - KEYS[kind]]; },
+    /** The page's own button for the keyboard: up, or down again. */
+    keyboard: () => page.evaluate(() => { document.getElementById('keyboard').click(); return document.activeElement?.id === 'typed'; }),
     /** The game's own width on the phone's screen, from now on; without it the menus again. */
     sized: (t) => { size = t && t.size[0] + (t.small && phone[0] > phone[1] ? 48 : 0); },
     evaluate: (f, a) => page.evaluate(f, a),
@@ -268,30 +311,72 @@ for (const p of [a, b]) {
   await p.type(p.name);
   await p.shot('1-servers');
 }
+/** Types into a line of the menus as each does it: a phone with its keyboard up, which must not cover the line. */
+async function into(p, [x, y], bottom, text, picture) {
+  if (p.phone && parts.includes('keyboard')) {
+    check(`${p.name}: the keyboard is up, and "${text}" goes in above it`, await p.keyboard() && p.clear(bottom)[0], p.clear(bottom));
+    await sleep(300);
+  }
+  await p.click(x, y);
+  await p.type(text);
+  if (picture) await p.shot(picture);
+}
+const away = async (p) => { if (p.phone && parts.includes('keyboard')) check(`${p.name}: and down again`, !await p.keyboard()); };
+const line = (p) => p.phone ? [300, 277] : [300, 707];
+const row = (p, i) => (p.phone ? 366 : 131) + (i - 1) * 23 + 10;
 // The first opens the room, the second finds them in it
 await a.click(300, 275);
 if (parts.includes('pictures')) await a.shot('2-chosen');
 await a.click(835, 735, 3000);
+if (parts.includes('keyboard')) {
+  await a.click(375, 738);                                   // "Room settings"
+  const top = a.phone ? 100 : 250;
+  await into(a, [562, top + 130], top + 140, 'river', '2-password');
+  await away(a);
+  await a.click(470, top + 315, 1500);
+}
 await b.click(470, 735, 3000); // the list anew
 await b.click(300, 275);
 await b.shot('2-chosen');
 await b.click(835, 735, 3000);
+if (parts.includes('keyboard')) {
+  const top = b.phone ? 100 : 250;
+  await into(b, [440, top + 80], top + 90, 'river', '2-asked');
+  await away(b);
+  await b.click(522, top + 125, 3000);
+}
 if (!check('both are connected', /^ok 2/.test(await health()), await health())) {
   for (const p of [a, b]) await p.shot('3-not-together');
   await finish();
 }
-await a.click(300, 707);
-await a.type('Hello Bert');
+await into(a, line(a), 291, 'Hello Bert');
 await a.key('Enter');
 await sleep(1500);
 if (parts.includes('pictures')) {
-  await b.click(300, 707);
+  await b.click(...line(b));
   await b.type('Hello Anna');
   await b.key('Enter');
   await sleep(1500);
   await a.shot('3-chat');
 }
 await b.shot('3-chat');
+const LONG = 'Shall we meet at the river, or behind the hills?';
+if (parts.includes('keyboard')) {
+  await into(b, line(b), 291, LONG);
+  await b.key('Enter');
+  await sleep(1500);
+  await b.shot('3-chat-keyboard');
+  await away(b);
+  await a.shot('3-chat-keyboard');
+  await away(a);
+  if (a.phone) {
+    // The last place's list opens upwards. It can be opened once those before it are closed: "Closed", "All"
+    await a.click(120, row(a, 3)); await a.shot('3-list-first');
+    await a.click(205, row(a, 3) + 40);
+    await a.click(120, row(a, 12)); await a.shot('3-list-last');
+    await a.click(120, row(a, 12));
+  }
+}
 // The first chooses a map; both press the button below
 await a.click(850, 150, 1500); // the list of maps
 await a.click(700, parts.includes('map') ? 193 : 210, 2000);
@@ -302,9 +387,9 @@ if (parts.includes('map')) {
   check('the second gets the map', await until(() => b.log.some((l) => /kept .*MapsDL|MapsDL.*Field of Ours/.test(l)), 30000, 250));
   await b.shot('4-map-here');
 }
-if (parts.includes('signal')) for (const [p, y] of [[a, 139], [b, 162]]) {
-  await p.click(455, y, 1200); // the list of teams
-  await p.click(430, y + 40, 1200);
+if (parts.includes('signal')) for (const [p, i] of [[a, 1], [b, 2]]) {
+  await p.click(455, row(p, i), 1200); // the list of teams
+  await p.click(430, row(p, i) + 40, 1200);
   await p.shot('4-team');
 }
 await b.click(610, 738, 1500);
@@ -359,10 +444,16 @@ const watch = async (p) => {
   }
 };
 const watches = [watch(a), watch(b)];
+await until(async () => (await a.tell()).tick > 0 && (await b.tell()).tick > 0, 30000, 500); // the first save comes before
 let at = await together('at the start');
+// The second was not there yet for the first line. Either has less than this if one of the two sentences is missing
+if (parts.includes('keyboard')) for (const [p, least] of [[a, 140], [b, 100]]) {
+  const { said } = await p.tell();
+  check(`${p.name} has read what was said in the room`, said >= least, said);
+}
 if (parts.includes('play')) {
   await Promise.all([orders(a), orders(b)]);
-  at = await together('after the orders', at, 50);
+  at = await together('after the orders', at, 30);
   const steps = Math.max(1, Math.round(+seconds / 30));
   for (let i = 0; i < steps; i++) {
     await sleep(30000);
