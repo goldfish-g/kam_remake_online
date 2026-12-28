@@ -177,8 +177,11 @@ var
 
     procedure Put(aLabel: TKMLabel; aTop: Integer);
     begin
-      aLabel.WordWrap := aNarrow;
+      // Never broken while it has no width
+      if not aNarrow then
+        aLabel.WordWrap := False;
       aLabel.Width := IfThen(aNarrow, Panel_Main.Width - 16, 0);
+      aLabel.WordWrap := aNarrow;
       aLabel.Left := (Panel_NetWaitMsg.Width - aLabel.Width) div 2;
       aLabel.Top := aTop;
     end;
