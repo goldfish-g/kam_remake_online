@@ -21,7 +21,7 @@ type
     fReceiverIndex: TKMNetHandleIndex;
     fChunksInFlight: Byte;
     fSendStream: TKMemoryStream;
-    procedure AddFileToStream(const aFileName, aPostFix, aExt: UnicodeString);
+    procedure AddFileToStream(const aFileName, aPostFix, aExt: UnicodeString; const aName: UnicodeString = '');
   public
     constructor Create(aType: TKMTransferType; const aBundleName: UnicodeString; aMapKind: TKMMapKind; aReceiverIndex: TKMNetHandleIndex);
     destructor Destroy; override;
@@ -147,7 +147,9 @@ begin
                       for J := 0 to scriptFiles.IncludedCount - 1 do
                       begin
                         if FileExists(scriptFiles[J].FullFilePath) then
-                          AddFileToStream(scriptFiles[J].FullFilePath, '', EXT_FILE_SCRIPT);
+                          // With the folder it lies in: 'Scripts/tools', as Delphi's ExtractFileName leaves it
+                          AddFileToStream(scriptFiles[J].FullFilePath, '', EXT_FILE_SCRIPT,
+                            TruncateExt(Copy(scriptFiles[J].FullFilePath, Length(scriptFiles.MainFilePath) + 1, MaxInt)));
                       end;
                     finally
                       scriptPreProcessor.Free;
@@ -221,7 +223,7 @@ begin
 end;
 
 
-procedure TKMFileSender.AddFileToStream(const aFileName, aPostFix, aExt: UnicodeString);
+procedure TKMFileSender.AddFileToStream(const aFileName, aPostFix, aExt: UnicodeString; const aName: UnicodeString = '');
 var
   fileStream: TKMemoryStream;
 begin
@@ -229,7 +231,10 @@ begin
   fileStream.LoadFromFile(aFileName);
 
   fSendStream.PlaceMarker('FileStart');
-  fSendStream.WriteW(TruncateExt(ExtractFileName(aFileName)));
+  if aName <> '' then
+    fSendStream.WriteW(aName)
+  else
+    fSendStream.WriteW(TruncateExt(ExtractFileName(aFileName)));
   fSendStream.WriteW(aPostFix);
   fSendStream.WriteW(aExt);
   fSendStream.Write(Cardinal(fileStream.Size));
@@ -401,7 +406,14 @@ begin
 
     // Scripts can have arbitrary names
     if (ext = EXT_FILE_SCRIPT) and (transferedFileName <> readName) then
-      fileName := GetFullDestFileName(fType, fBundleName, postfix, ext, transferedFileName)
+    begin
+      // They may lie in a folder of the map ('Scripts/tools'), but nowhere else
+      if (Pos('../', transferedFileName) > 0) or (LastDelimiter('\:', transferedFileName) > 0)
+        or (Copy(transferedFileName, 1, 1) = '/') then
+        raise Exception.Create('Unexpected file name received');
+      fileName := GetFullDestFileName(fType, fBundleName, postfix, ext, transferedFileName);
+      ForceDirectories(ExtractFilePath(fileName));
+    end
     else
       fileName := GetFullDestFileName(fType, fBundleName, postfix, ext);
 
