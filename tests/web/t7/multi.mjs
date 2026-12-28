@@ -227,10 +227,11 @@ if (parts.includes('keyboard')) {
   await away(a);
   await a.click(470, top + 315, 1500);
 }
-await b.click(470, 735, 3000); // the list anew
+await b.click(470, 735, mbit ? 10000 : 3000); // the list anew, which takes its time on a line that is busy
 await b.click(300, 275);
 await b.shot('2-chosen');
 await b.click(835, 735, 3000);
+if (mbit) await until(async () => /^ok 2/.test(await health()), 20000, 500);
 if (parts.includes('keyboard')) {
   const top = b.phone ? 100 : 250;
   await into(b, [440, top + 80], top + 90, 'river', '2-asked');
@@ -270,7 +271,8 @@ if (parts.includes('keyboard')) {
     await a.click(120, row(a, 12));
   }
 }
-// The first chooses a map; both press the button below
+// The first chooses a map; both press the button below. Somebody new has to wait until the first of them are here
+if (slowHost) check('maps come while the first is in the room', await until(() => a.log.some((l) => /^\[files\] kept .*MapsMP\/.*\.mi/.test(l)), 120000, 250));
 await a.click(850, 150, 1500); // the list of maps
 // A phone's screen stays on with others in the room already (screen.mjs has the rest)
 const keptOn = async (where) => { for (const p of [a, b]) if (p.phone && parts.includes('screen')) check(`${p.name}: the phone's screen stays on ${where}`, await p.evaluate(() => (globalThis.kmrScreen ? kmrScreen.on : false)), await p.evaluate(() => globalThis.kmrScreen?.counts)); };
