@@ -7,7 +7,7 @@ program HeadlessSim;
 
   Usage:
     HeadlessSim --data <game folder> (--map <mission .dat> | --save <save name> | --replay <.sav path> | --sav <.sav path>)
-                [--loc N] [--ai none|classic|advanced] [--difficulty <level>] [--seed N] [--ticks N] [--log-every N]
+                [--loc N] [--ai none|classic|advanced] [--difficulty <level>] [--campaign] [--seed N] [--ticks N] [--log-every N]
                 [--out <file>] [--log <file>] [--dump <prefix> [--dump-tick N]] [--save-at N] [--scan]
 
   --data       folder holding data/, Maps/ and so on (the game's ExeDir); default: current folder
@@ -19,6 +19,8 @@ program HeadlessSim;
   --difficulty for --map: easy3, easy2, easy1, normal, hard1, hard2 or hard3. Default: what the
                single-map menu picks, Normal if the map offers it, else the first level it offers;
                none for a map without levels. Scripts may rely on a level being set
+  --campaign   for --map: start it as the mission of the campaign it belongs to, one in <data>/Campaigns, as
+               the campaign's page does. Without it the scripts all missions of the campaign share are not found
   --save       load this single-player save, by name, from <data>/Saves
   --replay     play back the replay that belongs to this .sav file
   --sav        load this save, of any kind (a multiplayer save too), and play on from it as a replay
@@ -58,7 +60,7 @@ uses
   SysUtils, Classes, TypInfo, Math, Generics.Collections,
   {$IFDEF CPUWASM32}WasiAPI,{$ELSE}Linux, UnixType,{$ENDIF}
   KM_Defaults, KM_CommonUtils, KM_CommonClasses, KM_Log,
-  KM_GameApp, KM_GameAppSettings, KM_GameSettings, KM_GameTypes, KM_MapTypes,
+  KM_GameApp, KM_GameAppSettings, KM_GameSettings, KM_GameTypes, KM_MapTypes, KM_Campaigns,
   KM_Game, KM_WebThreads, KM_Maps, KM_Saves,
   KM_GameParams, KM_HandsCollection, KM_MinimapGame,
   KM_Resource, KM_ResSprites, KM_ResTypes, KM_ResTilesetTypes, KM_CommonTypes;
@@ -82,6 +84,7 @@ var
   gArgTicks: Integer = 600;
   gArgLogEvery: Integer = 100;
   gArgScan: Boolean = False;
+  gArgCampaign: Boolean = False;
   gArgSaveAt: Integer = -1;
   gArgDifficulty: string = '';
   gArgTiming: string = '';
@@ -159,6 +162,7 @@ begin
     else if ParamStr(I) = '--sav' then       gArgSavPath := Next
     else if ParamStr(I) = '--trap-errors' then gArgTrapErrors := True
     else if ParamStr(I) = '--loc' then       gArgLoc := StrToInt(Next)
+    else if ParamStr(I) = '--campaign' then  gArgCampaign := True
     else if ParamStr(I) = '--ai' then
     begin
       aiName := Next;
@@ -188,8 +192,8 @@ begin
     Fail('--log-every must be at least 1');
   if gArgSeed < 1 then
     Fail('--seed must be at least 1');
-  if (gArgMap = '') and ((gArgLoc <> -1) or (gArgAI <> aitNone) or (gArgDifficulty <> '')) then
-    Fail('--loc, --ai and --difficulty only apply to --map');
+  if (gArgMap = '') and ((gArgLoc <> -1) or (gArgAI <> aitNone) or (gArgDifficulty <> '') or gArgCampaign) then
+    Fail('--loc, --ai, --difficulty and --campaign only apply to --map');
   // The original game's data files are not in the repository; they come with a KaM Remake install
   if not FileExists(gArgData + 'data' + PathDelim + 'defines' + PathDelim + 'unit.dat') then
     Fail('no game data in ' + gArgData + ' (data' + PathDelim + 'defines' + PathDelim + 'unit.dat is missing). ' +
@@ -495,6 +499,26 @@ begin
 end;
 
 
+// The mission of --map as its campaign's page starts it
+procedure NewCampaignMission;
+var
+  I, K: Integer;
+  campaign: TKMCampaign;
+begin
+  for I := 0 to gGameApp.Campaigns.Count - 1 do
+  begin
+    campaign := gGameApp.Campaigns[I];
+    for K := 0 to campaign.Spec.MissionsCount - 1 do
+      if SameFileName(ExpandFileName(campaign.GetMissionFile(K)), ExpandFileName(gArgMap)) then
+      begin
+        gGameApp.NewGameCampaignMap(campaign.Spec.IdStr, K, MapDifficulty);
+        Exit;
+      end;
+  end;
+  Fail('--campaign: no campaign in the game folder has this mission');
+end;
+
+
 procedure Run;
 var
   I: Integer;
@@ -503,7 +527,9 @@ var
   firstTick: Cardinal;
 begin
   t := NowUsec;
-  if gArgMap <> '' then
+  if gArgCampaign then
+    NewCampaignMission
+  else if gArgMap <> '' then
     gGameApp.NewGameSingleMap(ExpandFileName(gArgMap), 'HeadlessSim', gArgLoc, NO_OVERWRITE_COLOR, MapDifficulty, gArgAI)
   else if gArgSave <> '' then
     gGameApp.NewGameSingleSave(gArgSave)

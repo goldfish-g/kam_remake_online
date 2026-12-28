@@ -6,14 +6,15 @@
 #
 # A mission is a .dat file with a .script of the same name beside it; the other .script files are
 # includes. Each one plays TICKS ticks (default 6000) with a check line every EVERY (default 500);
-# multiplayer maps (MapsMP) play with Advanced AI on every free location, as a skirmish. JOBS
-# (default 4) missions run at once. The optional filter is an extended regular expression the
+# multiplayer maps (MapsMP) play with Advanced AI on every free location, as a skirmish; missions of
+# a campaign start from it, with the scripts and data its missions share. JOBS (default 4) missions
+# run at once. The optional filter is an extended regular expression the
 # mission's path must match. The container gives way to others when the processors are short
 # (CPU_SHARES, default 256; Docker's own default is 1024).
 #
 # Per mission, in <out dir>/runs/<mission path>/: check logs, game logs and standard error of both
 # targets. <out dir>/corpus.tsv has one line per mission:
-#   path, native result, WebAssembly result, check logs, script compile errors (native/wasm),
+#   path, native result, WebAssembly result, check logs, scripts that did not compile (native/wasm),
 #   script exceptions (native/wasm), script warnings (native/wasm, and whether their texts match)
 # A result is "ok", "exit N" or "timeout". The script lines are read from the game logs.
 #
@@ -28,27 +29,32 @@ if [ "${1:-}" = --one ]; then
   m=$2
   out="/out/runs/$m"
   mkdir -p "$out"
-  opts=""
+  opts="" at=$m
   case "$m" in MapsMP/*) opts="--ai advanced";; esac
-  dir=$(dirname "$m")
-  # A campaign mission may include files from its campaign's folder
-  case "$m" in Campaign*/*/*/*) dir=$(dirname "$dir");; esac
+  dir=$(dirname "$m") to=$(dirname "$m")
+  # A campaign lies whole in the game's folder for campaigns, wherever the repository keeps it
+  case "$m" in
+    Campaign*/*/*/*/*) dir=$(dirname "$dir"); to=$dir;; # one that lies in another mission's folder, and in no campaign
+    Campaign*/*/*/*) opts=--campaign dir=$(dirname "$dir"); to=Campaigns/${dir#*/} at=Campaigns/${m#*/};;
+  esac
   # Natively, each mission gets a game folder of its own (the data linked, its folder copied) and
-  # a home of its own: the game writes its base save, settings and map caches there
-  R=$(mktemp -d /tmp/run.XXXXXX)
+  # a home of its own: the game writes its base save, settings and map caches there. The folder's name is
+  # the mission's own, the same in every run: a save holds the paths of the script files
+  R=/tmp/run.$(printf '%s' "$m" | cksum | cut -d' ' -f1)
+  mkdir "$R"
   ln -s /g/data "$R/data"
-  mkdir -p "$R/$(dirname "$dir")" "$R/home"
-  cp -r "/g/$dir" "$R/$dir"
+  mkdir -p "$R/$(dirname "$to")" "$R/home"
+  cp -r "/g/$dir" "$R/$to"
   # $opts is split into words on purpose
   rn=0
-  HOME="$R/home" timeout "$LIMIT" ./HeadlessSim --data "$R/" --map "$R/$m" $opts --ticks "$TICKS" --log-every "$EVERY" \
+  HOME="$R/home" timeout "$LIMIT" ./HeadlessSim --data "$R/" --map "$R/$at" $opts --ticks "$TICKS" --log-every "$EVERY" \
     --out "$out/native.check" --log "$out/native.log" > /dev/null 2> "$out/native.err" || rn=$?
   rm -rf "$R"
   # WebAssembly sees only the data and the mission's folder, at the same paths as the native run
   rw=0
-  timeout "$LIMIT" node web/wasi/node-run.ts --mount "/g/data=$R/data" --mount "/g/$dir=$R/$dir" \
+  timeout "$LIMIT" node web/wasi/node-run.ts --mount "/g/data=$R/data" --mount "/g/$dir=$R/$to" \
     --save "$R/wasm.check=$out/wasm.check" --save "$R/wasm.log=$out/wasm.log" HeadlessSim.wasm -- \
-    --data "$R/" --map "$R/$m" $opts --ticks "$TICKS" --log-every "$EVERY" \
+    --data "$R/" --map "$R/$at" $opts --ticks "$TICKS" --log-every "$EVERY" \
     --out "$R/wasm.check" --log "$R/wasm.log" > /dev/null 2> "$out/wasm.err" || rw=$?
   result() { case $1 in 0) echo ok;; 124) echo timeout;; *) echo "exit $1";; esac; }
   if [ -s "$out/native.check" ] && cmp -s "$out/native.check" "$out/wasm.check"; then
@@ -64,10 +70,11 @@ if [ "${1:-}" = --one ]; then
     grep 'Script: ' "$out/$t.log" 2>/dev/null | sed 's/^[^S]*Script: /Script: /' > "$out/$t.script" || true
   done
   count() { grep -c -E "$1" "$2" 2>/dev/null || true; }
-  ce="$(count 'Script compile errors' "$out/native.script")/$(count 'Script compile errors' "$out/wasm.script")"
+  bad='Script (compile|preprocessing) errors'
+  ce="$(count "$bad" "$out/native.script")/$(count "$bad" "$out/wasm.script")"
   ex="$(count 'Exception in script' "$out/native.script")/$(count 'Exception in script' "$out/wasm.script")"
-  wn=$(grep -v -c -E 'Script compile errors|Exception in script' "$out/native.script" 2>/dev/null || true)
-  ww=$(grep -v -c -E 'Script compile errors|Exception in script' "$out/wasm.script" 2>/dev/null || true)
+  wn=$(grep -v -c -E "$bad|Exception in script" "$out/native.script" 2>/dev/null || true)
+  ww=$(grep -v -c -E "$bad|Exception in script" "$out/wasm.script" 2>/dev/null || true)
   same=$(cmp -s "$out/native.script" "$out/wasm.script" && echo same || echo different)
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s/%s %s\n' "$m" "$(result $rn)" "$(result $rw)" "$logs" "$ce" "$ex" "$wn" "$ww" "$same" \
     > "$out/summary.tsv"
@@ -122,5 +129,5 @@ awk -F'\t' 'NR > 1 { n++; if ($2 == "ok") on++; if ($3 == "ok") ow++; if ($4 == 
                      split($5, c, "/"); if (c[1] > 0 || c[2] > 0) ce++
                      split($6, e, "/"); if (e[1] > 0 || e[2] > 0) ex++
                      if ($7 ~ /different/) wd++ }
-            END { printf "%d missions: native ran %d, WebAssembly ran %d; check logs identical %d; with compile errors %d, with script exceptions %d, script warnings differing %d\n", n, on, ow, same, ce, ex, wd }' \
+            END { printf "%d missions: native ran %d, WebAssembly ran %d; check logs identical %d; scripts that did not compile %d, with script exceptions %d, script warnings differing %d\n", n, on, ow, same, ce, ex, wd }' \
   "$OUT/corpus.tsv"
