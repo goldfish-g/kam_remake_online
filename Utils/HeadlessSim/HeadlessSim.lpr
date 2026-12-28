@@ -509,7 +509,7 @@ begin
   begin
     campaign := gGameApp.Campaigns[I];
     for K := 0 to campaign.Spec.MissionsCount - 1 do
-      if SameFileName(ExpandFileName(campaign.GetMissionFile(K)), ExpandFileName(gArgMap)) then
+      if SameText(ExpandFileName(campaign.GetMissionFile(K)), ExpandFileName(gArgMap)) then // as on Windows
       begin
         gGameApp.NewGameCampaignMap(campaign.Spec.IdStr, K, MapDifficulty);
         Exit;
