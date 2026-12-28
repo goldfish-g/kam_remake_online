@@ -344,14 +344,14 @@ function finger(phase: number, e: { pointerId: number; offsetX: number; offsetY:
 }
 // A finger is held, or a tap stays the only one, when nothing else is heard of it for a while. The game can not tell by
 // its own clock: a slow picture keeps it from hearing. So the page tells it until when all is told that the fingers did.
-// That is two of the page's own pictures ago: after it has stood still itself, the browser hands on in turns what waited
+// That is three of the page's own pictures ago: after it has stood still itself, the browser hands on in turns what waited
 const TOLD_AFTER_MS = 1000; // the game waits for a second tap (KM_InterfaceGamePlay.fingers.web.inc)
 let drawnAt: number[] = [], tellUntil = 0;
 function tellTime(): void {
   const now = performance.now();
   if (fingers.size > 0) tellUntil = now + TOLD_AFTER_MS;
   drawnAt.push(now);
-  if (drawnAt.length > 2) {
+  if (drawnAt.length > 3) {
     const told = drawnAt.shift()!;
     enqueue({ kind: 'finger', phase: FINGER_NOW, id: -1, x: 0, y: 0, at: performance.timeOrigin + told });
     if (told > tellUntil) { drawnAt = []; return; }

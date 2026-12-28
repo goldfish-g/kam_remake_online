@@ -302,15 +302,15 @@ for (const name of names.split(',')) {
     const wasHeld = ([[, at, , x, y], ...all]) => !all.some(([, t, , x1, y1, , , each]) => [[t, x1, y1], ...each].some(([t, x1, y1]) => t - at < 340 && Math.hypot(x1 - x, y1 - y) > 12));
     let left = 20;
     if (parts.includes('stall') && game) {
-      // The game, and then the page, stand still for more than half a second just after a finger has come down, the
-      // last times longer. The finger does not wait for them
+      // The game, and then the page, stand still for more than half a second just after a finger has come down, now and
+      // then longer. The finger does not wait for them
       const busy = (ms) => { const until = performance.now() + ms; while (performance.now() < until); };
       for (const [who, where] of [['the game', game], ['the page', page]]) {
         const pulled = [], tapped = [];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 8; i++) {
           was = await tell();
           await press(1, ...goal); await sleep(30);
-          const still = where.evaluate(busy, i < 4 ? 600 : 1600);
+          const still = where.evaluate(busy, i % 4 < 2 ? 600 : 1600);
           let all = [];
           for (let k = 1; k <= 8; k++) { all.push(move([1, goal[0] + (i % 2 ? -8 : 8) * k, goal[1] + (i % 2 ? -3 : 3) * k])); await sleep(25); }
           await sleep(50); all.push(lift(1)); await Promise.all([still, ...all]); await sleep(900); t = await tell();
@@ -319,11 +319,13 @@ for (const name of names.split(',')) {
         }
         // Where nothing is that could be chosen: that place has moved with the map
         const there = [goal[0] - 60, goal[1] - 20];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 8; i++) {
           was = await tell();
           await hit(there, 20);
-          const still = where.evaluate(busy, i < 4 ? 600 : 1600);
+          const still = where.evaluate(busy, i % 4 < 2 ? 600 : 1600);
           await sleep(40); const all = [press(1, ...there)]; await sleep(40); all.push(lift(1)); await Promise.all([still, ...all]); await sleep(900); t = await tell();
+          // Somebody has walked by and was chosen instead
+          if (t.uid !== was.uid && left-- > 0) { await tap([at[0] + 6 - 60, at[1] - 8 - 20]); i--; continue; }
           if (!t.order || !sent(was, t)) tapped.push([i, was.order, t.order, t.selected, times(await page.evaluate(() => heardOf))]);
         }
         check(!pulled.length, `a finger that moves while ${who} stands still moves the map`, pulled);
