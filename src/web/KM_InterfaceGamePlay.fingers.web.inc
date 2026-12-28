@@ -109,7 +109,7 @@ begin
   fSmall := (X < SMALL_WIDTH) or (Y < SMALL_HEIGHT);
   fTurned := X > Y;
   // The results have the whole screen
-  if not fSmall or fGuiGameResultsSP.Visible then Exit;
+  if not fSmall or StatsOpened then Exit;
   if fTurned then
     Dec(X, STRIP)
   else
@@ -119,7 +119,7 @@ end;
 
 function TKMGamePlayInterface.ResultsForFingers: Boolean;
 begin
-  Result := gFingerScreen and fGuiGameResultsSP.Visible;
+  Result := gFingerScreen and StatsOpened;
 end;
 
 
@@ -129,7 +129,7 @@ var
   fit: Boolean;
 begin
   if not gFingerScreen then Exit;
-  fit := fGuiGameResultsSP.Visible and ((Panel_Main.Width < MENU_DESIGN_X) or (Panel_Main.Height < MENU_DESIGN_Y));
+  fit := StatsOpened and ((Panel_Main.Width < MENU_DESIGN_X) or (Panel_Main.Height < MENU_DESIGN_Y));
   if not fit and not fResultsFit then Exit;
   fResultsFit := fit;
   Panel_Stats.Width := IfThen(fit, Panel_Main.Width, MENU_DESIGN_X);
@@ -140,10 +140,10 @@ begin
   Panel_Stats_Background.Top := -Panel_Stats.Top;
   Panel_Stats_Background.Width := Panel_Main.Width;
   Panel_Stats_Background.Height := Panel_Main.Height;
-  if fit then
-    fGuiGameResultsSP.Fit(Panel_Main.Width, Panel_Main.Height)
-  else
-    fGuiGameResultsSP.Fit(0, 0);
+  if not fit or fGuiGameResultsSP.Visible then
+    fGuiGameResultsSP.Fit(IfThen(fit, Panel_Main.Width, 0), Panel_Main.Height);
+  if not fit or fGuiGameResultsMP.Visible then
+    fGuiGameResultsMP.Fit(IfThen(fit, Panel_Main.Width, 0), Panel_Main.Height);
 end;
 
 
@@ -1274,11 +1274,17 @@ var
   I: Integer;
   T: TKMTabButtons;
   R: TKMRect;
+  results: TObject;
 begin
   if Panel_Strip = nil then Exit;
-  if fResultsSeen <> fGuiGameResultsSP.Visible then
+  results := nil;
+  if fGuiGameResultsSP.Visible then
+    results := fGuiGameResultsSP;
+  if fGuiGameResultsMP.Visible then
+    results := fGuiGameResultsMP;
+  if fResultsSeen <> results then
   begin
-    fResultsSeen := fGuiGameResultsSP.Visible;
+    fResultsSeen := results;
     Resize(gRender.ScreenX, gRender.ScreenY);
   end;
   ms := EnsureRange(aNow - fFrameAt, 0, 100);

@@ -6,7 +6,7 @@ unit KM_WebFingers;
 {$I KaM_Remake.inc}
 interface
 uses
-  KM_InterfaceGamePlay;
+  KM_ControlsList, KM_InterfaceGamePlay;
 
 type
   TKMFingerMouse = procedure (aDown, aUp, aRight: Boolean; X, Y: Integer);
@@ -20,6 +20,7 @@ type
     TKMGesture = (
       fgNone,
       fgControl,   // on a control: the mouse's buttons
+      fgList,      // pulls a list up or down
       fgWaits,     // on the map, still a tap
       fgHolds,     // held, and what the game made of it goes on
       fgPulls,
@@ -32,6 +33,8 @@ type
     fAsked: Boolean; // whether holding means something here
     fQuiet: Boolean; // tapped twice at the same place: no tap, but it may still move the map
     fLate: Boolean;  // the button is pressed only when the finger pulls or is lifted
+    fList: TKMColumnBox; // what the finger landed on, if it is one
+    fListTop: Integer;   // its first line then
     fOnMouse: TKMFingerMouse;
     function Play: TKMGamePlayInterface;
     procedure View(aStart: Boolean);
@@ -156,8 +159,15 @@ begin
     else
     begin
       fGesture := fgControl;
-      // The small map goes where it is pressed, which it must not when the finger means the right button
-      fLate := over is TKMMinimapView;
+      // The small map goes where it is pressed, which it must not when the finger means the right button. A list
+      // may be pulled
+      fList := nil;
+      if over is TKMColumnBox then
+      begin
+        fList := TKMColumnBox(over);
+        fListTop := fList.TopIndex;
+      end;
+      fLate := (over is TKMMinimapView) or (fList <> nil);
       fOnMouse(not fLate, False, False, X, Y);
     end;
     Exit;
@@ -201,12 +211,18 @@ begin
         fgControl:  begin
                       if fLate and (Hypot(X - fFingers[0].X0, Y - fFingers[0].Y0) > SLOP) then
                       begin
+                        if fList <> nil then
+                        begin
+                          fGesture := fgList;
+                          Exit;
+                        end;
                         fLate := False;
                         fOnMouse(True, False, False, fFingers[0].X0, fFingers[0].Y0);
                       end;
                       if not fLate then
                         OnControl(False, X, Y);
                     end;
+        fgList:     fList.TopIndex := fListTop - Round((Y - fFingers[0].Y0) / fList.ItemHeight);
         fgHolds:    Play.FingerHold(fpMove, X, Y);
         fgPulls:    Play.FingerPull(fpMove, X, Y);
         fgWaits:    if Hypot(X - fFingers[0].X0, Y - fFingers[0].Y0) > SLOP then
@@ -250,6 +266,8 @@ begin
                       OnControl(True, IfThen(aCancelled, -1, finger.X), IfThen(aCancelled, -1, finger.Y));
                     fGesture := fgOver;
                   end;
+      fgList:     if I = 0 then
+                    fGesture := fgOver;
       fgWaits:    begin
                     fGesture := fgOver;
                     if not aCancelled and not fQuiet then

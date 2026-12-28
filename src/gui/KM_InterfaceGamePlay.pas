@@ -96,7 +96,8 @@ type
     fPull: (puNothing, puMap, puPlan, puStroke);
     fViewHeld: TKMPointF;
     fViewZoom, fViewApart: Single;
-    fResultsSeen, fResultsFit: Boolean;
+    fResultsSeen: TObject; // the page with results that was open at the last picture
+    fResultsFit: Boolean;
 
     procedure Create_Fingers;
     procedure FitFingers(var X, Y: Word);

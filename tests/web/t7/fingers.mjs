@@ -500,17 +500,33 @@ for (const name of names.split(',')) {
     await click([middle()[0], middle()[1]], 'right'); t = await tell();
     check(was.tool === 2 && t.tool === 0, 'the right button puts a tool down', [was.tool, t.tool]);
   }
-  // The end of a mission: the results are laid out for the screen; the page with all the figures is one of the menu's kind
+  // The end of a mission: the results are laid out for the screen, and so is the page with all the figures
   if (parts.includes('results')) {
-    const [victory, figures, back] = { open: [[0.5, 0.6], [0.64, 0.25], [0.25, 0.937]], closed: [[0.5, 0.545], [0.75, 0.212], [0.243, 0.679]], turned: [[0.5, 0.65], [0.74, 0.24], [0.35, 0.937]], iphone: [[0.5, 0.545], [0.75, 0.243], [0.243, 0.696]], ipad: [[0.5, 0.576], [0.526, 0.202], [0.285, 0.937]] }[name === 'iphone-turned' ? 'turned' : name];
+    const [victory, figures] = { open: [[0.5, 0.6], [0.64, 0.25]], closed: [[0.5, 0.545], [0.75, 0.212]], turned: [[0.5, 0.65], [0.74, 0.24]], iphone: [[0.5, 0.545], [0.75, 0.243]], ipad: [[0.5, 0.576], [0.526, 0.202]] }[name === 'iphone-turned' ? 'turned' : name];
     const touch = async ([x, y]) => { await page.touchscreen.tap(width * x, height * y); await sleep(1500); };
     const kind = () => page.evaluate(() => ['results', 'mission'].map((c) => document.body.classList.contains(c)).join());
     await scene('campaign TSK 4; ticks 1500; win; end 50'); await sleep(1000);
     await touch(victory); await pastFilms(page); await sleep(700); await shot('results');
     let now = await kind(); check(now === 'true,true', 'the results are laid out for fingers', now);
     await touch(figures); await shot('figures');
-    now = await kind(); check(now === 'false,false', 'all the figures are a page of their own', now);
-    await touch(back); await shot('results-again');
+    now = await kind(); check(now === 'true,true', 'and so are all the figures', now);
+    // Every page of them, by touch, and a list pulled up by a finger (KM_GUIGameResultsMP.fingers.web.inc)
+    const [w, h] = (await tell()).size;
+    k = width / w; // no strip beside these
+    if (w < 1024) {
+      const columns = w >= 780 ? 6 : w >= 640 ? 3 : 2, top = h < 560 ? 34 : 60;
+      const turnTo = (i) => tap([w * (i % columns + 0.5) / columns, top + 40 * Math.floor(i / columns) + 10], 1000);
+      const under = top + 40 * (6 / columns) - 12;
+      await turnTo(1); await shot('figures-army');
+      await turnTo(2); await shot('figures-economy');
+      await turnTo(3); const before = await shot('figures-wares');
+      const low = w >= 640 ? h - 60 : under + 130;
+      await pull([60, low], [60, low - 90]);
+      check(!before.equals(await shot('figures-pulled')), 'a finger pulls the list of wares');
+      await tap([60, low - 30], 1000); await shot('figures-ware');
+      await turnTo(0);
+    }
+    await touch([0.5, name.includes('turned') ? 0.927 : 0.957]); await shot('results-again');
     now = await kind(); check(now === 'true,true', 'and back', now);
   }
   check(!log.some((l) => /crashed|Assert/i.test(l)), 'no errors');

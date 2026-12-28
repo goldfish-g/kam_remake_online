@@ -125,6 +125,10 @@ type
     procedure ReinitChartArmy;
 
     procedure Resize(Sender: TObject; const aValue: Integer);
+    {$IFDEF KMR_BROWSER}
+    procedure RememberPage;
+    procedure FitBars;
+    {$ENDIF}
   protected
     Panel_ResultsMP: TKMPanel;
       Button_Bars,
@@ -163,6 +167,16 @@ type
           Radio_ChartArmyType: TKMRadioGroup;
       Button_Back: TKMButton;
       Button_BackToGame: TKMButton;
+    {$IFDEF KMR_BROWSER}
+    fFitted: Boolean; // laid out for a small screen
+    fBarsAt: Integer; // which of the blocks with figures are shown there
+    fHeads: array of TKMLabel;
+    fNames: array [0..3, 0..MAX_HANDS-1] of TKMLabel;
+    fPage: array of record
+      Control: TKMControl;
+      Left, Top, Width, Height, TexOffsetX: Integer;
+    end;
+    {$ENDIF}
   public
     constructor Create(aParent: TKMPanel; aOnStopGame: TUnicodeStringWDefEvent; aOnShowSPStats: TKMEvent);
     destructor Destroy; override;
@@ -174,6 +188,9 @@ type
     function Visible: Boolean;
     procedure Hide;
     procedure UpdateState(aTick: Cardinal);
+    {$IFDEF KMR_BROWSER}
+    procedure Fit(aWidth, aHeight: Integer);
+    {$ENDIF}
   end;
 
 
@@ -348,8 +365,16 @@ begin
   end;
 
   Create_ResultsMP(aParent);
+  {$IFDEF KMR_BROWSER}
+  RememberPage;
+  {$ENDIF}
   ResetControls;
 end;
+
+
+{$IFDEF KMR_BROWSER}
+{$I KM_GUIGameResultsMP.fingers.web.inc}
+{$ENDIF}
 
 
 destructor TKMGameResultsMP.Destroy;
@@ -676,6 +701,14 @@ end;
 
 procedure TKMGameResultsMP.SwitchBars_Click(Sender: TObject);
 begin
+  {$IFDEF KMR_BROWSER}
+  if fFitted then
+  begin
+    Inc(fBarsAt);
+    BarsUpdate(fStatType);
+    Exit;
+  end;
+  {$ENDIF}
   if Button_SwitchBars.Caption = '>>' then
     Button_SwitchBars.Caption := '<<'
   else
@@ -753,6 +786,9 @@ end;
 
 procedure TKMGameResultsMP.BarsUpdatePos;
 begin
+  {$IFDEF KMR_BROWSER}
+  if fFitted then Exit; // FitBars does it
+  {$ENDIF}
   if fListToShow[stByPlayers] <> nil then
   begin
     //Update positioning
@@ -909,6 +945,10 @@ begin
       Bar_Results[I,K].Caption := IfThen(Bar_Results[I,K].Tag <> 0, IntToStr(Bar_Results[I,K].Tag), '-');
     end;
   end;
+  {$IFDEF KMR_BROWSER}
+  if fFitted then
+    FitBars;
+  {$ENDIF}
 end;
 
 
