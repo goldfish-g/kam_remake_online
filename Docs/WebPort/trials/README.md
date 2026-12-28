@@ -60,6 +60,11 @@ SITE=<site> tools/web.sh t7 same <out dir> <browser> <map.dat>[=<AI>] ...
                                                      # records a game played by the site's own program
 SITE=<site with a relay> WITH=<dir> tools/web.sh t7 multi <out dir> [parts] [seconds] [browser] [browser]
                                                      # T8: two browsers play each other; <dir> holds the relay and the server
+                                                     # parts: keep saves the game, saved goes on from kept saves, mixed gives
+                                                     # the second player the site before (<dir>/site-before)
+SITE=... WITH=<dir> tools/web.sh t7 kept <out dir>    # P8.5: saves of the site before are opened and played on
+tools/merge-checks.sh build|run|compare ...           # P8.5: everything measured before and after a change of the game
+                                                     # and compared to the last bit (../UPSTREAM-MERGE.md)
 SITE=... WITH=<dir> tools/web.sh t7 many <out dir> [seconds] [browser,browser,...] [who leaves]
                                                      # T8: three to six players
 SITE=... WITH=<dir> tools/web.sh t7 crowd <out dir>  # T8: made-up players: the limits, and whom a ban meets
