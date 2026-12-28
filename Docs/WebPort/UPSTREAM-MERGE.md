@@ -125,9 +125,12 @@ On a machine that others use, the browser's measurement moves more than a merge 
 | 65 made-up scripts | 397 of 397 files the same |
 | Pictures of 14 scenes | The same |
 | Time a tick takes (`tools/tick-times.sh`, Border Rivers) | +0.4 % and +0.1 %; a program against itself: 0.0 % and -0.7 % |
-| Browser's test of the big battle, eight runs of each site | 60 pictures a second on both when the machine was calm; no difference beyond what its other work caused |
+| Browser's test of the big battle, twenty runs of each site in turns | 60 pictures a second on both. Middle value of a step 7.35 ms before and 7.16 ms after; single runs scatter by several percent on a machine that others use |
+| The same battle from a save, without a browser (`tools/tick-times.sh`) | -0.5 %, -0.4 %, and +0.3 % with the two in the other order; a program against itself: +0.6 % and -0.8 % |
 
 **Saves of the version before** opened in the merged site and played on to the same state as in the version before: a map (Chromium and Firefox), a campaign mission, a mission with a script, a campaign's progress, and a game of two that both players went on with.
+
+**Live since 2026-12-28 16:24:50 UTC**, from the commit `d84338049` of the branch. Site, relay and game server were replaced together, while nobody was connected. `Initial-Work` was brought up to the branch afterwards, without a merge commit.
 
 **What the measuring showed that the merge has nothing to do with.**
 
