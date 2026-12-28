@@ -533,7 +533,7 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 - **What is live is what is pushed.** `tools/release.sh` builds program and page from a commit alone, never from the working folder. The same commit gives the same program to the last bit: `a9097b86a` built again was the one that was live. `tools/release.sh check <address> <dir>` asks a site for its revision, looks for that on the public branch, builds it and compares every file made from source. Relay and game server carry their revision on their images, and the check compares their source with the site's.
 
 **P8.5 Upstream merge routine** — written procedure: merge, run the lint, convert new inline variables, rebuild all flavours, rerun fixtures and scenes. Done when: one real merge has been carried through it.
-- **Written and carried through once, 2026-12-28,** on the branch `upstream-merge`: [UPSTREAM-MERGE.md](UPSTREAM-MERGE.md), with upstream's `5a192b520` (r16487, 46 commits). Every recorded game came out the same to the last bit before and after, and saves of the version before go on. It is not live.
+- **Written and carried through once, 2026-12-28,** on the branch `upstream-merge`: [UPSTREAM-MERGE.md](UPSTREAM-MERGE.md), with upstream's `5a192b520` (r16487, 46 commits). Every recorded game came out the same to the last bit before and after, and saves of the version before go on. With the repair of T4 finding 14 in the branch, all checks without a browser ran once more, and in the browser the saves of before, a game of two and the four maps of that finding. The other browser checks ran before it. It is not live.
 
 **P8.6 Release pipeline** — builds from a base-revision tag, publishes the site, the module, the manifest and the relay image.
 

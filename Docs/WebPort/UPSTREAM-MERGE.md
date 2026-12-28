@@ -93,6 +93,48 @@ Then the site, from the commit (`tools/release.sh make`, `site`), and in the bro
 | `t7 multi play,drop`, `t7 fingers`, `t7 transfer`, `t7 again`, `t7 maped`, `t7 offline` | Playing with others, on a phone, taking games along, the next visit, the editor, without a connection |
 | `t7 bench`, both sites in turns | The new program is not slower |
 
+On a machine that others use, the browser's measurement moves more than a merge does. `tools/tick-times.sh <before>/bin/headless-wasm <after>/bin/headless-wasm <game folder>` compares the two programs without a browser and keeps the shortest time of each tick.
+
 ## 5. Into what players have
 
 `Initial-Work` is merged into the branch once more, step 4 is repeated if that brought anything of the game's own, and then `Initial-Work` takes the branch. It goes live as every version does (P8.4).
+
+## The first merge (2026-12-28): 5a192b520, revision 16487
+
+46 commits after `d3a5a521f`, 56 files, of which 18 are the game's. Players' version before: `cc6472daa`.
+
+**What upstream had changed in the game.** `KM_Maps.pas` was split into `KM_MapInfo.pas`, `KM_MapsScanner.pas` and `KM_Maps.pas`: of its 103 routines none is gone and none calculates differently. The campaign page was tidied. In `KM_Scripting.pas` and `KM_ScriptingEvents.pas` upstream repaired two faults the port had repaired before (the result of `ValidateVarType`, `FLOAT_PARAM_NONE`), so ours went. No map, campaign or script was touched, nothing in what is saved, nothing in the network code but one name in a `uses` list.
+
+**What needed a hand.**
+
+- Conflicts in four files: those three and `KM_Campaigns.pas`. The port's changes to the scanners moved into the new unit.
+- The compiler found what git had not: the new units were missing in `src/web/KM_Main.web.inc` and `HeadlessSim.lpr`.
+- Git had taken `KM_Revision.inc` with 16487 in silence. It is back at 16441.
+- Five inline variables.
+- Bringing a repair over from `Initial-Work` conflicted in the `uses` list of `HeadlessSim.lpr`, which both sides had changed. The first answer lost a line of it.
+
+**What the comparison said**, before against after:
+
+| Check | Result |
+|---|---|
+| Six fixtures over an hour of game time each | 36 of 36 files the same |
+| Six recordings of the official game | 60 of 60 files the same |
+| Three games of the browser's own and one of two players, seen from both | The same, and as recorded |
+| All 411 scripted missions of the public maps repository, 6,000 ticks each | All the same; the four maps of `trials/T4.md`, finding 14, against `Initial-Work` with their repair |
+| 493 script functions, with sensible and with senseless arguments | The same |
+| 65 made-up scripts | 397 of 397 files the same |
+| Pictures of 14 scenes | The same |
+| Time a tick takes (`tools/tick-times.sh`, Border Rivers) | +0.4 % and +0.1 %; a program against itself: 0.0 % and -0.7 % |
+| Browser's test of the big battle, eight runs of each site | 60 pictures a second on both when the machine was calm; no difference beyond what its other work caused |
+
+**Saves of the version before** opened in the merged site and played on to the same state as in the version before: a map (Chromium and Firefox), a campaign mission, a mission with a script, a campaign's progress, and a game of two that both players went on with.
+
+**What the measuring showed that the merge has nothing to do with.**
+
+- The native `HeadlessSim` stopped at replays with orders of players. The browser's program was right (`trials/T5.md`, finding 9). Repaired on `Initial-Work`.
+- Of the six official recordings only Cross comes out as recorded, before and after alike: the others were made with the release r16397, and upstream has changed the simulation since (`trials/T5.md`, finding 2). What counts here is that before and after agree.
+- Four of the game's own maps had played without their scripts in the port from the beginning, and 66 campaign missions in the corpus (`trials/T4.md`, finding 14). Before and after agreed on that as well: a comparison of two versions does not see what is wrong in both. Repaired on `Initial-Work`.
+- What `compare` cannot see is whether a script runs at all. The save the browser wrote holds the text of the script with all it includes: for the four maps the code of `Scripts/tools.script` was looked for in it.
+- `compare` showed 72 missions of the corpus as different, for a reason of the check: a save holds the paths of the script files, and each mission ran in a folder with a random name. The folders have fixed names now.
+- New checks have faults of their own. `kept` failed at first with one and the same site on both sides: it compared the minimap in a save's head, which shows what was drawn last, and read saves before they were written. Hence the control run in step 2. The round with a cut connection failed with Firefox because it took our own message about the cut for an error.
+- The game server needs the LNet library to build: `tools/multiplayer.sh lnet <dir>`.
