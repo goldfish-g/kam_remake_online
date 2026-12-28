@@ -24,7 +24,10 @@ program t_fpc_fixes;
 
   Food threshold: a warrior orders food below TROOPS_FEED_MAX_CONDITION, 1485, as in the Delphi
   build, which folds UNIT_MAX_CONDITION * TROOPS_FEED_MAX (2700 * 0.55) in 80-bit precision. In
-  64-bit precision (WebAssembly) that product comes out a hair above 1485. }
+  64-bit precision (WebAssembly) that product comes out a hair above 1485.
+
+  Command check: KaMRandom(MaxInt), stored with every command and compared in a replay, is the seed itself, as
+  in the Delphi build. Natively it came out one below for about half of the seeds, and replays stopped there. }
 {$I KaM_Remake.inc}
 
 uses
@@ -215,6 +218,21 @@ begin
 end;
 
 
+procedure CheckCommandCheck;
+const
+  COUNT = 1000000;
+var
+  I, seed, other: Integer;
+begin
+  seed := 4;
+  other := 0;
+  for I := 1 to COUNT do
+    if KaMRandomWSeed(seed, MaxInt) <> seed then
+      Inc(other);
+  Report(other = 0, 'command-check', Format('%d of %d draws are not their seed', [other, COUNT]));
+end;
+
+
 procedure CheckComparisons;
 var
   list: TStringList;
@@ -276,6 +294,7 @@ begin
   CheckSentinels;
   CheckComparisons;
   CheckFoodThreshold;
+  CheckCommandCheck;
   if gFailed then
     Halt(1);
 end.
