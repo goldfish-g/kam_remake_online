@@ -4,7 +4,7 @@ A guide for players. The game is the KaM Remake for the PC, made to run in a web
 
 ## What you need
 
-- A browser that is not too old: Chrome or Edge 137, Firefox 131, Samsung Internet 30, Safari 18.4 (on an iPhone or iPad: iOS 18.4), or newer.
+- Any browser updated since spring 2025 works (Chrome or Edge 137, Firefox 131, or newer). Samsung Internet 30 and Safari 18.4 (on an iPhone or iPad: iOS 18.4) should also work.
 - A PC, a tablet or a phone. A phone gets larger buttons in a mission.
 - The address of a site that has the game. This repository holds only the program, not the original game's pictures and sounds.
 
@@ -22,10 +22,10 @@ If you have KaM Remake r16397 installed on your PC, add `?own` to the end of the
 
 ## Keeping your saves
 
-Saves lie in the browser, on this device. **They are gone when you clear the browser's data**, and the browser may delete them when space runs out. Safari may do so after seven days without a visit.
+**Before you clear the browser's data or change to another device, press "Save all to a file"** below the list of saved games. **Open from a file** brings them back, on the other device too.
 
-- **Save to a file**, below the list of saved games, puts one on your disk. **Save all to a file** takes them all.
-- **Open from a file** brings them back, on another device too.
+- Saves lie in the browser, on this device. They are gone when its data is cleared, and the browser may delete them when space runs out. Safari may do so after seven days without a visit.
+- **Save to a file** takes only the save that is selected.
 - On an iPhone the game on the home screen has saves of its own. Take the others over by a file.
 - Saves from the PC version r16397 do not open. Its maps do.
 
@@ -54,4 +54,4 @@ Maps, campaigns, music and graphics of your own come in the same way: "Open from
 
 - **"The game stopped with an error."** Press "Reload" and go on from your last save. The game saves by itself now and then.
 - **"This browser is too old for the game."** Update the browser; on an iPhone, update iOS.
-- **Something is odd after an update of the site:** load the page anew. All players of a room should do so.
+- **Something is odd after an update of the site:** load the page anew: F5 on a PC; on a phone close the page and open it again. All players of a room should do so.

@@ -9,6 +9,8 @@ See also our website: <http://www.kamremake.com/about/>
 
 ## 🌐 In the browser
 
+[Playing in the browser: a guide for players](Docs/WebPort/PLAYERS.md)
+
 This fork makes the game run in a browser: how is in [Docs/WebPort](Docs/WebPort/DESIGN.md), and its [source and licences](Docs/WebPort/LICENCES.md) are listed there. It is not made or supported by the KaM Remake team.
 
 ## 🗡️ Readme and installation guide

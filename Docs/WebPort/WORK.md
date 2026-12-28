@@ -544,4 +544,4 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 - **Not published:** the site, as it holds the original game's files; and the program and the images, as anybody can build the same from the commit, to the last bit for the program (P8.4). Commits take the place of tags.
 
 **P8.7 Player documentation** — importing the game data, backing up saves, known limits per browser.
-- **Written 2026-12-28:** `PLAYERS.md`, one page in plain words. The game itself has no help texts, as the owner wants it, and nothing links to the page yet.
+- **Written 2026-12-28:** `PLAYERS.md`, one page in plain words. The game itself has no help texts, as the owner wants it, and does not link to it; the repository's README does.
