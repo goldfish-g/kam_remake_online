@@ -510,6 +510,7 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 **P7.7 Parity with the official build (T5)** — runs the owner's replays through `headless-ref` and `headless-wasm`; triages divergences; then either enables cross-play or applies the revision segregation of D15. Done when: `Docs/WebPort/trials/T5.md` states outcome A, B or C and what was done. Started 2026-12-08 with replays recorded by the official build under Wine. Early read: outcome A on one single-player recording, for both targets. Comparisons build the release's own upstream commit with the port's changes applied (D16, P0.1).
 
 **P7.8 T8 and G3** — the checks of T8. Done when: `T8.md` and `G3.md` are filed.
+- **Filed 2026-12-28:** [T8.md](trials/T8.md), [G3.md](trials/G3.md). P7 is closed but for P7.7, which stays put, since the owner chose browser players only. What only a phone can show is listed in both.
 
 ---
 
@@ -522,7 +523,9 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 - State (2026-12-25): the first part, smaller downloads, is **live since 2026-12-25**; it was taken out of its turn because the owner's connection is slow at times. A first visit downloads 9.3 MB until the menu instead of 85.5, and the rest while the game runs; an update of one text or map 1 to 2 MB instead of 20. Measurements, what was done and what was found: `trials/downloads.md`. How it is built: `DESIGN.md` 1.5, 6.4, 7.
 - **A fault of it, found and fixed on 2026-12-26: a black screen on the next visit** for whoever had looked at a campaign. A campaign's picture is loaded when it is first shown, and the list behind the main menu shows the last one as the game starts, inside a `TThread.Synchronize` of the scan. The picture's own `Synchronize` then ran the outer one again, without end. With the version of 25 December, 14:12 UTC, which keeps every choice at once (P6.7), it met everybody. Free Pascal's `Synchronize` cannot be nested when the outer call passes a method and the inner one a procedure (`ExecuteThreadQueueEntry` prefers the method, which is still set); nothing else in the game nests it. No check had looked at a campaign and come again. `tests/web/t7/again.mjs` does now, after everything a player can choose or keep.
 
-**P8.3 Controls on the web** — the default keymap from T7b; fullscreen with keyboard lock where the browser offers it; an install manifest so the game can run in its own window. The first two are done since T7 (DESIGN.md 10); the manifest is left.
+**P8.3 Controls on the web** — the default keymap from T7b; fullscreen with keyboard lock where the browser offers it; an install manifest so the game can run in its own window. The first two are done since T7 (DESIGN.md 10).
+- **The manifest: built 2026-12-28** (DESIGN.md 10, "On the home screen", also for what happens to the saves). The icons are made from the game's own, `KaM_Remake_Icon.png`. `install.mjs` asks Chromium whether it would install the game, with and without a password in front of the site.
+- Only a phone can show: the icon and the window themselves; on an iPhone behind a password, whether Safari gets the icon and how often it asks for the password; and whether a save can be written to a file from the iPhone's app.
 
 **P8.4 Licence compliance** — a menu link to the exact source revision (AGPL-3.0); licences of vendored code listed.
 - **Built 2026-12-27.** "Source code (AGPL)" in the main menu, where the button to quit is on the desktop, opens this repository at the revision the site was built from (`source.mjs`, with a mouse and with fingers). The build writes the revision into the page's head, so anybody can read it there as well. [LICENCES.md](LICENCES.md) lists the foreign code in the program and in the servers.
