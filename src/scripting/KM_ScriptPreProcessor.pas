@@ -450,7 +450,13 @@ begin
   end;
 
   // Check if file has some path in it
+  {$IFDEF FPC}
+  // Delphi's ExtractFilePath knows '\' and ':' only, Free Pascal's '/' as well. Four of the game's own maps include
+  // 'Scripts/tools.script', which Windows finds, so that they play with their scripts there
+  if LastDelimiter('\:', inclFile) > 0 then
+  {$ELSE}
   if ExtractFilePath(fileName) <> fScriptFilesInfo.MainFilePath then
+  {$ENDIF}
   begin
     if isCmpScript then
       errorStr := Format('Error including ''%s'' from ''%s'':|included script files should be in the same folder as main script file ' +

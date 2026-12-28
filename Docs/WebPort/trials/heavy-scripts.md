@@ -118,7 +118,7 @@ Points 1 to 4 were ready before the change (2026-12-25). Tried first on today's 
 
 The checks found one difference that was there before and had nothing to do with the route: what a function leaves unset in a record (T4, finding 13), now as on the PC.
 
-Two runs of the missions cannot be compared by their save CRC across runs: a save holds the paths of included script files, and each mission runs in a folder with a random name. Within a run both builds have the same folder. The seeds agree across runs.
+Two of these runs cannot be compared by their save CRC across runs: a save holds the paths of included script files, and each mission ran in a folder with a random name (it has one name since 2026-12-28). Within a run both builds have the same folder. The seeds agree across runs. The scripts of 70 of the missions did not run here (`T4.md`, finding 14).
 
 ## How heavy a script may be
 
