@@ -11,9 +11,15 @@ uses
 
 
 const
-  // MaxSingle written out: Free Pascal's Math.MaxSingle is 3.4028234664e+38, which a Single
-  // parameter rounds, so it never compared equal and every event got a float argument
+  {$IFDEF WDC}
+  FLOAT_PARAM_NONE = MaxSingle;
+  {$ENDIF}
+  {$IFDEF FPC}
+  // FPC's MaxSingle (3.4e38) is not a Single, so `aFloatParam <> FLOAT_PARAM_NONE` was always True
+  // I'm not sure this is the case, but let's accept it for now
   FLOAT_PARAM_NONE = 340282346638528859811704183484516925440.0;
+  {$ENDIF}
+
 
 type
   TKMScriptEntity = class
@@ -320,13 +326,11 @@ end;
 procedure TKMScriptEvents.AddConsoleCommand(const aCmdName, aProcName: AnsiString);
 begin
   Assert((Trim(aCmdName) <> '') and (Trim(aProcName) <> ''),
-         Format('Console command name and procedure name should be specified: [CmdName = %s] [ProcName = [', [aCmdName, aProcName]));
+    Format('Console command name and procedure name should be specified: [CmdName = "%s"] [ProcName = "%s"]', [aCmdName, aProcName]));
 
   if fConsoleCommands.ContainsKey(AnsiString(LowerCase(aCmdName))) then
   begin
-    fOnScriptError(sePreprocessorError,
-                   Format('Duplicate command declaration: [%s] , command procedure: [%s]',
-                   [aCmdName, aProcName]));
+    fOnScriptError(sePreprocessorError, Format('Duplicate console command declaration: [CmdName = "%s"] [ProcName = "%s"]', [aCmdName, aProcName]));
     Exit;
   end;
 
@@ -389,8 +393,7 @@ begin
 end;
 
 
-procedure TKMScriptEvents.CallEventHandlers(aEventType: TKMScriptEventType; const aParams: array of Integer;
-                                            aFloatParam: Single = FLOAT_PARAM_NONE);
+procedure TKMScriptEvents.CallEventHandlers(aEventType: TKMScriptEventType; const aParams: array of Integer; aFloatParam: Single = FLOAT_PARAM_NONE);
 var
   I: Integer;
 begin
@@ -574,7 +577,8 @@ begin
       3: TKMScriptEventProc3I(aProc.Handler)(aIntParams[0], aIntParams[1], aIntParams[2]);
       4: TKMScriptEventProc4I(aProc.Handler)(aIntParams[0], aIntParams[1], aIntParams[2], aIntParams[3]);
       5: TKMScriptEventProc5I(aProc.Handler)(aIntParams[0], aIntParams[1], aIntParams[2], aIntParams[3], aIntParams[4]);
-      else raise Exception.Create('Unexpected Length(aParams)');
+    else
+      raise Exception.Create('Unexpected Length(aParams)');
     end;
     {$ENDIF}
   except

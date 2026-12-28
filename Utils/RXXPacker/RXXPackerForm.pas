@@ -28,6 +28,8 @@ type
     Label1: TLabel;
     Label4: TLabel;
     Label5: TLabel;
+    Label6: TLabel;
+    edRemakePath: TEdit;
     procedure btnPackRXXClick(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
@@ -55,7 +57,7 @@ type
 implementation
 uses
   INIFiles,
-  KM_RXXPackerManager,
+  KM_RXXPackerManager, KM_RXXPackerSetup,
   KM_ResHouses, KM_ResUnits, KM_ResTypes,
   KM_Points;
 
@@ -182,9 +184,10 @@ begin
 
   ini := TINIFile.Create(fSettingsPath);
   try
-    edSourceRxPath.Text     := ini.ReadString('SETTINGS',  'SourceRxPath', '..\..\SpriteResource\');
-    edSourceInterpPath.Text := ini.ReadString('SETTINGS',  'SourceInterpPath', '..\..\SpriteInterp\Output\');
-    edDestinationPath.Text  := ini.ReadString('SETTINGS',  'DestinationPath', '..\..\data\Sprites\');
+    edSourceRxPath.Text     := ini.ReadString('SETTINGS',  'SourceRxPath',        '..\..\..\SpriteResource\');
+    edRemakePath.Text       := ini.ReadString('SETTINGS',  'PathToRemakeSprites', '..\..\..\resources\SpriteResource\');
+    edSourceInterpPath.Text := ini.ReadString('SETTINGS',  'SourceInterpPath',    '..\..\SpriteInterp\Output\');
+    edDestinationPath.Text  := ini.ReadString('SETTINGS',  'DestinationPath',     '..\..\data\Sprites\');
     chkPackToRXX.Checked    := ini.ReadBool  ('SETTINGS',  'PackToRXX', True);
     chkPackToRXA.Checked    := ini.ReadBool  ('SETTINGS',  'PackToRXA', False);
   finally
@@ -204,11 +207,12 @@ var
 begin
   ini := TINIFile.Create(fSettingsPath);
   try
-    ini.WriteString('SETTINGS', 'SourceRxPath',     edSourceRxPath.Text);
-    ini.WriteString('SETTINGS', 'SourceInterpPath', edSourceInterpPath.Text);
-    ini.WriteString('SETTINGS', 'DestinationPath',  edDestinationPath.Text);
-    ini.WriteBool  ('SETTINGS', 'PackToRXX',        chkPackToRXX.Checked);
-    ini.WriteBool  ('SETTINGS', 'PackToRXA',        chkPackToRXA.Checked);
+    ini.WriteString('SETTINGS', 'SourceRxPath',        edSourceRxPath.Text);
+    ini.WriteString('SETTINGS', 'PathToRemakeSprites', edRemakePath.Text);
+    ini.WriteString('SETTINGS', 'SourceInterpPath',    edSourceInterpPath.Text);
+    ini.WriteString('SETTINGS', 'DestinationPath',     edDestinationPath.Text);
+    ini.WriteBool  ('SETTINGS', 'PackToRXX',           chkPackToRXX.Checked);
+    ini.WriteBool  ('SETTINGS', 'PackToRXA',           chkPackToRXA.Checked);
   finally
     ini.Free;
   end;
@@ -216,9 +220,6 @@ end;
 
 
 procedure TRXXForm1.btnPackRXXClick(Sender: TObject);
-var
-  rxSet: TRXTypeSet;
-  I: Integer;
 begin
   btnPackRXX.Enabled := False;
   chkPackToRXX.Enabled := False;
@@ -227,10 +228,22 @@ begin
   rbRXXFormat1.Enabled := False;
   rbRXXFormat2.Enabled := False;
 
-  rxSet := [];
-  for I := 0 to ListBox1.Items.Count - 1 do
+  var rxSetup := TKMRXXPackerSetup.NewDefault;
+  rxSetup.PathSourceOriginal      := edSourceRxPath.Text;
+  rxSetup.PathSourceRemake        := edRemakePath.Text;
+  rxSetup.PathSourceInterpolated  := edSourceInterpPath.Text;
+  rxSetup.PathDestination         := edDestinationPath.Text;
+  rxSetup.PackToRXX               := chkPackToRXX.Checked;
+  rxSetup.PackToRXA               := chkPackToRXA.Checked;
+  if rbRXXFormat0.Checked then rxSetup.RXXFormat := rxxZero;
+  if rbRXXFormat1.Checked then rxSetup.RXXFormat := rxxOne;
+  if rbRXXFormat2.Checked then rxSetup.RXXFormat := rxxTwo;
+
+  for var I := 0 to ListBox1.Items.Count - 1 do
     if ListBox1.Selected[I] then
-      rxSet := rxSet + [TRXType(ListBox1.Items.Objects[I])];
+      rxSetup.RxSet := rxSetup.RxSet + [TRXType(ListBox1.Items.Objects[I])];
+
+  rxSetup.Prepare;
 
   DoLog('Starting thread');
 
@@ -240,17 +253,8 @@ begin
       var rxxPackerManager := TKMRXXPackerManager.Create(fPalettes, DoLog);
 
       try
-        rxxPackerManager.SourcePathRX      := edSourceRxPath.Text;
-        rxxPackerManager.SourcePathInterp  := edSourceInterpPath.Text;
-        rxxPackerManager.DestinationPath   := edDestinationPath.Text;
-        rxxPackerManager.PackToRXX     := chkPackToRXX.Checked;
-        rxxPackerManager.PackToRXA     := chkPackToRXA.Checked;
-        if rbRXXFormat0.Checked then rxxPackerManager.RXXFormat := rxxZero;
-        if rbRXXFormat1.Checked then rxxPackerManager.RXXFormat := rxxOne;
-        if rbRXXFormat2.Checked then rxxPackerManager.RXXFormat := rxxTwo;
-
         try
-          rxxPackerManager.PackSet(rxSet);
+          rxxPackerManager.PackSet(rxSetup);
         except
           on E: Exception do
             MessageBox(Handle, PWideChar(E.Message), 'Error', MB_ICONEXCLAMATION or MB_OK);

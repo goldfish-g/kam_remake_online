@@ -59,7 +59,7 @@ uses
   {$IFDEF CPUWASM32}WasiAPI,{$ELSE}Linux, UnixType,{$ENDIF}
   KM_Defaults, KM_CommonUtils, KM_CommonClasses, KM_Log,
   KM_GameApp, KM_GameAppSettings, KM_GameSettings, KM_GameTypes, KM_MapTypes,
-  KM_Game, KM_WebThreads, KM_Maps, KM_Saves,
+  KM_Game, KM_WebThreads, KM_Maps, KM_MapInfo, KM_Saves,
   KM_GameParams, KM_HandsCollection, KM_MinimapGame,
   KM_Resource, KM_ResSprites, KM_ResTypes, KM_ResTilesetTypes, KM_CommonTypes;
 

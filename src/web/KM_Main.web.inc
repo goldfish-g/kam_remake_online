@@ -15,7 +15,7 @@
 interface
 uses
   Classes, Types,
-  KM_Defaults, KM_GameTypes, KM_Maps,
+  KM_Defaults, KM_GameTypes, KM_Maps, KM_MapInfo, KM_MapsScanner,
   KM_MainSettings, KM_Resolutions,
   KM_WindowParams, KM_RenderControl,
   KM_GameAppSettings;

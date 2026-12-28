@@ -1194,28 +1194,21 @@ procedure TKMScripting.LinkRuntime;
   var
     I: Integer;
   begin
-    // A string result is not cleared on entry. Under Free Pascal it came back holding a type
-    // name left over from the caller, which failed every script with a global variable.
-    Result := '';
-
-    //Check against our set of allowed types
+    // Check against our set of allowed types
     if not (aType.BaseType in VALID_GLOBAL_VAR_TYPES) then
-    begin
-      Result := Format('Unsupported global variable type %d (%s)|', [aType.BaseType, UnicodeString(aType.ExportName)]);
-      Exit;
-    end;
+      Exit(Format('Unsupported global variable type %d (%s)|', [aType.BaseType, UnicodeString(aType.ExportName)]));
 
-    //Check elements of arrays/records are valid too
+    // Check elements of arrays/records are valid too
     case aType.BaseType of
       btArray,
-      btStaticArray:
-        Result := ValidateVarType(TPSTypeRec_Array(aType).ArrayType);
-      btRecord:
-        begin
-          Result := '';
-          for I := 0 to TPSTypeRec_Record(aType).FieldTypes.Count - 1 do
-            Result := Result + ValidateVarType(TPSTypeRec_Record(aType).FieldTypes[I]);
-        end;
+      btStaticArray:  Result := ValidateVarType(TPSTypeRec_Array(aType).ArrayType);
+      btRecord:       begin
+                        Result := '';
+                        for I := 0 to TPSTypeRec_Record(aType).FieldTypes.Count - 1 do
+                          Result := Result + ValidateVarType(TPSTypeRec_Record(aType).FieldTypes[I]);
+                      end;
+    else
+      Result := '';
     end;
   end;
 

@@ -201,50 +201,47 @@ end;
 
 procedure TKMMenuCampaign.UpdateDifficultyLevel;
 var
-  I: Integer;
-  MD, oldMD, defMD: TKMMissionDifficulty;
-  diffLevels: TKMMissionDifficultySet;
+  MD, prevDifficulty, defaultDifficulty: TKMMissionDifficulty;
+  availableDifficultyLevels: TKMMissionDifficultySet;
 begin
+  DropBox_Difficulty.Clear;
+
   //Difficulty levels
-  oldMD := mdNone;
   if fCampaign.Spec.MapsInfo[fMapIndex].TxtInfo.HasDifficultyLevels then
   begin
-    diffLevels := fCampaign.Spec.MapsInfo[fMapIndex].TxtInfo.DifficultyLevels;
+    availableDifficultyLevels := fCampaign.Spec.MapsInfo[fMapIndex].TxtInfo.DifficultyLevels;
 
-    if gGameSettings.CampaignLastDifficulty in diffLevels then
-      oldMD := gGameSettings.CampaignLastDifficulty;
+    prevDifficulty := mdNone;
+    if gGameSettings.CampaignLastDifficulty in availableDifficultyLevels then
+      prevDifficulty := gGameSettings.CampaignLastDifficulty;
 
-    DropBox_Difficulty.Clear;
-    I := 0;
-
-    //Set BestCompleteDifficulty as default
+    // Set BestCompleteDifficulty as default
+    defaultDifficulty := mdNormal;
     if fCampaign.SavedData.MapsProgressData[fMapIndex].Completed then
-      defMD := fCampaign.SavedData.MapsProgressData[fMapIndex].BestCompletedDifficulty
-    else if oldMD <> mdNone then
-      defMD := oldMD
+      defaultDifficulty := fCampaign.SavedData.MapsProgressData[fMapIndex].BestCompletedDifficulty
     else
-      defMD := mdNormal;
+    if prevDifficulty <> mdNone then
+      defaultDifficulty := prevDifficulty;
 
-    for MD in diffLevels do
+    for MD in availableDifficultyLevels do
     begin
-      DropBox_Difficulty.Add(gResTexts[DIFFICULTY_LEVELS_TX[MD]], Byte(MD));
+      DropBox_Difficulty.Add(gResTexts[DIFFICULTY_LEVELS_TX[MD]], Ord(MD));
 
-      if MD = defMD then
-        DropBox_Difficulty.ItemIndex := I;
-      Inc(I);
+      if MD = defaultDifficulty then
+        DropBox_Difficulty.ItemIndex := DropBox_Difficulty.Count - 1;
     end;
-
-    //Show DropList Up to fit 1024 height screen
-    DropBox_Difficulty.DropUp := DropBox_Difficulty.Count > 3;
 
     if not DropBox_Difficulty.IsSelected then
       DropBox_Difficulty.ItemIndex := 0;
 
+    // Show DropList up to fit 1024 height screen
+    DropBox_Difficulty.DropUp := DropBox_Difficulty.Count > 3;
+
     DropBox_Difficulty.DoSetVisible;
     Label_Difficulty.DoSetVisible;
-  end else begin
+  end else
+  begin
     Label_Difficulty.Hide;
-    DropBox_Difficulty.Clear;
     DropBox_Difficulty.Hide;
   end;
 
