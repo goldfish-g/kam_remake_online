@@ -80,6 +80,7 @@ The start takes less than before, and so does every later visit. During the firs
 
 ## Found on the way
 
+- **The list of files was sent as it is, 1.48 MB instead of 0.45,** from the evening of 2026-12-27 on: `tools/release.sh site` threw its compressed copies away with the files of the commit before (`d99c3bc04`). Found on 2026-12-28 when a first visit was measured again: 10.4 MB until the menu. `tools/release.sh live` refuses a site without them now.
 - **The credits showed no names** in the browser, on the live site too: a constant in our stand-in for Windows' units had the wrong sign. Fixed.
 - **The menu stood still for two seconds** some time after the first start, while the game looked through all maps. In the browser it now does this a few milliseconds at a time.
 - **Without a connection** the credits, a campaign's page or a mission could end the game when a file was still missing. The page now says that not everything could be downloaded, a mission that cannot start leads to the game's own error page, and once the connection is back it works.

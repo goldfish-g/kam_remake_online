@@ -90,7 +90,7 @@ case "${1:-}" in
     C=$(full "${2:?commit}") D=$(realpath -m "${3:?dir}") S=$(realpath "${4:?site dir}")
     make "$C" "$D"
     # Files the site had from another commit do not stay
-    find "$S" -mindepth 1 -maxdepth 1 ! -name assets ! -name manifest.json ! -name 'earlier.json*' -exec rm -rf {} +
+    find "$S" -mindepth 1 -maxdepth 1 ! -name assets ! -name 'manifest.json*' ! -name 'earlier.json*' -exec rm -rf {} +
     into "$C" "$D" "$S" ;;
   servers)
     C=$(full "${2:?commit}") D=$(realpath -m "${3:?dir}")
@@ -101,6 +101,8 @@ case "${1:-}" in
     pushed "$C"
     green "$C" || [ -n "${UNCHECKED:-}" ] || exit 1
     grep -q "/tree/$C\"" "$S/index.html" || { echo "$S is not from $C (tools/release.sh site)" >&2; exit 1; }
+    # A first visit waits for this list, which is a third of its size when compressed
+    gzip -dc "$S/manifest.json.gz" 2>/dev/null | cmp -s - "$S/manifest.json" || { echo "$S/manifest.json.gz is missing or another list (tools/web.sh relay writes both)" >&2; exit 1; }
     servers_of "$C" FETCH_HEAD :latest
     [ $bad_servers = 0 ] || { echo "make them first (tools/release.sh servers)" >&2; exit 1; }
     tree "$C" "$D"
