@@ -122,13 +122,13 @@ export class LaterPacks {
     }
   }
 
-  /** The game will open a file of this pack and goes on meanwhile: true while the pack is on its way. It comes
-   *  before the others now, though after what every game needs. */
-  soon(sha: string): boolean {
+  /** The game will open a file of this pack and goes on meanwhile: how many bytes are still to come, 0 when the
+   *  file can be opened. The pack comes before the others now, though after what every game needs. */
+  soon(sha: string): number {
     const w = this.list.get(sha);
-    if (!w || !comes(w)) return false;
+    if (!w || !comes(w)) return 0;
     this.wanted.add(sha);
-    return true;
+    return Math.max(1, inParts(w) ? w.pack.size - w.arrived : sentSize(w.pack));
   }
 
   /** The game opens a file of this pack: it is here when this returns true. */
@@ -231,7 +231,10 @@ export class LaterPacks {
           throw new Error('it arrived damaged');
         }
         // The game may have fetched it itself while this was waiting
-        if (this.list.has(pack.sha256)) await this.arrived(w, data, whole?.blob);
+        if (this.list.has(pack.sha256)) {
+          await this.arrived(w, data, whole?.blob);
+          this.host.report?.(`${pack.id} is here`);
+        }
         failures = 0;
       } catch (e) {
         if (abort.signal.aborted) continue;

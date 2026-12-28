@@ -208,11 +208,11 @@ test('in a room the game goes on while a pack comes, and what it wants comes fir
     const [units, maps, campaign, mp] = ['units', 'maps', 'campaign/', 'maps-mp'].map((id) => packOf(packs, id));
     const v = await f.visit(new MemoryAssetCache());
     f.requests.length = 0;
-    assert.equal(v.later.soon(mp.sha256), true);
+    assert.equal(v.later.soon(mp.sha256), mp.sent ?? mp.size);
     assert.deepEqual(f.requests, [], 'the game does not wait');
     await v.later.run();
     assert.deepEqual(f.requests, [units, mp, maps, campaign].map(asset));
-    assert.equal(v.later.soon(mp.sha256), false, 'it is here');
+    assert.equal(v.later.soon(mp.sha256), 0, 'it is here');
     assert.equal(v.read('MapsMP/x/x.dat'), 'mp dat');
     assert.ok(!f.requests.some((r) => r.startsWith('sync')));
 
@@ -220,7 +220,7 @@ test('in a room the game goes on while a pack comes, and what it wants comes fir
     rmSync(join(f.site, asset(mp)));
     const w = await f.visit(new MemoryAssetCache());
     await w.later.run();
-    assert.equal(w.later.soon(mp.sha256), false);
+    assert.equal(w.later.soon(mp.sha256), 0);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

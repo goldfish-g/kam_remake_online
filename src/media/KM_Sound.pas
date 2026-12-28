@@ -121,6 +121,7 @@ uses
   Dialogs,
   {$IFDEF WDC} UITypes, {$ENDIF}
   {$IFDEF KMR_WEB}KM_WebThreads,{$ENDIF}
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   {$IFNDEF NO_OGG_SOUND}
   Codec, VorbisFile,
   {$ENDIF}
@@ -500,6 +501,10 @@ begin
   Result := -1;
   if not fIsSoundInitialized then Exit;
   if (aSoundID = sfxNone) and (aFile = '') then Exit;
+  {$IFDEF KMR_BROWSER}
+  // In a room with others nobody waits for a sound that is still on its way: this time it is not heard
+  if (aSoundID = sfxNone) and HostToCome(aFile) then Exit;
+  {$ENDIF}
 
   // Do not play game sounds, if game is ready to stop
   if (aSoundType = stGame) and (gGame <> nil) and gGame.ReadyToStop then

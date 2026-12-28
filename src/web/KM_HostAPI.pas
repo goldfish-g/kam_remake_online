@@ -109,8 +109,9 @@ procedure sys_request_import;
 function sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool;
 procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer);
 // Whether a file is still on its way to the page while others wait for the game's word in a room: opening
-// it would hold the game up, and their server gives up who is silent for long. The page has it come soon
-function sys_to_come(aPath: PAnsiChar; aLen: Integer): LongBool;
+// it would hold the game up, and their server gives up who is silent for long. The page has it come soon, and
+// says how many KB are missing; 0: open it
+function sys_to_come(aPath: PAnsiChar; aLen: Integer): Integer;
 
 // Pascal-side helpers over the raw calls
 procedure HostLog(aLevel: Integer; const aText: string);
@@ -125,6 +126,7 @@ procedure HostPointInFile(aNumber: Integer; const aFileName: string; aPlace: Car
 procedure HostOfferDownload(const aPath: string);
 function HostIsOwn(const aPath: string): Boolean;
 function HostToCome(const aPath: string): Boolean;
+function HostKBToCome(const aPath: string): Integer;
 procedure HostRequestRemove(const aPath: string);
 procedure HostQuestion(aDialog, aButtons: Integer; const aText: string);
 procedure HostLoading(aStep, aTotal: Integer; const aText: string);
@@ -251,9 +253,9 @@ procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer);
 begin
 end;
 
-function sys_to_come(aPath: PAnsiChar; aLen: Integer): LongBool;
+function sys_to_come(aPath: PAnsiChar; aLen: Integer): Integer;
 begin
-  Result := False;
+  Result := 0;
 end;
 
 procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool);
@@ -297,7 +299,7 @@ procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer); external 'sys' na
 procedure sys_request_import; external 'sys' name 'sys_request_import';
 function sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool; external 'sys' name 'sys_is_own';
 procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer); external 'sys' name 'sys_request_remove';
-function sys_to_come(aPath: PAnsiChar; aLen: Integer): LongBool; external 'sys' name 'sys_to_come';
+function sys_to_come(aPath: PAnsiChar; aLen: Integer): Integer; external 'sys' name 'sys_to_come';
 procedure sys_film_play(aNumber: Integer; aPath: PAnsiChar; aLen: Integer; aVolume: Single; aStretch: LongBool); external 'sys' name 'sys_film_play';
 procedure sys_film_do(aNumber, aDo: Integer); external 'sys' name 'sys_film_do';
 procedure sys_view(aKind: Integer; aTyping: LongBool); external 'sys' name 'sys_view';
@@ -405,6 +407,12 @@ end;
 
 
 function HostToCome(const aPath: string): Boolean;
+begin
+  Result := HostKBToCome(aPath) > 0;
+end;
+
+
+function HostKBToCome(const aPath: string): Integer;
 var
   s: UTF8String;
 begin

@@ -389,7 +389,7 @@ function sysImports(): Record<string, (...a: any[]) => any> {
       if (!net?.busy) return 0; // nobody else has to wait
       const node = files!.resolve(files!.root, text(ptr, len));
       const want = node?.kind === 'file' ? node.lazy : undefined;
-      return want?.pack && !want.blob && packs?.soon(want.pack) ? 1 : 0;
+      return want?.pack && !want.blob ? Math.ceil((packs?.soon(want.pack) ?? 0) / 1024) : 0;
     },
     // The films, above the game's picture (web/shell/film.ts). The page fetches what the browser lacks
     sys_film_play: (number: number, ptr: number, len: number, volume: number, stretch: number) => {

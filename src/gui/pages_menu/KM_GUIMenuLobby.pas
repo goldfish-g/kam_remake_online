@@ -37,6 +37,9 @@ type
     fMapsSortUpdateNeeded: Boolean;
     fMainHeight: Integer;
     fPanelDescBaseTop: Integer;
+    {$IFDEF KMR_BROWSER}
+    fGameToCome: Boolean; // what every game loads may still be on its way
+    {$ENDIF}
 
     procedure UpdateMappings;
     procedure UpdateSpectatorDivide;
@@ -138,6 +141,7 @@ type
     procedure UpdateDropColor_BlockColSel(I: Integer);
     {$IFDEF KMR_BROWSER}
     procedure LayoutForFingers;
+    procedure LookForGame;
     {$ENDIF}
   protected
     Panel_Lobby: TKMPanel;
@@ -229,7 +233,7 @@ uses
   KM_MapTypes, KM_MapUtilsExt,
   KM_GameAppSettings,
   KM_ServerSettings
-  {$IFDEF KMR_BROWSER}, KM_WebControls{$ENDIF};
+  {$IFDEF KMR_BROWSER}, KM_WebControls, KM_HostAPI{$ENDIF};
 
 const
   PANEL_SETUP_OPTIONS_TOP = 574;
@@ -275,6 +279,35 @@ end;
 
 
 {$IFDEF KMR_BROWSER}
+// Nobody begins a game, or is ready for one, before the pictures every game loads are here (KM_HostAPI): the game
+// would stand still for them, and the server gives up who is silent for 20 seconds. The button says what is missing
+procedure TKMMenuLobby.LookForGame;
+var
+  missing: Integer;
+  cap: UnicodeString;
+begin
+  if not fGameToCome or not Panel_Lobby.Visible then Exit;
+  missing := HostKBToCome(ExeDir + 'data' + PathDelim + 'Sprites' + PathDelim + 'Units_a.rxx');
+  fGameToCome := missing > 0;
+  if gNetworking.IsHost then
+  begin
+    Button_Start.Enabled := not fGameToCome and IsGameStartAllowed(gNetworking.CanStart);
+    if gNetworking.CanStart in [gsmNoStartWithWarn, gsmStartWithWarn] then
+      cap := gResTexts[TX_MENU_LOBBY_TRY_TO_START]
+    else
+      cap := gResTexts[TX_LOBBY_START];
+  end
+  else
+  begin
+    Button_Start.Enabled := not fGameToCome;
+    cap := gResTexts[TX_LOBBY_READY];
+  end;
+  if fGameToCome then
+    cap := cap + Format(' (%d MB)', [(missing + 1023) div 1024]);
+  Button_Start.Caption := cap;
+end;
+
+
 // A phone's keyboard comes over the lower half of the screen. So the chat is above, as it is in the game, and the
 // players are below it; the window for the room's password is higher up
 procedure TKMMenuLobby.LayoutForFingers;
@@ -1153,6 +1186,9 @@ begin
   TrackBar_SpeedAfterPT.ThumbText := 'x1';
 
   Lobby_OnMapName('');
+  {$IFDEF KMR_BROWSER}
+  fGameToCome := True; // LookForGame knows soon
+  {$ENDIF}
 
   //Setup for Host
   if aKind = lpkHost then
@@ -2030,7 +2066,7 @@ begin
   CheckBox_Spectators.Checked := gNetworking.Room.SpectatorsAllowed;
   if gNetworking.IsHost then
   begin
-    Button_Start.Enabled := IsGameStartAllowed(gNetworking.CanStart);
+    Button_Start.Enabled := IsGameStartAllowed(gNetworking.CanStart) {$IFDEF KMR_BROWSER} and not fGameToCome {$ENDIF};
     if gNetworking.CanStart in [gsmNoStartWithWarn, gsmStartWithWarn] then
       Button_Start.Caption := gResTexts[TX_MENU_LOBBY_TRY_TO_START]
     else
@@ -3057,6 +3093,9 @@ procedure TKMMenuLobby.UpdateState;
 begin
   fMapsMP.UpdateState;
   fSavesMP.UpdateState;
+  {$IFDEF KMR_BROWSER}
+  LookForGame;
+  {$ENDIF}
 
   if (fLastTimeResetBans <> 0) and (TimeSince(fLastTimeResetBans) > RESET_BANS_COOLDOWN) then
   begin
