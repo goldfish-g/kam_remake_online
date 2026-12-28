@@ -172,9 +172,28 @@ var
     end;
   end;
 
+  // Others are waited for: its two texts are wider than an upright phone and are broken there
+  procedure FitWaiting(aNarrow: Boolean);
+
+    procedure Put(aLabel: TKMLabel; aTop: Integer);
+    begin
+      aLabel.WordWrap := aNarrow;
+      aLabel.Width := IfThen(aNarrow, Panel_Main.Width - 16, 0);
+      aLabel.Left := (Panel_NetWaitMsg.Width - aLabel.Width) div 2;
+      aLabel.Top := aTop;
+    end;
+
+  begin
+    Put(Label_NetWait, IfThen(aNarrow, 66, 77));
+    Put(Label_NetDropPlayersDelay, IfThen(aNarrow, 106, 115));
+    Panel_NetWaitButtons.Top := IfThen(aNarrow, 150, 140);
+    Panel_NetWaitConfirm.Top := IfThen(aNarrow, 190, 180);
+  end;
+
 begin
   if not gFingerScreen or (Panel_Strip = nil) then Exit;
 
+  FitWaiting(Panel_Main.Width < 600);
   atLeft := GetToolbarWidth;
   Image_Chat.Left := atLeft;
   Label_ChatUnread.Left := atLeft;
