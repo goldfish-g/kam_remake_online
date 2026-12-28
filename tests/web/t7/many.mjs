@@ -3,11 +3,12 @@
 // full speed, and goes on for the others. Site, relay and game server are in this container, as for multi.mjs, and what
 // each takes of memory, processor and line is written down every minute.
 //
-// Usage: many.mjs [seconds] [players: kinds as in multi.mjs, separated by commas] [who goes]
+// Usage: many.mjs [seconds] [players: kinds as in multi.mjs, separated by commas] [who goes] [pictures a second]
 //   menu   the last one leaves the game by its menu
 //   tab    the last one's browser is closed; the first drops them when the game offers it
 //   host   the first one's browser is closed; the second is the host then, and drops them
 //   stay   nobody goes
+// The pictures are drawn by the processor, so each browser draws five a second unless told otherwise.
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 // @ts-ignore the site has it
@@ -15,7 +16,7 @@ import { writeZip } from '/w/site/worker/zip.js';
 import { OUT, load, serve, sleep, until } from './lib.mjs';
 import { company, start as startNoted } from './players.mjs';
 
-const [seconds = '300', kinds = 'chromium,firefox,iphone,closed', goes = 'menu'] = process.argv.slice(2);
+const [seconds = '300', kinds = 'chromium,firefox,iphone,closed', goes = 'menu', pictures = '5'] = process.argv.slice(2);
 const NAMES = ['Anna', 'Bert', 'Cleo', 'Dora', 'Emil', 'Fina'];
 let failures = 0;
 const from = Date.now();
@@ -29,14 +30,15 @@ const clock = () => ((Date.now() - from) / 1000).toFixed(1).padStart(6);
 const diary = [];
 const note = (who) => (l) => diary.push(`${clock()} ${who}: ${l.slice(0, 300)}`);
 
+process.env.KMR_RELAYED = '1'; // the server takes the relay's word for who comes (-tell)
 const server = startNoted('/with/server/KaM_DedicatedServer', [], '/with/server', note);
-const relay = startNoted('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-proxies', '1'], undefined, note);
+const relay = startNoted('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-tell', '-proxies', '1'], undefined, note);
 process.env.RELAY = '127.0.0.1:8090';
 const site = await serve();
 const health = () => fetch('http://127.0.0.1:8080/relay/health').then((r) => r.text(), (e) => e.message);
 const connected = async (n) => new RegExp(`^ok ${n}\\b`).test(await health());
 
-const player = company({ note, all: true, pictures: +(process.env.PICTURES ?? 5) });
+const player = company({ note, all: true, pictures: +pictures });
 const players = [];
 for (const [i, kind] of kinds.split(',').entries()) players.push({ ...await player(kind, NAMES[i], 8080), kind });
 const [host, ...guests] = players;
