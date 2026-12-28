@@ -1,0 +1,29 @@
+compile	t_c4_tproc exnref
+compile	t_c4_tproc native
+exnref	b.abstract-call (host caught)
+exnref	b.int-div-by-zero (host caught)
+exnref	c.string.implicit-unicode-roundtrip
+exnref	c.strings (unhandled exception)
+exnref	c.thread.monitor (host caught)
+exnref	x.regex (host caught)
+exnref-opt	b.abstract-call (host caught)
+exnref-opt	b.int-div-by-zero (host caught)
+exnref-opt	c.string.implicit-unicode-roundtrip
+exnref-opt	c.strings (unhandled exception)
+exnref-opt	c.thread.monitor (host caught)
+exnref-opt	x.regex (host caught)
+native	b.overflow-check
+native	c.float.double-add
+native	c.string.implicit-unicode-roundtrip
+native	c.strings (unhandled exception)
+native	c.thread.monitor (unhandled exception)
+native	d.big-set (unhandled exception)
+native	d.invoke.record-12-bytes.ps-style
+native	d.invoke.record-8-bytes.ps-style
+native	d.set-of-64 (unhandled exception)
+native	d.variant (unhandled exception)
+native	f.exists.backslashes
+native	f.exists.directory
+native	f.exists.other-case
+native	f.find.mask-ignores-case
+native	f.read (unhandled exception)

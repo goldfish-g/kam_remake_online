@@ -1,0 +1,61 @@
+# Does it build, and do the tests pass that need none of the original game's files? (Docs/WebPort/WORK.md, P0.5)
+# What each step does: tools/ci.sh, which runs the same anywhere else
+name: Checks
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  TOOLCHAIN: /tmp/toolchain/image.tar.gz
+
+jobs:
+  # The compiler, Free Pascal's development version with our patches, takes some twenty minutes to build. That
+  # happens when docker/toolchain has changed, and when nothing was pushed for a week, as GitHub then forgets it
+  toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - id: kept
+        uses: actions/cache@v6
+        with:
+          path: /tmp/toolchain
+          key: toolchain-1-${{ hashFiles('docker/toolchain/**') }}
+          lookup-only: true
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: tools/ci.sh toolchain "$TOOLCHAIN"
+
+  page-and-relay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      IMAGE: node:26-bookworm-slim
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/ci.sh lint
+      - run: tools/ci.sh units
+      - run: tools/ci.sh relay
+
+  build:
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [game, fixes server, smoke]
+    name: ${{ matrix.check }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: git submodule update --init --depth 1 src/ext/pascalscript_submodule
+      - uses: actions/cache/restore@v6
+        with:
+          path: /tmp/toolchain
+          key: toolchain-1-${{ hashFiles('docker/toolchain/**') }}
+          fail-on-cache-miss: true
+      - run: tools/ci.sh toolchain "$TOOLCHAIN"
+      - run: tools/ci.sh ${{ matrix.check }}
