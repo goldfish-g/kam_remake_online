@@ -3,7 +3,9 @@
 // beginning, with every file's size, and arrive while the game runs, one after another. When the game
 // opens a file whose pack is not here yet, that pack is fetched at once, and the game waits for it. A
 // pack marked 'asked' comes in no other way. A download that broke off, or that the game cannot wait
-// for, goes on from where it was, unless the whole pack compressed is less than what is missing. What
+// for, goes on from where it was, unless the whole pack compressed is less than what is missing. In a
+// room with others the game does not wait but asks for what it will want (soon), as their server gives
+// up who is silent for 20 seconds. What
 // compression does not shrink comes in pieces: Chromium goes on loading what is called off for as long
 // as the game holds this thread up, so it should not be much.
 //
@@ -42,6 +44,8 @@ interface Waiting { pack: ManifestPack; files: OnDemand[]; data?: Uint8Array; ar
 // So often a pack may come damaged, or not be on the server, before it is left alone until the next visit
 const FAULTS = 3;
 const comes = ({ pack, faults }: Waiting): boolean => pack.later !== 'asked' && faults < FAULTS;
+// What every game opens as it begins
+const EVERY_GAME = ['units', 'sounds'];
 
 /** The bytes a pack takes on its way here. */
 export const sentSize = (p: ManifestPack): number => p.sent ?? p.size;
@@ -62,6 +66,7 @@ export class LaterPacks {
   private list = new Map<string, Waiting>(); // by hash, in the order they are fetched
   private under: { sha: string; abort: AbortController } | undefined;
   private failedAt = -Infinity; // when the game last asked in vain
+  private wanted = new Set<string>(); // by hash: asked for with soon()
   private spare: ArrayBuffer | undefined; // what the last pack was loaded into
   private total = 0;
   private here = 0;
@@ -78,7 +83,12 @@ export class LaterPacks {
     if (pack.later !== 'asked') this.total += sentSize(pack);
   }
 
-  private get next(): Waiting | undefined { return [...this.list.values()].find(comes); }
+  private get next(): Waiting | undefined {
+    const all = [...this.list.values()].filter(comes);
+    const first = this.wanted.size > 0
+      ? all.find((w) => EVERY_GAME.includes(w.pack.id)) ?? all.find((w) => this.wanted.has(w.pack.sha256)) : undefined;
+    return first ?? all[0];
+  }
 
   /** How many are still to come by themselves. */
   get left(): number { return [...this.list.values()].filter(comes).length; }
@@ -110,6 +120,15 @@ export class LaterPacks {
       // Storage full: it stays in memory for this visit, and is fetched again at the next
       this.host.report?.(`${pack.id} was not kept: ${e instanceof Error ? e.message : e}`);
     }
+  }
+
+  /** The game will open a file of this pack and goes on meanwhile: true while the pack is on its way. It comes
+   *  before the others now, though after what every game needs. */
+  soon(sha: string): boolean {
+    const w = this.list.get(sha);
+    if (!w || !comes(w)) return false;
+    this.wanted.add(sha);
+    return true;
   }
 
   /** The game opens a file of this pack: it is here when this returns true. */

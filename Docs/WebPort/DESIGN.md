@@ -221,6 +221,7 @@ procedure sys_offer_download(aPath: PAnsiChar; aLen: Integer);                  
 procedure sys_request_import;                                                            // host asks for files, checks and stores them, calls kmr_files_imported
 function  sys_is_own(aPath: PAnsiChar; aLen: Integer): LongBool;                          // whether a file or folder of the game is one the player brought in (6.5)
 procedure sys_request_remove(aPath: PAnsiChar; aLen: Integer);                           // host asks whether to take it out, does so, calls kmr_files_imported without a name
+function  sys_to_come(aPath: PAnsiChar; aLen: Integer): LongBool;                        // while a server waits for the game's word: whether the file is still on its way, which then comes soon (7.2)
 function  sys_tz_offset_minutes: Integer;
 procedure sys_crash(aText: PAnsiChar; aLen: Integer);
 procedure sys_raised;                                // added in P6.10: an exception is being raised, the host notes where

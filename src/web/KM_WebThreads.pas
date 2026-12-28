@@ -16,7 +16,8 @@ unit KM_WebThreads;
 
   What else a thread would do differently, and why it does not matter here:
   - Execute runs to completion in one go. TThread.Synchronize, which the scanners call, runs
-    its method at once on the main thread.
+    its method at once on the main thread. An Execute that has to wait for something calls
+    GoOnLater and returns: it is called again at the next RunPending.
   - WaitFor runs a queued object on the spot, as waiting on the main thread processes a
     thread's Synchronize calls. An object terminated before it ran skips Execute; its
     OnTerminate still fires. }
@@ -33,6 +34,8 @@ type
     fStarted: Boolean;
     fFinished: Boolean;
     fTerminated: Boolean;
+    fGoesOn: Boolean;
+    fIsWaitedFor: Boolean;
     fFreeOnTerminate: Boolean;
     fOnTerminate: TNotifyEvent;
     fFatalException: TObject;
@@ -41,6 +44,10 @@ type
     procedure Run;
   protected
     procedure Execute; virtual;
+    // For Execute: there is more to do, at the next RunPending
+    procedure GoOnLater;
+    // Somebody waits for the end: Execute has to come to it now, whatever it takes
+    property IsWaitedFor: Boolean read fIsWaitedFor;
     property Terminated: Boolean read fTerminated;
   public
     constructor Create(aCreateSuspended: Boolean);
@@ -74,6 +81,7 @@ uses
 
 var
   gPending: TList<TKMInlineThread>;
+  gGoOn: TList<TKMInlineThread>; // has run in this RunPending, and goes on at the next
   gRunCount: Integer;
 
 
@@ -88,7 +96,10 @@ destructor TKMInlineThread.Destroy;
 begin
   // Freed before it ran: it must not run later
   if gPending <> nil then
+  begin
     gPending.Remove(Self);
+    gGoOn.Remove(Self);
+  end;
   fFatalException.Free;
   inherited;
 end;
@@ -121,6 +132,8 @@ begin
     gPending.Delete(0);
     thread.Run;
   end;
+  gPending.AddRange(gGoOn);
+  gGoOn.Clear;
 end;
 
 
@@ -143,15 +156,28 @@ begin
 end;
 
 
+procedure TKMInlineThread.GoOnLater;
+begin
+  fGoesOn := True;
+end;
+
+
 procedure TKMInlineThread.Run;
 begin
   Inc(gRunCount);
+  fGoesOn := False;
   if not fTerminated then
   try
     Execute;
   except
     // An exception ends a thread quietly and stays in FatalException
     fFatalException := TObject(AcquireExceptionObject);
+  end;
+
+  if fGoesOn and not fTerminated and not fIsWaitedFor and (fFatalException = nil) then
+  begin
+    gGoOn.Add(Self);
+    Exit;
   end;
   fFinished := True;
 
@@ -180,17 +206,20 @@ end;
 function TKMInlineThread.WaitFor: Integer;
 begin
   Result := 0;
-  if fStarted and not fFinished and (gPending.Remove(Self) >= 0) then
+  fIsWaitedFor := True;
+  if fStarted and not fFinished and ((gPending.Remove(Self) >= 0) or (gGoOn.Remove(Self) >= 0)) then
     Run;
 end;
 
 
 initialization
   gPending := TList<TKMInlineThread>.Create;
+  gGoOn := TList<TKMInlineThread>.Create;
 
 finalization
   // Objects still queued at exit never ran; their owners free them, or nobody does, as with a
   // thread still running at exit
   FreeAndNil(gPending);
+  FreeAndNil(gGoOn);
 
 end.

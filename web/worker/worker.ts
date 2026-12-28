@@ -139,6 +139,8 @@ function givePoint(number: number, data = new Uint8Array(0)): void {
   game.kmr_free(ptr);
 }
 let files: MemFS | undefined;
+let packs: LaterPacks | undefined; // those still to come (later.ts)
+let net: Net | undefined;
 let revision = '';
 let presented = false;
 let stepFrom = 0;
@@ -383,6 +385,12 @@ function sysImports(): Record<string, (...a: any[]) => any> {
     // Something in the game's folders that the player brought in: whether it is, and to take it out again
     sys_is_own: (ptr: number, len: number) => (isOwn(files!, text(ptr, len)) ? 1 : 0),
     sys_request_remove: (ptr: number, len: number) => post('askRemove', { path: text(ptr, len) }),
+    sys_to_come: (ptr: number, len: number) => {
+      if (!net?.busy) return 0; // nobody else has to wait
+      const node = files!.resolve(files!.root, text(ptr, len));
+      const want = node?.kind === 'file' ? node.lazy : undefined;
+      return want?.pack && !want.blob && packs?.soon(want.pack) ? 1 : 0;
+    },
     // The films, above the game's picture (web/shell/film.ts). The page fetches what the browser lacks
     sys_film_play: (number: number, ptr: number, len: number, volume: number, stretch: number) => {
       const node = files!.resolve(files!.root, text(ptr, len));
@@ -769,7 +777,7 @@ async function start(m: StartMessage): Promise<void> {
       },
     },
   });
-  later = assets.later;
+  later = packs = assets.later;
   const MB = (n: number) => (n / 1048576).toFixed(1);
   console.log(`[assets] ${assets.manifest.gameRevision}: ${assets.files} files in packs, ${MB(assets.fetchedBytes)} MB fetched, `
     + `${MB(assets.cachedBytes)} MB from the cache, ${MB(assets.madeBytes)} MB made from older packs, ${later.left} packs to come; ${assets.lazy} on-demand files, ${assets.lazyCached} of them kept; `
@@ -801,11 +809,12 @@ async function start(m: StartMessage): Promise<void> {
   glBackend.dry = !!m.stats?.dry;
   if (m.stats) renderer = glBackend.renderer();
   online = assets.manifest.relay === true && !mine;
+  net = new Net(SITE, (line) => console.log(`[net] ${line}`), (on) => post('online', { on }));
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.importsFor(module),
     sys: sysImports(),
     audio: audioImports(fs),
-    net: netImports(new Net(SITE, (line) => console.log(`[net] ${line}`), (on) => post('online', { on })), () => online, (ptr, len) => new Uint8Array(game!.memory.buffer, ptr >>> 0, len)),
+    net: netImports(net, () => online, (ptr, len) => new Uint8Array(game!.memory.buffer, ptr >>> 0, len)),
     gl: glBackend.imports(),
   } as WebAssembly.Imports);
   game = instance.exports as unknown as GameExports;

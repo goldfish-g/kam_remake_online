@@ -219,9 +219,16 @@ type
   private
     fMapKinds: TKMMapKindSet;
     fOnComplete: TNotifyEvent;
+    {$IFDEF KMR_BROWSER}
+    fToCome: TStringList; // names of maps that are on their way to the page, each with its kind
+    fAskedAt: Cardinal;
+    function HasToCome(const aName: UnicodeString; aKind: TKMMapKind): Boolean;
+    procedure ProcessArrived;
+    {$ENDIF}
     procedure ProcessMap(const aPath: UnicodeString; aKind: TKMMapKind); virtual; abstract;
   public
     constructor Create(aMapKinds: TKMMapKindSet; aOnComplete: TNotifyEvent = nil);
+    {$IFDEF KMR_BROWSER}destructor Destroy; override;{$ENDIF}
     procedure Execute; override;
   end;
 
@@ -305,6 +312,7 @@ uses
   KM_MissionScript_Info,
   KM_ScriptPreProcessor, KM_ScriptFilesCollection,
   KM_ResLocales, KM_ResTypes,
+  {$IFDEF KMR_BROWSER}KM_HostAPI,{$ENDIF}
   KM_CommonUtils, KM_Log, KM_MapUtils, KM_Utils;
 
 const
@@ -1913,12 +1921,71 @@ begin
 end;
 
 
+{$IFDEF KMR_BROWSER}
+destructor TTCustomMapsScanner.Destroy;
+begin
+  fToCome.Free;
+  inherited;
+end;
+
+
+// In a room the game may not stand still for maps that are on their way: the server gives up who is silent for
+// 20 seconds. They are gone through as they arrive
+function TTCustomMapsScanner.HasToCome(const aName: UnicodeString; aKind: TKMMapKind): Boolean;
+begin
+  Result := not IsWaitedFor
+    and (HostToCome(TKMapsCollection.FullPath(aName, '.dat', aKind)) or HostToCome(TKMapsCollection.FullPath(aName, '.map', aKind)));
+end;
+
+
+procedure TTCustomMapsScanner.ProcessArrived;
+const
+  ASK_EVERY_MS = 200;
+var
+  I: Integer;
+  MK: TKMMapKind;
+begin
+  if (TimeSince(fAskedAt) >= ASK_EVERY_MS) or IsWaitedFor then
+  begin
+    for I := fToCome.Count - 1 downto 0 do
+    begin
+      if Terminated then Break;
+      MK := TKMMapKind(PtrUInt(fToCome.Objects[I]));
+      if HasToCome(fToCome[I], MK) then Continue;
+      try
+        ProcessMap(fToCome[I], MK);
+      except
+        on E: Exception do
+          gLog.AddTime('Error loading map "%s"', [fToCome[I]]);
+      end;
+      fToCome.Delete(I);
+    end;
+    fAskedAt := TimeGet;
+  end;
+
+  if fToCome.Count > 0 then
+    GoOnLater
+  else
+  if not Terminated and Assigned(fOnComplete) then
+    fOnComplete(Self);
+end;
+{$ENDIF}
+
+
 procedure TTCustomMapsScanner.Execute;
 var
   searchRec: TSearchRec;
   pathToMaps: string;
   MK: TKMMapKind;
 begin
+  {$IFDEF KMR_BROWSER}
+  if fToCome <> nil then
+  begin
+    ProcessArrived;
+    Exit;
+  end;
+  fToCome := TStringList.Create;
+  {$ENDIF}
   try
     for MK in fMapKinds do
     begin
@@ -1933,6 +2000,13 @@ begin
           and FileExists(TKMapsCollection.FullPath(searchRec.Name, '.dat', MK))
           and FileExists(TKMapsCollection.FullPath(searchRec.Name, '.map', MK)) then
           begin
+            {$IFDEF KMR_BROWSER}
+            if HasToCome(searchRec.Name, MK) then
+            begin
+              fToCome.AddObject(searchRec.Name, TObject(PtrUInt(Ord(MK))));
+              Continue;
+            end;
+            {$ENDIF}
             try
               ProcessMap(searchRec.Name, MK);
             except
@@ -1946,6 +2020,14 @@ begin
       end;
     end;
   finally
+    {$IFDEF KMR_BROWSER}
+    if fToCome.Count > 0 then
+    begin
+      fAskedAt := TimeGet;
+      GoOnLater;
+    end
+    else
+    {$ENDIF}
     if not Terminated and Assigned(fOnComplete) then
       fOnComplete(Self);
   end;

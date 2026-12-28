@@ -201,6 +201,31 @@ test('a file the game opens before its pack has come brings the pack at once, an
   }
 });
 
+test('in a room the game goes on while a pack comes, and what it wants comes first, after what every game needs', async () => {
+  const f = fixture();
+  try {
+    const { packs } = buildAssets(f.game, f.site, 'r1').manifest;
+    const [units, maps, campaign, mp] = ['units', 'maps', 'campaign/', 'maps-mp'].map((id) => packOf(packs, id));
+    const v = await f.visit(new MemoryAssetCache());
+    f.requests.length = 0;
+    assert.equal(v.later.soon(mp.sha256), true);
+    assert.deepEqual(f.requests, [], 'the game does not wait');
+    await v.later.run();
+    assert.deepEqual(f.requests, [units, mp, maps, campaign].map(asset));
+    assert.equal(v.later.soon(mp.sha256), false, 'it is here');
+    assert.equal(v.read('MapsMP/x/x.dat'), 'mp dat');
+    assert.ok(!f.requests.some((r) => r.startsWith('sync')));
+
+    // One that does not come by itself has to be opened as ever, so that the player hears of it
+    rmSync(join(f.site, asset(mp)));
+    const w = await f.visit(new MemoryAssetCache());
+    await w.later.run();
+    assert.equal(w.later.soon(mp.sha256), false);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('a download that broke off goes on from where it was, also when the game cannot wait for it', async () => {
   const f = fixture();
   try {

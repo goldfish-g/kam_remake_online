@@ -185,7 +185,9 @@ export class Persister {
         names.push(...part.put.map((r) => (r.whiteout ? `-${r.path}` : r.path)), ...part.remove.map((k) => `-${k}`));
       }
       this.failures = 0;
-      const shown = names.slice(0, 8).join(', ') + (names.length > 8 ? `, and ${names.length - 8} more` : '');
+      // The caches the game makes of its maps come by the hundred, and are named last
+      const told = [...names].sort((a, b) => +a.endsWith('.mi') - +b.endsWith('.mi'));
+      const shown = told.slice(0, 8).join(', ') + (told.length > 8 ? `, and ${told.length - 8} more` : '');
       this.report(`kept ${files} file(s), ${(bytes / 1024).toFixed(0)} KB; removed ${names.length - files}: ${shown}`);
     } catch (e) {
       // The parts after this one are still among the changes

@@ -92,6 +92,24 @@ test('bytes both ways, in order, in pieces as large as the game takes them', asy
   assert.equal(net.state(id), NO_LINE);
 });
 
+test('the others may wait for the game from the first word to the last', async () => {
+  const net = new Net(site);
+  assert.equal(net.busy, false);
+  const id = net.open('kmr-game', 56789);
+  assert.equal(net.busy, true);
+  const n = sockets.length;
+  await until(() => sockets.length > n);
+  sockets.at(-1)!.write(frame(1, Buffer.from('connected')));
+  await until(() => net.state(id) === OPEN);
+  assert.equal(net.busy, true);
+  net.close(id);
+  assert.equal(net.busy, false);
+  const refused = net.open('4001', 1);
+  await until(() => net.state(refused) === REFUSED);
+  assert.equal(net.busy, false);
+  net.close(refused);
+});
+
 test('why there is no connection', async () => {
   const net = new Net(site);
   for (const [code, state] of [[4001, REFUSED], [4002, NO_ANSWER], [4003, NO_LINE], [1011, NO_LINE]]) {

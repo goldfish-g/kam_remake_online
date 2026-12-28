@@ -38,6 +38,8 @@
 //   slow4    its page's thread is four times as slow
 //   stalls   its page's thread stands still for a while now and then
 //   uneven   its line to the server is slow, and stands still for up to three seconds now and then
+//   first5   the second is here for the first time, on a line of 5 Mbit/s, and joins while most of the game is still
+//            to come; firsthost5: the first one, who makes the room
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -45,7 +47,7 @@ import { connect, createServer } from 'node:net';
 // @ts-ignore the site has it
 import { writeZip } from '/w/site/worker/zip.js';
 import { Ears, STALLS } from './ears.mjs';
-import { OUT, load, serve, sleep, until } from './lib.mjs';
+import { OUT, line as lineOf, load, serve, sleep, until } from './lib.mjs';
 import { company, start as startNoted } from './players.mjs';
 
 const [parts = 'play,drop', seconds = '60', first = 'chromium', second = 'chromium'] = process.argv.slice(2);
@@ -99,6 +101,8 @@ check('the relay answers through the site', /^ok/.test(await health()), await he
 // The second player's own line to the site, which can be cut
 const lines = new Set();
 let cut = false;
+const [, slowHost, mbit] = /\bfirst(host)?(\d+)\b/.exec(parts) ?? [];
+if (mbit) lineOf(+mbit, 8083, 8080);
 createServer((here) => {
   if (cut) return void here.destroy();
   const there = connect(8080, '127.0.0.1');
@@ -149,7 +153,7 @@ createServer((here) => {
   }
 }).listen(8082, '127.0.0.1');
 if (parts.includes('uneven')) setInterval(() => { standsUntil = Date.now() + 500 + Math.random() * 2500; }, 11000);
-const a = await player(first, 'Anna', parts.includes('uneven') ? 8082 : 8080), b = await player(hiding ? 'played' : second, 'Bert', 8081);
+const a = await player(first, 'Anna', parts.includes('uneven') ? 8082 : slowHost ? 8083 : 8080), b = await player(hiding ? 'played' : second, 'Bert', mbit && !slowHost ? 8083 : 8081);
 // A map of the first one's own: one of the game's under another name, dropped on the page
 const ownMap = parts.includes('map') || parts.includes('battle');
 const BATTLE = `
@@ -499,6 +503,7 @@ if (ears) {
   console.log(`       effects: ${JSON.stringify(await a.evaluate(() => kmrAudio.engine.stats()))}`);
 }
 for (const [name, times] of Object.entries(slow)) console.log(`       ${name} took long to answer: ${times.join('; ') || 'never'}`);
+if (mbit) check('the server has given nobody up', !server?.said.some((l) => l.includes('timed out')));
 await a.shot('9-end');
 await b.shot('9-end');
 for (const p of [a, b]) {

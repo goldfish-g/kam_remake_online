@@ -139,6 +139,11 @@ export class Net {
     line.socket.close();
   }
 
+  /** Whether somebody may be waiting for the game's word. */
+  get busy(): boolean {
+    return [...this.lines.values()].some((l) => l.state === CONNECTING || l.state === OPEN);
+  }
+
   private count(): void {
     const on = [...this.lines.values()].some((l) => l.state === OPEN);
     if (on !== this.on) this.online(on);
