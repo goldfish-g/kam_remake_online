@@ -17,11 +17,6 @@ native	c.float.double-add
 native	c.string.implicit-unicode-roundtrip
 native	c.strings (unhandled exception)
 native	c.thread.monitor (unhandled exception)
-native	d.big-set (unhandled exception)
-native	d.invoke.record-12-bytes.ps-style
-native	d.invoke.record-8-bytes.ps-style
-native	d.set-of-64 (unhandled exception)
-native	d.variant (unhandled exception)
 native	f.exists.backslashes
 native	f.exists.directory
 native	f.exists.other-case
