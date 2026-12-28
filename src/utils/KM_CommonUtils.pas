@@ -1448,6 +1448,7 @@ const
   R = 2836; // M mod A
 var
   C1, C2, NextSeed: integer;
+  {$IF DEFINED(FPC) AND DEFINED(CPUX86_64)} dividend: Extended; {$ENDIF}
 begin
   if not FEAT_CUSTOM_RANDOM then
   begin
@@ -1465,7 +1466,15 @@ begin
   else
     aSeed := NextSeed + M;
 
+  {$IF DEFINED(FPC) AND DEFINED(CPUX86_64)}
+  // Free Pascal would divide two integers in 64-bit precision here and the callers multiply in 80-bit, so that
+  // KaMRandom(MaxInt), the check stored with every command, came out one below the seed for about half of the seeds.
+  // With both in 80-bit (32-bit Delphi) or both in 64-bit precision (WebAssembly) it is the seed
+  dividend := aSeed;
+  Result := dividend / M;
+  {$ELSE}
   Result := aSeed / M;
+  {$ENDIF}
 end;
 
 
