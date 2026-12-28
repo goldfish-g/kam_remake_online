@@ -34,6 +34,7 @@
 //            one went live; both have the same revision number, so the game lets them play together
 //   map      they play a map of the first one's own, which the second gets from them
 //   battle   ... on which soldiers of both meet beside the first one's town every half a minute, and fight
+//   folder   ... with that script in a folder of the map (Scripts/), as four of the game's own maps have it
 //   moves    the first looks around on the map all the time, which moves all that is heard
 //   hidden   the second looks at another tab for that many seconds, in a browser nothing keeps awake
 //   saver    ... that is saving power and hears no sound of the game: Chromium freezes such a tab after five minutes
@@ -202,7 +203,9 @@ if (ownMap) {
     const data = (await readFile(`/w/site/assets/${pack.sha256}`)).subarray(f.offset, f.offset + f.size);
     files.push({ path: f.path.replaceAll('A New Dawn', 'A Field of Ours'), data: new Uint8Array(data) });
   }
-  if (parts.includes('battle')) files.push({ path: 'MapsMP/A Field of Ours/A Field of Ours.script', data: new TextEncoder().encode(BATTLE) });
+  const script = (path, text) => files.push({ path: `MapsMP/A Field of Ours/${path}.script`, data: new TextEncoder().encode(text) });
+  if (parts.includes('folder')) { script('A Field of Ours', '{$I Scripts/battle.script}\r\n'); script('Scripts/battle', BATTLE); }
+  else if (parts.includes('battle')) script('A Field of Ours', BATTLE);
   const zip = Buffer.from(await (await writeZip(files)).arrayBuffer()).toString('base64');
   await a.evaluate((zip) => {
     DataTransferItem.prototype.webkitGetAsEntry = () => null; // WebKit's cannot be read of a file that is made up
@@ -303,6 +306,7 @@ if (ownMap) {
   await b.shot('4-map');
   await b.click(860, 178, 1500);  // "Download map"
   check('the second gets the map', await until(() => b.log.some((l) => /kept .*MapsDL|MapsDL.*Field of Ours/.test(l)), 30000, 250));
+  if (parts.includes('folder')) check('and its script\'s folder', await until(() => b.log.some((l) => /MapsDL\/.*\/Scripts\/battle\.script/.test(l)), 10000, 250), b.log.filter((l) => /kept/.test(l)).at(-1));
   await b.shot('4-map-here');
 }
 if (parts.includes('signal')) for (const [p, i] of [[a, 1], [b, 2]]) {

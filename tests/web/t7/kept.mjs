@@ -4,15 +4,18 @@
 // the same 1,000 ticks and saves: both must have come to the same game, to the last bit. The campaign's map, which
 // shows how far the player is, must be the same picture.
 //
-//   WITH=<dir with the version before as site-before> SITE=<this one> tools/web.sh t7 kept <out> [chromium|firefox]
+//   WITH=<dir with the version before as site-before> SITE=<this one> tools/web.sh t7 kept <out> [chromium|firefox] [<text> <map>...]
+//
+// With maps ("Maps/x/x.dat", "MapsMP/x/x.dat=advanced") it takes these instead, and says whether <text>, a piece of their
+// script, is in the saves: in those of before, in those played on, and in a new game of this version.
 //
 // <out> gets all saves, for tools/replays.sh. A game with others: multi.mjs, parts "keep" and "saved".
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { LAUNCH, OUT, engines, pastFilms, serve, sleep, until } from './lib.mjs';
 
-const [name = 'chromium'] = process.argv.slice(2);
-const GAMES = {
+const [name = 'chromium', text, ...maps] = process.argv.slice(2);
+const GAMES = maps.length ? Object.fromEntries(maps.map((m, i) => { const [map, ai] = m.split('='); return [`map${i + 1}`, `map "${map}" -1 ${ai ?? 'none'}`]; })) : {
   map: 'map "Maps/Town Defence/Town Defence.dat"',
   campaign: 'campaign TSK 3',
   scripted: 'campaign TBK 2', // takes on what the script of its first mission has kept
@@ -92,10 +95,10 @@ async function campaignMap(site, shot) {
 }
 
 const BEFORE = '/with/site-before', NOW = '/w/site';
-const [, fresh] = await campaignMap(BEFORE, 'fresh');
+const [, fresh] = maps.length ? [] : await campaignMap(BEFORE, 'fresh');
 await visit(BEFORE);
 const before = {};
-for (const id of ['TSK', 'TBK']) {
+for (const id of maps.length ? [] : ['TSK', 'TBK']) {
   check((await scene(`campaign ${id} 1; ticks 100; win; end 50`)).ok, `before: the first mission of ${id} is won`, said());
   await sleep(1000);
   await page.mouse.click(512, 439); // "Victory!", which is when the game writes it down
@@ -111,20 +114,30 @@ for (const [game, start] of Object.entries(GAMES)) {
     keep(`${game}-before`, before[game][1]);
   }
 }
-const [was, old] = await campaignMap(BEFORE, 'before');
-check(was && !old.equals(fresh), 'before: the campaign\'s map shows the next mission', `${old.length} bytes`);
+const [was, old] = maps.length ? [] : await campaignMap(BEFORE, 'before');
+if (old) check(was && !old.equals(fresh), 'before: the campaign\'s map shows the next mission', `${old.length} bytes`);
 
 await visit(NOW);
+const after = {};
 for (const game of Object.keys(GAMES)) {
   const r = await scene(`load ${game}; ticks ${MORE}; save ${game}-after`);
-  const after = await kept(`${game}-after`);
-  if (!check(r.ok && !!after && !!before[game][1], `now: ${game} is opened and played on`, `${r.ms} ms`)) continue;
-  keep(`${game}-after`, after);
-  const [a, b] = [state(before[game][1].sav), state(after.sav)];
+  after[game] = await kept(`${game}-after`);
+  if (!check(r.ok && !!after[game] && !!before[game][1], `now: ${game} is opened and played on`, `${r.ms} ms`)) continue;
+  keep(`${game}-after`, after[game]);
+  const [a, b] = [state(before[game][1].sav), state(after[game].sav)];
   check(a.equals(b), `now: ${game} is the same game to the last bit`, `${a.length} and ${b.length} bytes of state`);
 }
-const [there, now] = await campaignMap(NOW, 'after');
-check(there && old.equals(now), 'now: the campaign is as far as it was', `${old.length} and ${now.length} bytes`);
+if (text) for (const [game, start] of Object.entries(GAMES)) {
+  const has = (save) => state(save.sav).includes(text) ? 'has the script' : 'has no script';
+  const saved = [before[game][1], after[game]].map((s) => s ? has(s) : 'is missing');
+  const r = await scene(`${start}; ticks ${FIRST}; save ${game}-new`);
+  const anew = await kept(`${game}-new`);
+  if (anew) keep(`${game}-new`, anew);
+  await page.screenshot({ path: `${OUT}/${name}-${game}-new.png` });
+  check(r.ok && !!anew && has(anew) === 'has the script', `now: ${start} started anew has its script`, `the save of before ${saved[0]}, played on it ${saved[1]}`);
+}
+const [there, now] = maps.length ? [] : await campaignMap(NOW, 'after');
+if (now) check(there && old.equals(now), 'now: the campaign is as far as it was', `${old.length} and ${now.length} bytes`);
 const bad = log.filter((l) => /PAGE ERROR|exception|crash/i.test(l));
 check(bad.length === 0, 'no errors', bad.slice(0, 3).join(' | '));
 await browser.close();
