@@ -309,7 +309,8 @@ const touch = new TouchInput({
 // first touch
 const touchBar = document.getElementById('touch-bar') as HTMLDivElement;
 touchBar.append(onScreenKeyboard(send, () => {}));
-if (document.fullscreenEnabled) {
+// Started from the home screen it has the whole screen already (app.webmanifest)
+if (document.fullscreenEnabled && !matchMedia('(display-mode: fullscreen)').matches) {
   const full = document.createElement('button');
   full.id = 'full';
   // Four corners

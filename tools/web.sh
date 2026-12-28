@@ -71,6 +71,9 @@ if [ "${1:-}" = --site ]; then
   for f in web/shell/*.ts; do $T $f site/$(basename $f .ts).js; done
   # The revision the page's scripts and the program are from, for its players (tools/release.sh)
   sed "s,\(rel=\"code-repository\" href=\"[^\"]*\),\1${SOURCE:+/tree/$SOURCE}," web/shell/index.html > site/index.html
+  mkdir -p site/icons
+  cp web/shell/icons/*.png site/icons/
+  cp web/shell/app.webmanifest site/
   cp wasm/KaM_RemakeWeb site/kmr.wasm
   rm -f site/kmr.symbols site/kmr.symbols.*
   [ ! -f wasm/KaM_RemakeWeb.symbols ] || cp wasm/KaM_RemakeWeb.symbols site/kmr.symbols

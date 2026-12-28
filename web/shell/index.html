@@ -5,6 +5,16 @@
 <!-- overlays-content: the on-screen keyboard covers the game rather than resizing it -->
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=overlays-content">
 <title>KaM Remake</title>
+<!-- A window and an icon of its own, once added to the home screen. With credentials: behind a password browsers
+     would ask for the manifest without it. The apple ones: Safari takes its icon and, before iOS 26, the window only
+     from these -->
+<link rel="manifest" href="app.webmanifest" crossorigin="use-credentials">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-apple-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KaM Remake">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
 <!-- The source of what this site runs: the build adds its own revision (tools/web.sh). The menu's line leads there -->
 <link rel="code-repository" href="https://github.com/goldfish-g/kam_remake_online">
 <style>

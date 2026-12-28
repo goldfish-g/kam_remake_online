@@ -1,6 +1,7 @@
 // shell.json (Docs/WebPort/DESIGN.md 7.5): the files the page needs to start without a connection, and
 // their SHA-256, for the service worker (web/shell/sw.ts). Everything of the site but the game's files,
-// which the browser keeps elsewhere, and what only an update or a report needs.
+// which the browser keeps elsewhere, what only an update or a report needs, and the icons, which a device keeps
+// itself once the game is on its home screen.
 //
 // Usage: node --no-warnings web/tools/shell.ts <site folder>    a site with its manifest.json
 //
@@ -11,7 +12,7 @@ import { createHash } from 'node:crypto';
 import type { Shell } from '../shell/sw.ts';
 
 const hash = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex');
-const NOT = /^(assets|open|reports)\/|\.(gz|br)$|^(earlier\.json|kmr\.symbols|shell\.json|sw\.js)$/;
+const NOT = /^(assets|icons|open|reports)\/|\.(gz|br)$|^(earlier\.json|kmr\.symbols|shell\.json|sw\.js)$/;
 
 export function shellOf(site: string): Shell {
   const files: Record<string, string> = {};
