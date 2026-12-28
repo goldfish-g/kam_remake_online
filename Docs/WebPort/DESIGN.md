@@ -624,7 +624,7 @@ As built (P6.3; `src/web/shim/bass.pas`, `web/shell/music.ts`, `mp2.ts`, `mp2-wo
   - a campaign briefing fades the music out over 2 s, pauses it, and plays the voice-over; after it the music resumes and fades in;
   - the mission's music plays on.
 - **No jumps, no holes that crack** (2026-12-27). If nothing follows a chunk in time, the music fades out over its last 30 ms, and in again when it goes on. Pausing, stopping and changes of volume take 5 to 30 ms as well, and so does the end of a sound that is cut off (8.1). Nothing is ever played twice: a chunk is one buffer source, which plays once.
-- **The next track** is fetched ten seconds into the present one (`music_next`, from `TKMMusicLib.TellNext`). Before, a track's end was followed by the silence of a download, on a slow line several seconds.
+- **The next track** is fetched ten seconds into the present one (`music_next`, from `TKMMusicLib.TellNext`), but not before the packs are here that every mission needs: on a slow line it took a third of it from them. Before, a track's end was followed by the silence of a download, on a slow line several seconds.
 
 ---
 

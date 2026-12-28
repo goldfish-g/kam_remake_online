@@ -140,6 +140,12 @@ function givePoint(number: number, data = new Uint8Array(0)): void {
 }
 let files: MemFS | undefined;
 let packs: LaterPacks | undefined; // those still to come (later.ts)
+let nextTrack: string | undefined; // the music's next track, which on a slow line leaves the way to what every game needs
+function fetchNextTrack(): void {
+  if (!nextTrack || packs?.basics) return;
+  queueAudio({ op: 'musicNext', url: nextTrack });
+  nextTrack = undefined;
+}
 let net: Net | undefined;
 let revision = '';
 let presented = false;
@@ -325,7 +331,8 @@ function audioImports(fs: MemFS): Record<string, (...a: any[]) => any> {
     // The track that will be asked for when this one has ended, if the page would have to fetch it
     music_next: (ptr: number, len: number) => {
       const node = fs.resolve(fs.root, text(ptr, len));
-      if (node?.kind === 'file' && node.lazy && !node.lazy.blob) queueAudio({ op: 'musicNext', url: new URL(`assets/${node.lazy.sha256}`, SITE).href });
+      if (node?.kind === 'file' && node.lazy && !node.lazy.blob) nextTrack = new URL(`assets/${node.lazy.sha256}`, SITE).href;
+      fetchNextTrack();
     },
     music_stop: (stream: number) => queueAudio({ op: 'musicStop', stream }),
     music_pause: (stream: number) => queueAudio({ op: 'musicPause', stream }),
@@ -767,6 +774,7 @@ async function start(m: StartMessage): Promise<void> {
         const percent = Math.floor((100 * here) / of);
         if (percent !== shown) post('later', { percent });
         shown = percent;
+        fetchNextTrack();
       },
       // The page shows it although this thread stands still: messages leave as they are posted
       waiting: (pack, size) => post('waiting', pack ? { name: contentsOf(pack), size } : {}),

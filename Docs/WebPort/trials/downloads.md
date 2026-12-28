@@ -32,6 +32,24 @@ Of the 85.5 MB before, the menu needs 9.3 as cut now, and the first mission 12 m
 
 Measured through a line of that speed, Chromium and Firefox: the menu is there after 10 to 12 s at 10 Mbit/s and 40 to 42 s at 2. A player who starts the tutorial at once waits another 12 s or 45 to 50 s, with a countdown on the page.
 
+### Measured again on 2026-12-28
+
+With the version that is live since 21:25 UTC (`d7997544d`), in Chromium, one run each:
+
+| | 2026-12-25 | 2026-12-28 |
+|---|---|---|
+| First visit, until the menu | 9.3 MB | 9.4 MB: the menu's pack 4.7, program 2.2, text 0.7, campaigns 0.7, letters 0.6, list of files 0.45, page 0.15 |
+| The same over HTTPS | 8.0 MB | 8.1 MB |
+| The menu is there, at 10 and at 2 Mbit/s | 10 to 12 s, 40 to 42 s | 10 s, 40 s |
+| From there into the first mission, at 10 and at 2 Mbit/s | 12 s, 45 to 50 s | 13 s, **74 s**; repaired since: 13 s, 49 s |
+| Second visit | 0 | 0 |
+| Player of the site of that morning, first visit to this one | | 2.75 MB |
+
+- **The 74 s:** the music's next track, 6.5 MB, was fetched ten seconds after the first had begun, while the mission still waited for its files on the same line. It now waits until the two packs are here that every mission needs (`fetchNextTrack` in `web/worker/worker.ts`).
+- **Music and film may come before the menu is seen:** 2.3 MB each, the first track and the opening film. The menu does not wait for them.
+- **Cutting the packs smaller again is not worth it.** Half of what the menu waits for is one pack with its pictures, and the program is a quarter.
+- The check clicked into the opening films, which are younger than it, and so never came into a mission; it leaves them now.
+
 ## What was done
 
 1. **The program** goes through `wasm-opt -O3`: 19.0 to 8.2 MB, 3.74 to 2.12 MB as sent (brotli 1.51). Its names, needed only for the trace of a crash, are a file of their own.

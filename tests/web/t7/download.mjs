@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, utimesSync, writeFileSync, readdirSync } from 'node:fs';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { LAUNCH, engines, line, load, serve, sleep } from './lib.mjs';
+import { LAUNCH, engines, line, load, pastFilms, serve, sleep } from './lib.mjs';
 
 const SITE = '/w/site';
 const args = process.argv.slice(2);
@@ -139,6 +139,7 @@ for (const name of browsers) {
     const said = new Map();
     let clicks = 0;
     for (let next = 0; !runs && Date.now() - menu < 600000;) {
+      await pastFilms(page); // a click there ends the film and no more
       const text = await page.evaluate(() => document.getElementById('waiting')?.textContent ?? '');
       if (text) {
         // One picture: Firefox needs 10 s for it while the game stands still, and the download waits with it
@@ -160,6 +161,7 @@ for (const name of browsers) {
     await sleep(500);
     server = await serve(8080, SITE);
     await visit('this one after it', () => page.reload());
+    await pastFilms(page);
     await page.mouse.click(512, 354);
     await sleep(2000);
     await page.mouse.click(512, 354);
@@ -174,6 +176,7 @@ for (const name of browsers) {
     continue;
   }
   // The first click starts the music; then the tutorial
+  await pastFilms(page);
   await page.mouse.click(120, 720);
   await sleep(3000);
   show(`${name}, first click`);

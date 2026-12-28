@@ -90,6 +90,9 @@ export class LaterPacks {
     return first ?? all[0];
   }
 
+  /** What every game needs is still to come. */
+  get basics(): boolean { return [...this.list.values()].some((w) => comes(w) && EVERY_GAME.includes(w.pack.id)); }
+
   /** How many are still to come by themselves. */
   get left(): number { return [...this.list.values()].filter(comes).length; }
 
