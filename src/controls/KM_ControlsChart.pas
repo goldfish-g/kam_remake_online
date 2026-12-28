@@ -512,7 +512,12 @@ begin
   TKMRenderUI.WriteOutline(G.Left, G.Top, G.Right-G.Left, G.Bottom-G.Top, 1, icWhite);
 
   //Title
+  {$IFDEF KMR_BROWSER}
+  // On a narrow chart in two lines, or it runs into the legend
+  TKMRenderUI.WriteText(G.Left + 5, G.Top + 5, 0, gRes.Fonts[fFont].WordWrap(fCaption, G.Right - G.Left - 10, True, False), fFont, taLeft);
+  {$ELSE}
   TKMRenderUI.WriteText(G.Left + 5, G.Top + 5, 0, fCaption, fFont, taLeft);
+  {$ENDIF}
 
   //Render vertical axis captions
   TKMRenderUI.WriteText(G.Left - 5, G.Bottom - 6, 0, IntToStr(0), fntGame, taRight);
