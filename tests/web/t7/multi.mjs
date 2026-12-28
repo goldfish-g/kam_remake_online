@@ -27,6 +27,9 @@
 //            screen: a stand-in of about its size, as browsers here have none
 //   pictures the way into a game as both see it, sharper on a phone; either may be on one. Without "signal" and the
 //            like it ends before the game
+//   keep     at the end what each browser keeps of the game's own saves goes into <out>/<name>/SavesMP
+//   saved    both have such saves (WITH=<dir with saves/Anna and saves/Bert>, each with SavesMP), choose the last of
+//            them in the room, and play on
 //   map      they play a map of the first one's own, which the second gets from them
 //   battle   ... on which soldiers of both meet beside the first one's town every half a minute, and fight
 //   moves    the first looks around on the map all the time, which moves all that is heard
@@ -42,7 +45,7 @@
 //            to come; firsthost5: the first one, who makes the room
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 // @ts-ignore the site has it
 import { writeZip } from '/w/site/worker/zip.js';
@@ -154,7 +157,18 @@ createServer((here) => {
   }
 }).listen(8082, '127.0.0.1');
 if (parts.includes('uneven')) setInterval(() => { standsUntil = Date.now() + 500 + Math.random() * 2500; }, 11000);
-const a = await player(first, 'Anna', parts.includes('uneven') ? 8082 : slowHost ? 8083 : 8080), b = await player(hiding ? 'played' : second, 'Bert', mbit && !slowHost ? 8083 : 8081);
+const SAVED = parts.includes('saved');
+/** The saves a player comes with, as the page keeps files (web/worker/idb.ts). */
+const bring = async (name) => {
+  if (!SAVED) return undefined;
+  const files = [];
+  for (const f of await readdir(`/with/saves/${name}`, { recursive: true, withFileTypes: true })) if (f.isFile()) {
+    const path = `${f.parentPath}/${f.name}`;
+    files.push([`/kmr/${path.slice(`/with/saves/${name}/`.length)}`, (await readFile(path)).toString('base64')]);
+  }
+  return files;
+};
+const a = await player(first, 'Anna', parts.includes('uneven') ? 8082 : slowHost ? 8083 : 8080, await bring('Anna')), b = await player(hiding ? 'played' : second, 'Bert', mbit && !slowHost ? 8083 : 8081, await bring('Bert'));
 // A map of the first one's own: one of the game's under another name, dropped on the page
 const ownMap = parts.includes('map') || parts.includes('battle');
 const BATTLE = `
@@ -274,11 +288,12 @@ if (parts.includes('keyboard')) {
 }
 // The first chooses a map; both press the button below. Somebody new has to wait until the first of them are here
 if (slowHost) check('maps come while the first is in the room', await until(() => a.log.some((l) => /^\[files\] kept .*MapsMP\/.*\.mi/.test(l)), 120000, 250));
+if (SAVED) await a.click(745, 127, 2500);  // "Saved Game"
 await a.click(850, 150, 1500); // the list of maps
 // A phone's screen stays on with others in the room already (screen.mjs has the rest)
 const keptOn = async (where) => { for (const p of [a, b]) if (p.phone && parts.includes('screen')) check(`${p.name}: the phone's screen stays on ${where}`, await p.evaluate(() => (globalThis.kmrScreen ? kmrScreen.on : false)), await p.evaluate(() => globalThis.kmrScreen?.counts)); };
 await keptOn('in the room');
-await a.click(700, ownMap ? 193 : 210, 2000);
+await a.click(SAVED ? 500 : 700, SAVED ? 190 : ownMap ? 193 : 210, 2000);
 await a.shot('4-map');
 if (ownMap) {
   await b.shot('4-map');
@@ -536,6 +551,24 @@ for (const [name, times] of Object.entries(slow)) console.log(`       ${name} to
 if (mbit) check('the server has given nobody up', !server?.said.some((l) => l.includes('timed out')));
 await a.shot('9-end');
 await b.shot('9-end');
+if (parts.includes('keep')) for (const p of [a, b]) {
+  const files = await p.evaluate(async () => {
+    const db = await new Promise((ok) => { const o = indexedDB.open('kmr-fs'); o.onsuccess = () => ok(o.result); });
+    const all = await new Promise((ok) => { const r = db.transaction('files').objectStore('files').getAll(); r.onsuccess = () => ok(r.result); });
+    db.close();
+    return all.filter((r) => r.key.startsWith('/kmr/savesmp/')).map((r) => {
+      let text = '';
+      for (let i = 0; i < r.data.length; i += 32768) text += String.fromCharCode(...r.data.subarray(i, i + 32768));
+      return [r.path, btoa(text)];
+    });
+  });
+  for (const [path, data] of files) {
+    const to = `${OUT}/${p.name}/${path.replace(/^\/kmr\//, '')}`;
+    await mkdir(to.replace(/\/[^/]*$/, ''), { recursive: true });
+    await writeFile(to, Buffer.from(data, 'base64'));
+  }
+  check(`${p.name}: saves are kept`, files.some(([path]) => path.endsWith('.sav')), files.map(([path]) => path.replace(/.*\//, '')).join(', '));
+}
 for (const p of [a, b]) {
   // Firefox writes down each line it could not open, and while the connection is cut there are some; WebKit writes
   // down that one broke while it was stopped

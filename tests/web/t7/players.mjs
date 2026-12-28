@@ -76,7 +76,7 @@ const descendants = (roots, all = parents()) => roots.flatMap((pid) => [pid, ...
  * processor, on phones with Chromium only with `all`.
  */
 export function company({ parts = '', address, login = {}, note = () => () => {}, ears, pictures = 10, all = false }) {
-  async function driven(kind, url, heard, aloud) {
+  async function driven(kind, url, heard, aloud, files) {
     const phone = PHONES[kind], engine = /^ip/.test(kind) ? 'webkit' : phone ? 'chromium' : kind;
     // display() hands the game's worker over itself, and Chromium lets no file from nowhere speak to an address of
     // the machine or the house. The game's own files may
@@ -95,6 +95,19 @@ export function company({ parts = '', address, login = {}, note = () => () => {}
     if (phone && parts.includes('keyboard')) await page.addInitScript(KEYBOARD, KEYS[kind]);
     // Drawing is the processor's work here, and two games or more are drawn: a few pictures a second will do
     if (all || !phone || engine === 'webkit') await display(page, pictures);
+    if (files) {
+      // Before the game comes: a file of the same address that starts nothing
+      await page.goto(new URL('manifest.json', url).href);
+      await page.evaluate(async (files) => {
+        const open = indexedDB.open('kmr-fs', 1);
+        open.onupgradeneeded = () => { open.result.createObjectStore('files', { keyPath: 'key' }); open.result.createObjectStore('meta'); };
+        const db = await new Promise((ok, no) => { open.onsuccess = () => ok(open.result); open.onerror = () => no(open.error); });
+        const tx = db.transaction('files', 'readwrite');
+        for (const [path, data] of files) tx.objectStore('files').put({ key: path.toLowerCase(), path, data: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), mtimeMs: Date.now() });
+        await new Promise((ok) => { tx.oncomplete = ok; });
+        db.close();
+      }, files);
+    }
     await page.goto(url);
     // On a phone places are the menus' own, 1024 x 768 in the middle of the screen; in a game the screen's (size)
     let size;
@@ -180,12 +193,12 @@ export function company({ parts = '', address, login = {}, note = () => () => {}
     };
   }
 
-  async function player(engine, name, port) {
+  async function player(engine, name, port, files) {
     const log = [];
     const url = `${address ?? `http://127.0.0.1:${port}/`}?trace`;
     const mine = note(name);
     const heard = (l) => { if (log.at(-1) !== l || l.startsWith('[game] fingers')) log.push(l); if (!l.startsWith('[game] fingers')) mine(l); };
-    const p = engine === 'played' ? await asPlayed(url, heard) : await driven(engine, url, heard, ears && name === 'Anna');
+    const p = engine === 'played' ? await asPlayed(url, heard) : await driven(engine, url, heard, ears && name === 'Anna', files);
     await until(() => p.evaluate(() => !!globalThis.theWorker && !document.getElementById('status')).catch(() => false), 90000, 250);
     await sleep(700);
     await pastFilms({ evaluate: p.evaluate, keyboard: { press: () => p.key('Enter') }, waitForTimeout: sleep });

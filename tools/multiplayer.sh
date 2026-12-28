@@ -5,6 +5,7 @@
 #
 #   tools/multiplayer.sh build            the two images; the server's program is compiled first. SOURCE=<commit> is
 #                                         written on them (tools/release.sh servers does all this for a commit)
+#   tools/multiplayer.sh lnet <dir>       only the library the server's program needs: LNET for tools/build.sh server
 #   tools/multiplayer.sh start            starts both, or starts them anew
 #   tools/multiplayer.sh stop
 #   tools/multiplayer.sh log
@@ -18,14 +19,22 @@ NETWORK=kmr-multiplayer SERVER=kmr-gameserver RELAY=kmr-relay
 LNET_COMMIT=b66c1c6ad6d8887e280d56d1d234d7987a96d70b
 LNET_SHA256=990bd8796e90a12b875b3ef68b04967c1f28cb41176b02a183b8cee1293d4d28
 
+# The library's source, in the folder $1
+lnet() {
+  mkdir -p "$1"
+  curl -fsSL -o "$1/lnet.tgz" "https://codeload.github.com/almindor/lnet/tar.gz/$LNET_COMMIT"
+  echo "$LNET_SHA256  $1/lnet.tgz" | sha256sum -c - >/dev/null
+  tar -xzf "$1/lnet.tgz" -C "$1" --strip-components=1
+  rm "$1/lnet.tgz"
+}
+
 case "${1:-}" in
+  lnet) lnet "${2:?folder}" ;;
   build)
     T=$(mktemp -d)
     trap 'rm -rf "$T"' EXIT
-    curl -fsSL -o "$T/lnet.tgz" "https://codeload.github.com/almindor/lnet/tar.gz/$LNET_COMMIT"
-    echo "$LNET_SHA256  $T/lnet.tgz" | sha256sum -c - >/dev/null
-    mkdir "$T/lnet" "$T/server"
-    tar -xzf "$T/lnet.tgz" -C "$T/lnet" --strip-components=1
+    lnet "$T/lnet"
+    mkdir "$T/server"
     LNET="$T/lnet" KEEP="$T/server" tools/build.sh server 2>"$T/log" || { tail -20 "$T/log" >&2; exit 1; }
     cp services/gameserver/Dockerfile services/gameserver/*.ini "$T/server/"
     tar -c -C "$T/server" . | docker build -q --label org.opencontainers.image.revision="${SOURCE:-}" -t $SERVER:latest -
@@ -52,5 +61,5 @@ case "${1:-}" in
     docker logs $SERVER 2>&1 | tail -20
     docker logs $RELAY 2>&1 | tail -20 ;;
   *)
-    sed -n '2,12p' "$0" >&2; exit 2 ;;
+    sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac
