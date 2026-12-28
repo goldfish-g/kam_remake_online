@@ -144,12 +144,14 @@ await shot('12-rename');
 await write('Neun Eichen');
 await click(425, 455, 1500);
 await shot('13-renamed');
-let left = await maps();
+// Files are kept a moment later (web/worker/store.ts)
+let left;
+await until(async () => { left = await maps(); return !has(left, 'Acht Eichen').length; }, 15000, 500);
 check(has(left, 'Neun Eichen').length === 3 && has(left, 'Acht Eichen').length === 0, 'it can be renamed', left.filter((f) => /eichen/i.test(f)).join(', '));
 await click(...DELETE);
 await shot('14-delete');
 await click(410, 455, 1500);
-left = await maps();
+await until(async () => { left = await maps(); return !left.some((f) => /eichen/i.test(f)); }, 15000, 500);
 check(!left.some((f) => /eichen/i.test(f)), 'and deleted, with all its files', left.filter((f) => /eichen/i.test(f)).join(', '));
 await shot('15-deleted');
 const bad = log.filter((l) => /PAGE ERROR|game crashed|could not run|Assert/i.test(l));

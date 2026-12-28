@@ -462,7 +462,12 @@ const PARTS = {
     await v.shot('track');
     check('it is kept', !!await until(async () => (await v.kept(/^\/kmr\/music\/my tone\.wav$/)).length === 1, 5000, 200));
     const played = () => v.log.some((l) => /^music .*My tone\.wav/.test(l));
-    for (let i = 0; i < 30 && !played(); i++) { await v.page.keyboard.press('MediaTrackPrevious'); await sleep(1500); }
+    // An old Playwright does not know this key (docker/browsers/versions.Dockerfile)
+    const back = () => v.page.keyboard.press('MediaTrackPrevious').catch(() => v.page.evaluate(() => {
+      const key = 'MediaTrackPrevious';
+      for (const what of ['keydown', 'keyup']) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(what, { key, code: key, bubbles: true, cancelable: true }));
+    }));
+    for (let i = 0; i < 30 && !played(); i++) { await back(); await sleep(1500); }
     check('the game plays it', played(), v.log.filter((l) => /^music .*musicPlay/.test(l)).slice(-2).join(' | '));
     const noMusic = await v.choose(...OPEN, [upload('Noise.mp3', Buffer.alloc(5000))]);
     check('what is no music is refused', /^"Noise\.mp3" could not be opened: it is damaged or not music\.$/.test(noMusic), noMusic);

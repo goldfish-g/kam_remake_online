@@ -11,10 +11,11 @@ One file per trial or gate of `../PLAN.md`. A report records what was run, the n
 | T4 Scripts on WebAssembly | **Passed** 2026-12-20: 410 of the 411 scripted missions of the public maps repository compute the same game natively and as WebAssembly (the 411th differs through the native build's case-sensitive file names), and all 493 script functions give the same results. Widened 2026-12-25 to senseless arguments and made-up scripts, which found and fixed three more faults | [T4.md](T4.md) |
 | T5 Parity with the official build | Started 2026-12-08: the official release records saves and replays under Wine. Built from the release's revision (upstream `6ba0a2e97`), native and WebAssembly stay in step with it over 14,700 ticks of one recording, whole state identical; the branch's later base revision does not. 2026-12-19: a second map, an hour of Crystalline Falls with seven Advanced AI, in step on both targets | [T5.md](T5.md) |
 | T6 GL compatibility layer, native | **Passed** 2026-12-20: drawn through the layer on OpenGL 3.3 core, every one of the twelve scenes matches the legacy OpenGL 1.x renderer in at least 99.98 per cent of its pixels (two identical to the pixel); heaviest scene 252 draw calls and 1.5 ms of layer time per frame | [T6.md](T6.md) |
-| T7 Browser vertical slice | Started 2026-12-24, measured to 2026-12-25: hidden tab, keys, sound, storage, on-demand files, load time and memory passed in Chromium and Firefox. Open: the frame rate on the owner's PC and phone, and the play-through by hand | [T7.md](T7.md) |
+| T7 Browser vertical slice | **Passed**; hidden tab, keys, sound, storage, on-demand files, load time and memory in Chromium and Firefox by 2026-12-25, the frame rate on the owner's laptop and phone and the play-through with G2 on 2026-12-26 | [T7.md](T7.md) |
 | T8 Multiplayer through the relay | **Passed on our own server** (2026-12-27 and 28): two to four players in Chromium, Firefox and Safari's engine stay in step for 30 minutes, a lost connection heals, a hidden player stalls nobody. A public server and players of the desktop game are put aside (G3). Open: a real phone | [T8.md](T8.md) |
 | Heavy scripts (P6.13) | Built 2026-12-25 with the owner's consent: the browser version runs scripts by a faster route with the same results. The big battle's tick went from 16.5 to 6.3 ms on the build host; the phone's test is open | [heavy-scripts.md](heavy-scripts.md) |
 | Smaller downloads (P8.2, first part) | Built and checked 2026-12-25: 9.3 instead of 85.5 MB until the menu, the rest while the game runs; the same game results. Live since 2026-12-25 | [downloads.md](downloads.md) |
+| Browsers (P8.1) | **The limit is known and tried** (2026-12-28): Chrome and Edge 137, Firefox 131, Safari 18.4 as far as its engine on Linux shows it. The versions before get one line instead of the game. Open: a real iPhone, a Mac | [browsers.md](browsers.md) |
 
 **Gate G0** (does the toolchain work on the features this code needs?): **passed** on 2026-11-26, with three local patches to the runtime and a list of known differences (T1.md). Results were identical in Node and in Chromium, Firefox and WebKit.
 
@@ -34,6 +35,8 @@ Everything so far ran in Docker on the build host: AMD Ryzen 7 3700X (8 cores, 1
 tools/toolchain.sh                                   # toolchain image, exception mode the port uses
 WASM_MODES="exnref legacy bf" tools/toolchain.sh     # all three modes, as T1 compared them
 tools/smoke.sh                                       # compile and run the T1 tests in Node; prints one line per result
+tools/ci.sh lint units relay smoke game fixes server # P0.5: all that needs none of the game's files; GitHub runs it at
+                                                     # every push
 tools/browsers.sh <dir>                              # the same tests headless in Chromium, Firefox and WebKit; reports into <dir>
 KEEP=<dir> tools/build.sh headless-native            # T2: the game, natively; the program lands in <dir>
 KEEP=<dir> tools/build.sh headless-wasm              # the same for WebAssembly (HeadlessSim.wasm)

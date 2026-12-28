@@ -3,12 +3,14 @@
 // full speed, and goes on for the others. Site, relay and game server are in this container, as for multi.mjs, and what
 // each takes of memory, processor and line is written down every minute.
 //
-// Usage: many.mjs [seconds] [players: kinds as in multi.mjs, separated by commas] [who goes] [pictures a second]
+// Usage: many.mjs [seconds] [players: kinds as in multi.mjs, separated by commas] [who goes] [pictures a second] [undrawn ones]
 //   menu   the last one leaves the game by its menu
 //   tab    the last one's browser is closed; the first drops them when the game offers it
 //   host   the first one's browser is closed; the second is the host then, and drops them
 //   stay   nobody goes
-// The pictures are drawn by the processor, so each browser draws five a second unless told otherwise.
+// The pictures are drawn by the processor, so each browser draws five a second unless told otherwise. With the last
+// number the draw calls are left out from the game's beginning on, as a graphics card would do them, but for the pictures
+// the check takes, and there are so many a second: the game's own work for them is all there.
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 // @ts-ignore the site has it
@@ -16,7 +18,7 @@ import { writeZip } from '/w/site/worker/zip.js';
 import { OUT, load, serve, sleep, until } from './lib.mjs';
 import { company, start as startNoted } from './players.mjs';
 
-const [seconds = '300', kinds = 'chromium,firefox,iphone,closed', goes = 'menu', pictures = '5'] = process.argv.slice(2);
+const [seconds = '300', kinds = 'chromium,firefox,iphone,closed', goes = 'menu', pictures = '5', undrawn] = process.argv.slice(2);
 const NAMES = ['Anna', 'Bert', 'Cleo', 'Dora', 'Emil', 'Fina'];
 let failures = 0;
 const from = Date.now();
@@ -38,7 +40,7 @@ const site = await serve();
 const health = () => fetch('http://127.0.0.1:8080/relay/health').then((r) => r.text(), (e) => e.message);
 const connected = async (n) => new RegExp(`^ok ${n}\\b`).test(await health());
 
-const player = company({ note, all: true, pictures: +pictures });
+const player = company({ note, all: true, pictures: +pictures, undrawn: +undrawn || undefined });
 const players = [];
 for (const [i, kind] of kinds.split(',').entries()) players.push({ ...await player(kind, NAMES[i], 8080), kind });
 const [host, ...guests] = players;
@@ -148,6 +150,7 @@ await host.click(610, 738, 3000);
 for (const p of players) if (!check(`${p.name}: the game has begun`, await until(p.playing, 120000, 250))) { await p.shot('3-not-begun'); await finish(); }
 await sleep(3000);
 for (const p of players) if (p.phone) p.sized(await p.tell());
+if (undrawn) for (const p of players) await p.drawn(false);
 
 /** The ticks of all who are in the game: near each other, and `more` on since `before`. */
 const ticks = async (who = present) => Promise.all(who.map(async (p) => (await p.tell(60000))?.tick ?? -1));

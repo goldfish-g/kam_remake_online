@@ -3,7 +3,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { fingersOn, inFrame } from './inframe.mjs';
-import { LAUNCH, OUT, display, engines, pastFilms, realBrowser, savingPower, sleep, until } from './lib.mjs';
+import { LAUNCH, OUT, display, engines, pastFilms, realBrowser, savingPower, sleep, undrawn, until } from './lib.mjs';
 import { ALOUD, SILENT as UNHEARD } from './ears.mjs';
 
 /** A program of ours beside the site, with what it says, which goes to `note` as well. */
@@ -73,9 +73,10 @@ const descendants = (roots, all = parents()) => roots.flatMap((pid) => [pid, ...
 /**
  * Players for these parts of a check. `address`: the site of another machine, with `login` for it; `note` keeps what
  * each one's page says; `ears` hear the first one's sound; `pictures`: how many a second are drawn, by the
- * processor, on phones with Chromium only with `all`.
+ * processor, on phones with Chromium only with `all`; with `undrawn` a player's drawn(false) has the draw calls left
+ * out, but for the pictures of the check, and so many pictures a second.
  */
-export function company({ parts = '', address, login = {}, note = () => () => {}, ears, pictures = 10, all = false }) {
+export function company({ parts = '', address, login = {}, note = () => () => {}, ears, pictures = 10, all = false, undrawn: fast }) {
   async function driven(kind, url, heard, aloud, files) {
     const phone = PHONES[kind], engine = /^ip/.test(kind) ? 'webkit' : phone ? 'chromium' : kind;
     // display() hands the game's worker over itself, and Chromium lets no file from nowhere speak to an address of
@@ -94,7 +95,7 @@ export function company({ parts = '', address, login = {}, note = () => () => {}
     if (phone) await page.addInitScript(LATE);
     if (phone && parts.includes('keyboard')) await page.addInitScript(KEYBOARD, KEYS[kind]);
     // Drawing is the processor's work here, and two games or more are drawn: a few pictures a second will do
-    if (all || !phone || engine === 'webkit') await display(page, pictures);
+    if (all || !phone || engine === 'webkit') await display(page, pictures, fast);
     if (files) {
       // Before the game comes: a file of the same address that starts nothing
       await page.goto(new URL('manifest.json', url).href);
@@ -212,7 +213,13 @@ export function company({ parts = '', address, login = {}, note = () => () => {}
       },
       async type(text) { await p.text(text); await sleep(300); },
       // A picture of a page drawn by the processor can hold the game up, for half a minute even: none while its sound is recorded
-      async shot(what) { if (ears?.recorder && !ears.said) return; const t = Date.now(); const why = await p.picture(`${OUT}/multi-${name}-${what}.png`).then(() => '', (e) => `, and there is none: ${e.message.split('\n')[0]}`); mine(`picture ${what} took ${((Date.now() - t) / 1000).toFixed(1)} s${why}`); },
+      async shot(what) {
+        if (ears?.recorder && !ears.said) return;
+        if (this.unseen) { await undrawn(p.page, false); await sleep(1500); }
+        const t = Date.now(); const why = await p.picture(`${OUT}/multi-${name}-${what}.png`).then(() => '', (e) => `, and there is none: ${e.message.split('\n')[0]}`); mine(`picture ${what} took ${((Date.now() - t) / 1000).toFixed(1)} s${why}`);
+        if (this.unseen) await undrawn(p.page, true);
+      },
+      async drawn(on) { this.unseen = !on; await undrawn(p.page, !on); },
       /** What the game says of itself: its tick, what is planned */
       async tell(ms = 30000) {
         const at = log.length;

@@ -32,6 +32,8 @@
 //            them in the room, and play on
 //   mixed    the second has the version before (WITH=<dir with site-before>), as somebody whose page was open while a new
 //            one went live; both have the same revision number, so the game lets them play together
+//            With "folder" the page of before stops at that map, as it does not make its folder: the second loads it
+//            anew there, has the new site from then on, and comes back into the room
 //   map      they play a map of the first one's own, which the second gets from them
 //   battle   ... on which soldiers of both meet beside the first one's town every half a minute, and fight
 //   folder   ... with that script in a folder of the map (Scripts/), as four of the game's own maps have it
@@ -103,6 +105,7 @@ const relay = AT ? undefined : start('/with/kmr-relay', ['-listen', '127.0.0.1:8
 process.env.RELAY = '127.0.0.1:8090';
 const site = AT ? undefined : await serve();
 const older = parts.includes('mixed') ? await serve(8084, '/with/site-before') : undefined;
+let anew = false; // the second has the new site too
 const health = () => fetch(new URL('relay/health', AT ?? 'http://127.0.0.1:8080/'), username ? { headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` } } : {}).then((r) => r.text(), (e) => e.message);
 check('the relay answers through the site', /^ok/.test(await health()), await health());
 
@@ -113,7 +116,7 @@ const [, slowHost, mbit] = /\bfirst(host)?(\d+)\b/.exec(parts) ?? [];
 if (mbit) lineOf(+mbit, 8083, 8080);
 createServer((here) => {
   if (cut) return void here.destroy();
-  const there = connect(older ? 8084 : 8080, '127.0.0.1');
+  const there = connect(older && !anew ? 8084 : 8080, '127.0.0.1');
   lines.add(here);
   for (const s of [here, there]) { s.setNoDelay(true); s.on('error', () => {}); s.on('close', () => { here.destroy(); there.destroy(); lines.delete(here); }); }
   here.pipe(there).pipe(here);
@@ -305,8 +308,27 @@ await a.shot('4-map');
 if (ownMap) {
   await b.shot('4-map');
   await b.click(860, 178, 1500);  // "Download map"
-  check('the second gets the map', await until(() => b.log.some((l) => /kept .*MapsDL|MapsDL.*Field of Ours/.test(l)), 30000, 250));
-  if (parts.includes('folder')) check('and its script\'s folder', await until(() => b.log.some((l) => /MapsDL\/.*\/Scripts\/battle\.script/.test(l)), 10000, 250), b.log.filter((l) => /kept/.test(l)).at(-1));
+  if (older && parts.includes('folder')) {
+    const stopped = () => b.evaluate(() => /stopped with an error[^]*Reload/.test(document.getElementById('notices').textContent));
+    check('the page of before stops there and offers to load it anew', await until(stopped, 30000, 250), b.log.filter((l) => /crashed/.test(l)).at(-1));
+    await b.shot('4-stopped');
+    anew = true;
+    for (const s of lines) s.destroy();
+    await b.evaluate(() => { [...document.querySelectorAll('.notice button')].find((x) => x.textContent === 'Reload').click(); });
+    await sleep(2000);
+    check('it comes as the new one', await until(() => b.evaluate(() => !document.getElementById('status')).catch(() => false), 60000, 250), await b.evaluate(() => document.querySelector('link[rel=code-repository]').href.slice(-40, -31)));
+    b.log.length = 0;
+    await sleep(1500);
+    await b.click(512, 395, 2500);  // Multiplayer, the same room
+    await b.click(470, 735, 3000);
+    await b.click(300, 275);
+    await b.click(835, 735, 3000);
+    check('and finds the room again', await until(async () => /^ok 2/.test(await health()), 20000, 500), await health());
+    await b.shot('4-again');
+    await b.click(860, 178, 1500);
+  }
+  check('the second gets the map', await until(() => b.log.some((l) => /^\[files\] kept .*MapsDL\/.*\.map\b/.test(l)), 40000, 250));
+  if (parts.includes('folder')) check('and its script\'s folder', await until(() => b.log.some((l) => /^\[files\] kept .*MapsDL\/.*\/Scripts\/battle\.script/.test(l)), 10000, 250), b.log.filter((l) => /kept/.test(l)).at(-1));
   await b.shot('4-map-here');
 }
 if (parts.includes('signal')) for (const [p, i] of [[a, 1], [b, 2]]) {

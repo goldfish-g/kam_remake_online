@@ -7,6 +7,17 @@
 export const inFrame = (page) => page.addInitScript(() => {
   if (window !== top) return;
   const Real = Worker;
+  // Older ones of these builds (18.4) draw WebGL only on a canvas of the page, Apple's Safari from 17 on also on one
+  // that is handed over. The game gets the page's own then
+  let handed;
+  if (!new OffscreenCanvas(8, 8).getContext('webgl2')) HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
+    this.transferToImageBitmap = () => {
+      const copy = new OffscreenCanvas(this.width, this.height);
+      copy.getContext('2d').drawImage(this, 0, 0);
+      return copy.transferToImageBitmap();
+    };
+    return handed = this;
+  };
   globalThis.Worker = class extends EventTarget {
     constructor(url, options) {
       if (!/worker\/worker\.js/.test(url)) return new Real(url, options);
@@ -15,7 +26,7 @@ export const inFrame = (page) => page.addInitScript(() => {
       frame.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;border:0;opacity:0.01;pointer-events:none';
       document.documentElement.append(frame);
       const w = frame.contentWindow, list = (t) => (Array.isArray(t) ? t : t?.transfer ?? []);
-      this.postMessage = (m, t) => port1.postMessage(m, list(t));
+      this.postMessage = (m, t) => (handed && m.canvas === handed ? port1.postMessage({ ...m, canvas: undefined }, list(t).filter((x) => x !== handed)) : port1.postMessage(m, list(t)));
       this.terminate = () => frame.remove();
       port1.onmessage = (e) => {
         const heard = new MessageEvent('message', { data: e.data });
@@ -73,7 +84,7 @@ export const inFrame = (page) => page.addInitScript(() => {
       const script = w.document.createElement('script');
       script.type = 'module';
       script.src = new URL(url, location.href).href;
-      script.onload = () => { port2.onmessage = (e) => w.onmessage?.(e); };
+      script.onload = () => { port2.onmessage = (e) => { if (handed && e.data.type === 'start') e.data.canvas = handed; w.onmessage?.(e); }; };
       w.document.head.append(script);
     }
   };

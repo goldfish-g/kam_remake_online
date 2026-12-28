@@ -836,4 +836,4 @@ As of the acceptance of P6.12 (2026-12-26). The missions, the opponents, scripts
 **Not known**
 
 - **Safari,** on a Mac or an iPhone: never tried on a device. Its engine plays the game here in a stand-in, alone and with others (T8.md, finding 9).
-- **Edge and Firefox on the owner's Windows PC** with the speed test. Firefox passes the checks on the build host.
+- **Edge and Firefox on the owner's Windows PC** with the speed test. Both pass the checks on the build host (trials/browsers.md).

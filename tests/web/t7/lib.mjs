@@ -18,11 +18,11 @@ export const load = async () => (await readFile('/proc/loadavg', 'utf8')).split(
 /** Where a line of the main menu is that stands below "Multi player", which only a site with a relay has. */
 export const below = (y) => y + (existsSync('/w/site/manifest.json') && JSON.parse(readFileSync('/w/site/manifest.json', 'utf8')).relay ? 40 : 0);
 
-/** Another version of Chrome, if the folder beside the site (WITH) has one: "Chrome for Testing", unpacked. */
-const CHROME = '/with/chrome-linux64/chrome';
+/** Another version of Chrome, or Edge: the image's (docker/browsers/versions.Dockerfile), or "Chrome for Testing", unpacked, in the folder beside the site (WITH). */
+const CHROME = ['/opt/chromium-other', '/with/chrome-linux64/chrome'].find((f) => existsSync(f));
 /** Software WebGL, as in check.mjs: there is no graphics card in the container. */
 export const LAUNCH = {
-  chromium: { ...(existsSync(CHROME) ? { executablePath: CHROME } : {}), args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
+  chromium: { ...(CHROME ? { executablePath: CHROME, headless: false } : {}), args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
   firefox: { headless: false },
   webkit: { headless: false },
 };
@@ -78,12 +78,15 @@ export async function allHere(page) {
 /**
  * A display of `hz` frames a second, which no browser without a screen has: animation frames, the
  * page's and its workers', come when such a display would give them. Before the page is opened.
+ * With `undrawnHz` the game's thread draws nothing while the page says so (undrawn), and the display is that fast then:
+ * several games at a time have no graphics card here, and what one would do is not what they are looked at for.
  */
-export async function display(page, hz) {
+export async function display(page, hz, undrawnHz) {
   // Both threads count the display's frames from the same moment. A frame that comes while one is
   // being worked on is left out, as a browser does
   const code = `{
-    const period = 1000 / ${hz}, asked = new Map();
+    let period = 1000 / ${hz};
+    const asked = new Map();
     const clock = () => performance.timeOrigin + performance.now();
     let id = 0, waiting = false, last = 0;
     const wait = new MessageChannel();
@@ -103,13 +106,27 @@ export async function display(page, hz) {
       return id;
     };
     globalThis.cancelAnimationFrame = (id) => asked.delete(id);
+    if (${!!undrawnHz}) new BroadcastChannel('undrawn').onmessage = (e) => {
+      period = 1000 / (e.data ? ${undrawnHz} : ${hz});
+      last = Math.floor(clock() / period);
+    };
   }\n`;
   await page.addInitScript(code);
+  const leaveOut = !undrawnHz ? '' : `{
+    let not = false;
+    new BroadcastChannel('undrawn').onmessage = (e) => { not = e.data; };
+    for (const what of ['drawArrays', 'drawElements']) {
+      const draw = WebGL2RenderingContext.prototype[what];
+      WebGL2RenderingContext.prototype[what] = function (...a) { if (!not) draw.apply(this, a); };
+    }
+  }\n`;
   await page.route('**/worker/worker.js', async (route) => {
     const r = await route.fetch();
-    await route.fulfill({ response: r, body: code + await r.text() });
+    await route.fulfill({ response: r, body: code + leaveOut + await r.text() });
   });
 }
+
+export const undrawn = (page, on) => page.evaluate((on) => { const c = new BroadcastChannel('undrawn'); c.postMessage(on); setTimeout(() => c.close(), 1000); }, on);
 
 /** The reports visits have sent, by name. */
 export async function reports() {

@@ -37,9 +37,11 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 - Touches: `tools/lint-inline-vars.sh`.
 - Done when: it reports the known sites on the current tree. It reports 145 in 35 files; the earlier figure of 131 missed one file (`trials/T0.md`).
 
-**P0.5 CI skeleton**
-- Does: workflow running the lint and the two hello builds.
-- Done when: green on the fork, with the lint step marked as expected-to-fail until P1.1 lands.
+**P0.5 CI skeleton** — done 2026-12-28, much later than planned
+- Does: `.github/workflows/checks.yml` runs `tools/ci.sh` on GitHub at every push: the lint, the page's tests, the relay with its tests, the game for the browser, `HeadlessSim` natively and as WebAssembly, the game server, the checks of the Free Pascal fixes (T2) and the language and runtime tests (T1), these two natively and as WebAssembly. Every step runs the same on any machine with Docker. What T1 knows not to be as on the desktop is kept in `tests/smoke/known.tsv`; anything else is a failure.
+- It has none of the game's files, so it plays no game: that remains for `tools/merge-checks.sh` and the browser checks here.
+- The compiler's image is built there once, in four minutes, and kept. It is built anew after a change in `docker/toolchain`, on another branch for the first time, and when nothing was pushed for a week, as GitHub then forgets it.
+- Done when: green on the fork. Green since 2026-12-28: under four minutes a run, some eight with a new compiler. The first runs failed for reasons of the checks themselves, and one of T1's native tests is left out, as its result is chance (`tools/ci.sh`).
 - Needs: P0.2, P0.4.
 
 **P0.6 Game data on the build host** — done 2026-12-02
@@ -285,7 +287,7 @@ Contents: P0 Setup · P1 Free Pascal compatibility and headless simulation · P2
 **P4.10 Counters and image comparison** — done 2026-12-20, without the CI job
 - Does: §5.7 counters; a comparison tool and CI job that render the twelve scenes with `sdl-legacy` and `sdl-layer` under software OpenGL and report differences.
 - Touches: `tools/compare-images`, CI.
-- State: `GLLayerLastFrame` (draw calls, vertices, bytes, uploads, batch ends by cause, back-end time), printed by the scene harness, which also measures the layer's processor time by difference (DESIGN.md 5.7). `tools/compare-images.sh` compares two sets of captures. There is no CI to add a job to: P0.5 was never done.
+- State: `GLLayerLastFrame` (draw calls, vertices, bytes, uploads, batch ends by cause, back-end time), printed by the scene harness, which also measures the layer's processor time by difference (DESIGN.md 5.7). `tools/compare-images.sh` compares two sets of captures. It is no job of the CI (P0.5), as the scenes need the game's files.
 
 **P4.11 T6 report** — done 2026-12-20
 - Done when: `Docs/WebPort/trials/T6.md` holds per-scene differences and the counter values for the heaviest scene.
@@ -519,6 +521,7 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 
 **P8.1 Browser matrix** — the automated suite on Chrome, Edge, Firefox and Safari at the floor versions and current versions. Safari's engine is covered by WebKit on Linux (`tools/browsers.sh`); the owner has no Mac, so a run in Apple's Safari needs a remote-browser service. That run also decides D12's fallback: Safari decodes Ogg Vorbis from version 18.4, but only on macOS 15.4 and iOS 18.4 or later, so Safari 18.4 on an older macOS may lack scripted maps' OGG sounds. If it does, add a small Vorbis decoder for it, as for MP2 (§8.2), or list the gap.
 - State (2026-12-27): the game itself plays in WebKit on Linux, at the size of an iPhone and an iPad, alone and against Chromium and Firefox, with its worker on the page's thread (`tests/web/t7/inframe.mjs`), since that WebKit has no WebGL in a worker. What was changed for Safari and what only a real iPhone can show: `trials/T8.md`, finding 9.
+- State (2026-12-28): the oldest versions that will do are Chrome and Edge 137, Firefox 131 and Safari 18.4, set by the form of WebAssembly's exceptions (D5). They pass the checks, and so does today's Edge; the last versions before them say in one line that they are too old: `trials/browsers.md`. Open: Apple's Safari, on an iPhone and a Mac, and with it D12's fallback.
 
 **P8.2 Size and load** — compressed delivery, pack tuning from real measurements, `wasm-opt` in the release build. Measured in T7f: `wasm-opt -O3` halves the module (19.0 to 9.1 MB) and changes the game's speed by nothing that shows.
 - State (2026-12-25): the first part, smaller downloads, is **live since 2026-12-25**; it was taken out of its turn because the owner's connection is slow at times. A first visit downloads 9.3 MB until the menu instead of 85.5, and the rest while the game runs; an update of one text or map 1 to 2 MB instead of 20. Measurements, what was done and what was found: `trials/downloads.md`. How it is built: `DESIGN.md` 1.5, 6.4, 7.
@@ -536,5 +539,9 @@ The owner's limits (2026-12-26): P7.1 to P7.4 and T8 use a server and a relay of
 - **Written and carried through once, 2026-12-28,** on the branch `upstream-merge`: [UPSTREAM-MERGE.md](UPSTREAM-MERGE.md), with upstream's `5a192b520` (r16487, 46 commits). Every recorded game came out the same to the last bit before and after, and saves of the version before go on. With the repair of T4 finding 14 in the branch, all checks without a browser ran once more, and in the browser the saves of before, a game of two and the four maps of that finding. The other browser checks ran before it. **Live since 2026-12-28 16:24:50 UTC**, commit `d84338049`; `Initial-Work` has taken the branch since.
 
 **P8.6 Release pipeline** — builds from a base-revision tag, publishes the site, the module, the manifest and the relay image.
+- **Built 2026-12-28,** as four commands on one commit (`tools/release.sh`): `site` and `servers` build it, `live` puts it in place of what runs, `check` compares what players get with the source. `live` refuses a commit that is not on GitHub or whose checks there (P0.5) have not all passed, a site or servers from another one, and to do it while anybody is connected. Relay and game server stay up if they are the same already. `tools/web.sh back` is the way back.
+- **By hand remain** the checks in the browser before it and the look at both addresses after it, as they need a judgement.
+- **Not published:** the site, as it holds the original game's files; and the program and the images, as anybody can build the same from the commit, to the last bit for the program (P8.4). Commits take the place of tags.
 
 **P8.7 Player documentation** — importing the game data, backing up saves, known limits per browser.
+- **Written 2026-12-28:** `PLAYERS.md`, one page in plain words. The game itself has no help texts, as the owner wants it, and nothing links to the page yet.

@@ -3,12 +3,16 @@
 // started and left. Every minute, and after every mission: the memory of all the browser's processes
 // (each shared page once) after a clearing up, the game's own memory and its textures.
 //
-//   tools/web.sh t7 long <out> [chromium|firefox] [hours of the game] [missions]
+//   tools/web.sh t7 long <out> [chromium|firefox] [hours of the game] [missions] [clock]
 //
-// The run takes six minutes for an hour of the game: give it an end from outside that leaves room.
-import { LAUNCH, OUT, engines, load, processes, reports, serve, sleep } from './lib.mjs';
+// With "clock" the mission runs at normal speed, so that its hours are hours of the clock as well, with 60 pictures a
+// second. Of these only the ones of six seconds in every minute are drawn, ten a second, as the processor has to do it
+// here; for the others the draw calls are left out.
+//
+// Without it the run takes six minutes for an hour of the game. Give it an end from outside that leaves room.
+import { LAUNCH, OUT, display, engines, load, processes, reports, serve, sleep, undrawn } from './lib.mjs';
 
-const [name = 'chromium', hours = '3', missions = '12'] = process.argv.slice(2);
+const [name = 'chromium', hours = '3', missions = '12', speed] = process.argv.slice(2);
 const server = await serve();
 const browser = await engines[name].launch({ ...LAUNCH[name], ...(name === 'chromium' ? { args: [...LAUNCH.chromium.args, '--js-flags=--expose-gc'] } : {}) });
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
@@ -20,6 +24,8 @@ await page.addInitScript(() => {
   const W = globalThis.Worker;
   globalThis.Worker = class extends W { constructor(...a) { super(...a); globalThis.theWorker ??= this; } };
 });
+const clock = speed === 'clock';
+if (clock) await display(page, 10, 60);
 await page.goto('http://127.0.0.1:8080/?stats&trace');
 await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
 // The counters as the game's thread sends them, every second while it draws
@@ -50,16 +56,21 @@ const mean = (a) => a.reduce((n, x) => n + x, 0) / a.length;
 await look('the menu');
 check(await scene('map "Maps/An Age-Old Rivalry/An Age-Old Rivalry.dat" -1 Classic; reveal'), 'a mission begins');
 await sleep(3000);
-await page.keyboard.press('F8', { delay: 80 }); // ten times the speed
+if (!clock) await page.keyboard.press('F8', { delay: 80 }); // ten times the speed
 const course = [];
 const from = ticks;
 const played = () => (ticks - from) / 36000; // hours of the game
-const most = Math.ceil(+hours * 6 * 1.5); // a busy machine may not keep up
+const most = Math.ceil(clock ? +hours * 60 * 1.1 : +hours * 6 * 1.5); // a busy machine may not keep up
 for (let i = 1; i <= most && played() < +hours; i++) {
+  if (clock) await undrawn(page, false);
   for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) { await page.keyboard.down(key); await sleep(1500); await page.keyboard.up(key); }
+  if (clock) await undrawn(page, true);
   await sleep(52500);
   course.push(await look(`minute ${i}`));
-  if (i % 5 === 1) await page.screenshot({ path: `${OUT}/${name}-minute-${i}.png` });
+  if (i % (clock ? 30 : 5) === 1) {
+    if (clock) { await undrawn(page, false); await sleep(1000); }
+    await page.screenshot({ path: `${OUT}/${name}-minute-${i}.png` });
+  }
   console.log(`  ${played().toFixed(2)} hours of the game`);
 }
 check(played() >= +hours, `${played().toFixed(2)} hours of the game played in ${course.length} minutes`);
