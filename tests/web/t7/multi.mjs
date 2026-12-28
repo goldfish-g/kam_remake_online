@@ -30,6 +30,8 @@
 //   keep     at the end what each browser keeps of the game's own saves goes into <out>/<name>/SavesMP
 //   saved    both have such saves (WITH=<dir with saves/Anna and saves/Bert>, each with SavesMP), choose the last of
 //            them in the room, and play on
+//   mixed    the second has the version before (WITH=<dir with site-before>), as somebody whose page was open while a new
+//            one went live; both have the same revision number, so the game lets them play together
 //   map      they play a map of the first one's own, which the second gets from them
 //   battle   ... on which soldiers of both meet beside the first one's town every half a minute, and fight
 //   moves    the first looks around on the map all the time, which moves all that is heard
@@ -99,6 +101,7 @@ const server = AT ? undefined : start('/with/server/KaM_DedicatedServer', [], '/
 const relay = AT ? undefined : start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-tell', '-proxies', '1']);
 process.env.RELAY = '127.0.0.1:8090';
 const site = AT ? undefined : await serve();
+const older = parts.includes('mixed') ? await serve(8084, '/with/site-before') : undefined;
 const health = () => fetch(new URL('relay/health', AT ?? 'http://127.0.0.1:8080/'), username ? { headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` } } : {}).then((r) => r.text(), (e) => e.message);
 check('the relay answers through the site', /^ok/.test(await health()), await health());
 
@@ -109,7 +112,7 @@ const [, slowHost, mbit] = /\bfirst(host)?(\d+)\b/.exec(parts) ?? [];
 if (mbit) lineOf(+mbit, 8083, 8080);
 createServer((here) => {
   if (cut) return void here.destroy();
-  const there = connect(8080, '127.0.0.1');
+  const there = connect(older ? 8084 : 8080, '127.0.0.1');
   lines.add(here);
   for (const s of [here, there]) { s.setNoDelay(true); s.on('error', () => {}); s.on('close', () => { here.destroy(); there.destroy(); lines.delete(here); }); }
   here.pipe(there).pipe(here);
@@ -126,6 +129,7 @@ async function finish() {
   if (relay) console.log(relay.said.slice(-14).map((l) => `  relay: ${l.slice(0, 200)}`).join('\n'));
   for (const p of [a, b]) await p.close();
   await site?.stop();
+  await older?.stop();
   relay?.child.kill();
   server?.child.kill();
   if (ears?.said && !ears.later) {
@@ -337,7 +341,8 @@ async function orders(p) {
   const [x, y] = t.controls, was = t;
   await p.click(26, 390);                                    // the page for building
   await p.click(x + 9 + 16, y + 124 + 16);                   // roads
-  await p.pull([590, 500], [790, 500]);
+  const at = SAVED ? 590 : 500; // the first road is there already in a game that goes on
+  await p.pull([590, at], [790, at]);
   // Counted at once: on a busy machine the builders have dug the road by the time the house is there
   const roads = await until(async () => { const { fieldPlans } = await p.tell(); return fieldPlans > was.fieldPlans && fieldPlans; }, 25000, 200);
   let house = false;
@@ -570,9 +575,9 @@ if (parts.includes('keep')) for (const p of [a, b]) {
   check(`${p.name}: saves are kept`, files.some(([path]) => path.endsWith('.sav')), files.map(([path]) => path.replace(/.*\//, '')).join(', '));
 }
 for (const p of [a, b]) {
-  // Firefox writes down each line it could not open, and while the connection is cut there are some; WebKit writes
-  // down that one broke while it was stopped
-  const known = parts.includes('drop') ? /establish a connection to the server at ws:/ : parts.includes('locked') ? /WebSocket connection to .* failed/ : /(?!)/;
+  // While the connection is cut there are some: Firefox writes down each line it could not open, and the game each pass
+  // it did not get, a "NetworkError" there. WebKit writes down that one broke while it was stopped
+  const known = parts.includes('drop') ? /establish a connection to the server at ws:|gets no pass/ : parts.includes('locked') ? /WebSocket connection to .* failed/ : /(?!)/;
   const bad = p.log.filter((l) => /PAGE ERROR|mismatch|exception|error|crash/i.test(l) && !known.test(l) && !/was not kept: Error preparing Blob/.test(l)); // a private window of WebKit's
   check(`${p.name}: no errors`, bad.length === 0, bad.slice(0, 3).join(' | '));
 }
