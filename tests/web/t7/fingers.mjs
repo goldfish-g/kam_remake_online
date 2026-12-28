@@ -5,12 +5,12 @@
 // iphone, iphone-turned and ipad are WebKit at the sizes that Safari leaves a page there; its fingers are the page's
 // own events, and the game runs in the page (inframe.mjs).
 //
-//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,letgo,hold,rest,mouse,results] [sharp] [/path/]
+//   tools/web.sh t7 fingers <out> [open,closed,turned] [build,roads,army,stall,letgo,hold,rest,mouse,results,pulls] [sharp] [/path/]
 import { fingersOn, inFrame } from './inframe.mjs';
 import { LAUNCH, OUT, engines, load, pastFilms, serve, sleep, until } from './lib.mjs';
 
 // sharp: in as many pixels as the phone has, for looking at; a machine without a graphics card is slow at it
-const [names = 'open,closed,turned', parts = 'build,roads,army,letgo,hold,rest,mouse,results', ...more] = process.argv.slice(2);
+const [names = 'open,closed,turned', parts = 'build,roads,army,stall,letgo,hold,rest,mouse,results', ...more] = process.argv.slice(2);
 const sharp = more.includes('sharp'), path = more.find((a) => a.startsWith('/')) ?? '/';
 const SIZES = { open: [832, 604], closed: [411, 754], turned: [860, 380], iphone: [393, 659], 'iphone-turned': [734, 343], ipad: [1180, 746] };
 const server = await serve();
@@ -31,6 +31,14 @@ for (const name of names.split(',')) {
   await page.addInitScript(() => {
     const W = globalThis.Worker;
     globalThis.Worker = class extends W { constructor(...a) { super(...a); globalThis.theWorker ??= this; } };
+    // What the fingers did, by the browser's clock, and when the page heard of it
+    const heard = globalThis.heardOf = [];
+    for (const what of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) addEventListener(what, (e) => {
+      if (what === 'pointerdown' && e.isPrimary) heard.length = 0;
+      const all = e.getCoalescedEvents?.() ?? [];
+      heard.push([what.slice(7), Math.round(e.timeStamp), Math.round(performance.now()), Math.round(e.clientX), Math.round(e.clientY), all.length, Math.round(all[0]?.timeStamp ?? 0),
+        all.map((one) => [one.timeStamp, one.clientX, one.clientY])]);
+    }, true);
   });
   await page.goto(`http://127.0.0.1:8080${path}`);
   await page.waitForFunction(() => !document.getElementById('status'), null, { timeout: 120000, polling: 100 });
@@ -53,14 +61,20 @@ for (const name of names.split(',')) {
   const own = (what, ids) => page.evaluate(([what, all, at]) => { for (const { id, x, y } of all) theFinger(what, x, y, id, at); }, [what, points().filter((p) => ids.includes(p.id)), Date.now()]);
   const press = async (id, x, y) => { down.set(id, [x, y]); await (cdp ? cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points() }) : own('down', [id])); };
   const move = async (...to) => { for (const [id, x, y] of to) down.set(id, [x, y]); await (cdp ? cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points() }) : own('move', to.map(([id]) => id))); };
-  const lift = async (id) => { if (!cdp) await own('up', [id]); down.delete(id); if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: points() }); };
+  const lift = async (id) => { const gone = cdp ? null : own('up', [id]); down.delete(id); await gone; if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: points() }); };
   const lose = async () => { if (!cdp) await own('lost', [...down.keys()]); down.clear(); if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); };
   const tap = async ([x, y], ms = 700) => { await press(1, x, y); await sleep(40); await lift(1); await sleep(ms); };
+  // The first of two quick ones: a finger does not wait until the page has answered
+  const hit = async ([x, y], ms) => { press(1, x, y); await sleep(40); lift(1); await sleep(ms); };
   const pull = async ([x0, y0], [x1, y1], { steps = 8, up = true } = {}) => {
     await press(1, x0, y0);
-    for (let i = 1; i <= steps; i++) { await move([1, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps]); await sleep(25); }
+    // As a finger does, it goes on whether the browser is ready or not
+    const all = [];
+    for (let i = 1; i <= steps; i++) { all.push(move([1, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps])); await sleep(25); }
     await sleep(80);
-    if (up) { await lift(1); await sleep(250); }
+    if (up) all.push(lift(1));
+    await Promise.all(all);
+    if (up) await sleep(250);
   };
   const pinch = async ([x, y], from, to, steps = 8) => {
     await press(1, x - from, y); await press(2, x + from, y);
@@ -213,7 +227,7 @@ for (const name of names.split(',')) {
       check(t.message === 0 && t.draft === was.draft, 'and so does closing it', [t.message, t.draft]);
       was = t;
     }
-    await tap(t.done, 80); await tap(was.done, 1200); t = await tell();
+    await hit(t.done, 80); await tap(was.done, 1200); t = await tell();
     await shot('road-laid');
     check(t.fieldPlans > was.fieldPlans && t.draft === 0 && t.laying === 0, 'confirming lays it', [was.draft, was.fieldPlans, t.fieldPlans]);
     check(t.tool === 2, 'the tool stays on');
@@ -270,16 +284,64 @@ for (const name of names.split(',')) {
     let goal;
     for (const [dx, dy] of [[70, 80], [-70, 60], [60, -80], [-80, -90], [0, 110], [90, 0]]) {
       goal = [middle()[0] + dx, middle()[1] + dy];
-      await tap(goal, 60); await tap(goal, 900); t = await tell();
+      await hit(goal, 60); await tap(goal, 900); t = await tell();
       if (t.uid === was.uid) break;
       await tap([at[0] + 6, at[1] - 8]); t = was = await tell();
     }
     check(same(was, t, 'uid', 'order'), 'two quick taps command nothing', [was.order, t.order]);
-    await press(1, ...goal); await sleep(30); await lift(1); await sleep(60); await pinch(goal, 30, 60); await sleep(500); t = await tell();
+    await hit(goal, 60); await pinch(goal, 30, 60); await sleep(500); t = await tell();
     check(same(was, t, 'uid', 'order') && t.view[2] > was.view[2], 'a short tap before a zoom commands nothing', [was.order, t.order]);
     await pinch(goal, 60, 30); await sleep(500); t = was = await tell();
     await pull(goal, [goal[0] - 60, goal[1] - 20]); t = await tell();
-    check(same(was, t, 'order') && !same(was, t, 'view'), 'a finger that moves moves the map', t.order);
+    check(same(was, t, 'order') && !same(was, t, 'view'), 'a finger that moves moves the map', [was.order, t.order, was.view, t.view]);
+    // Where they were sent and which way they look; the first number changes by itself when they are there
+    const sent = (a, b) => same({ to: a.order.slice(1), uid: a.uid }, { to: b.order.slice(1), uid: b.uid }, 'to', 'uid');
+    const game = page.workers().find((w) => /worker\/worker\.js/.test(w.url())); // none in WebKit (inframe.mjs)
+    const times = (all) => all.map(([what, at, heard, x, y, n, first]) => `${what} ${at - all[0][1]}/${heard - all[0][1]} ${x - all[0][3]},${y - all[0][4]}${n > 1 ? ` (${n} from ${first - all[0][1]})` : ''}`).join(' ');
+    // On a busy machine the browser hears of the check's finger so late that it was held by any clock: that round tells nothing
+    const wasHeld = ([[, at, , x, y], ...all]) => !all.some(([, t, , x1, y1, , , each]) => [[t, x1, y1], ...each].some(([t, x1, y1]) => t - at < 340 && Math.hypot(x1 - x, y1 - y) > 12));
+    let left = 20;
+    if (parts.includes('stall') && game) {
+      // The game, and then the page, stand still for more than half a second just after a finger has come down, the
+      // last times longer. The finger does not wait for them
+      const busy = (ms) => { const until = performance.now() + ms; while (performance.now() < until); };
+      for (const [who, where] of [['the game', game], ['the page', page]]) {
+        const pulled = [], tapped = [];
+        for (let i = 0; i < 6; i++) {
+          was = await tell();
+          await press(1, ...goal); await sleep(30);
+          const still = where.evaluate(busy, i < 4 ? 600 : 1600);
+          let all = [];
+          for (let k = 1; k <= 8; k++) { all.push(move([1, goal[0] + (i % 2 ? -8 : 8) * k, goal[1] + (i % 2 ? -3 : 3) * k])); await sleep(25); }
+          await sleep(50); all.push(lift(1)); await Promise.all([still, ...all]); await sleep(900); t = await tell();
+          all = await page.evaluate(() => heardOf);
+          if (!sent(was, t) || same(was, t, 'view')) { if (wasHeld(all) && left-- > 0) i--; else pulled.push([was.order, t.order, was.view, t.view, times(all)]); }
+        }
+        // Where nothing is that could be chosen: that place has moved with the map
+        const there = [goal[0] - 60, goal[1] - 20];
+        for (let i = 0; i < 6; i++) {
+          was = await tell();
+          await hit(there, 20);
+          const still = where.evaluate(busy, i < 4 ? 600 : 1600);
+          await sleep(40); const all = [press(1, ...there)]; await sleep(40); all.push(lift(1)); await Promise.all([still, ...all]); await sleep(900); t = await tell();
+          if (!t.order || !sent(was, t)) tapped.push([i, was.order, t.order, t.selected, times(await page.evaluate(() => heardOf))]);
+        }
+        check(!pulled.length, `a finger that moves while ${who} stands still moves the map`, pulled);
+        check(!tapped.length, `two quick taps while ${who} stands still command nothing`, tapped);
+      }
+      was = t;
+    }
+    // The same again and again, for a fault that comes seldom
+    if (parts.includes('pulls')) {
+      const wrong = [];
+      for (let i = 0; i < 20; i++) {
+        await pinch(goal, 30, 60); await sleep(500); await pinch(goal, 60, 30); await sleep(500); was = await tell();
+        await pull(goal, [goal[0] + (i % 2 ? -60 : 60), goal[1] + (i % 2 ? -20 : 20)]); t = await tell();
+        const all = await page.evaluate(() => heardOf);
+        if (!sent(was, t) || same(was, t, 'view')) { if (wasHeld(all) && left-- > 0) i--; else { wrong.push([i, was.order, t.order, was.view, t.view, times(all)]); await shot(`pull-${i}`); } }
+      }
+      check(!wrong.length, `twenty times${left < 20 ? `, and ${20 - left} rounds in which the browser heard too late` : ''}`, wrong);
+    }
     was = t;
     for (const [dx, dy] of [[70, 80], [70, -80], [-60, 90], [0, 110], [90, 0]]) {
       await tap([middle()[0] + dx, middle()[1] + dy], 900); t = await tell();
@@ -347,14 +409,14 @@ for (const name of names.split(',')) {
     check(!!place && !t.done && place[0] > t.size[0] / 2 && place[1] > t.size[1] / 2, 'with soldiers chosen it is at the lower right', place);
     was = t; await tap(place); t = await tell(); await shot('letgo-gone');
     check(nothing() && unsent(was, t) && same(was, t, 'view'), 'one press lets go, and nobody is sent', [t.selected, t.drop]);
-    await choose(); was = t; await tap(place, 60); await tap(place, 900); t = await tell();
+    await choose(); was = t; await hit(place, 60); await tap(place, 900); t = await tell();
     check(nothing() && unsent(was, t) && same(was, t, 'view'), 'pressed twice it is the same');
     // An order that waits is called off; the same order goes out when it is left alone
     let goal;
     for (const [dx, dy] of [[70, 80], [-70, 60], [60, -80], [-80, -90], [0, 110], [90, 0]]) {
       await choose(); was = t; goal = [middle()[0] + dx, middle()[1] + dy];
       if (t.small && Math.hypot(goal[0] - place[0], goal[1] - place[1]) < 50) continue;
-      await tap(goal, 50); await tap(place, 900); t = await tell();
+      await hit(goal, 50); await tap(place, 900); t = await tell();
       const off = nothing() && unsent(was, t);
       await choose(); const before = t;
       await tap(goal, 900); t = await tell();
@@ -476,7 +538,7 @@ for (const name of names.split(',')) {
     const zoomed = await scene('zoom 0.9; hand 0'); await sleep(400); t = await tell();
     const house = t.houses.filter((h) => h[0] > left() + 30 + (t.panel && name.endsWith('turned') ? 230 : 0) && h[0] < t.size[0] - 30 && h[1] > 60 && h[1] < t.size[1] - 90)[0];
     if (check(zoomed && !!house, 'there is a house', house)) {
-      await tap(house, 80); await tap(house, 700); t = await tell(); await shot('house');
+      await hit(house, 80); await tap(house, 700); t = await tell(); await shot('house');
       check(/House/.test(t.selected) && t.panel === 1, 'a tap chooses it, and its page opens', [t.selected, t.panel]);
     }
     // The name of a saved game is typed: the page is told, and offers the keyboard

@@ -90,7 +90,6 @@ type
       Kind: TKMFieldType;
     end;
     fFingersNow, fFrameAt, fStrokeAt, fQuietUntil, fOrderAt: Double; // milliseconds
-    fOrderFrames: Integer;
     fQuietX, fQuietY, fOrderX, fOrderY, fHeldX, fHeldY, fPullX, fPullY, fGripX, fGripY: Integer;
     fHeld: (hhNothing, hhOrder, hhFlag);
     fPull: (puNothing, puMap, puPlan, puStroke);

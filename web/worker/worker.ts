@@ -448,7 +448,7 @@ function applyInput(e: InputEvent): void {
     case 'finger': {
       // When the finger did it, not when the game gets to it: that tells a tap from holding
       const now = performance.now();
-      g.kmr_finger(e.phase, e.id, e.x, e.y, Math.max(now - 1000, Math.min(now, e.at - performance.timeOrigin)));
+      g.kmr_finger(e.phase, e.id, e.x, e.y, Math.max(now - 10000, Math.min(now, e.at - performance.timeOrigin)));
       break;
     }
     case 'focus': g.kmr_focus(e.active ? 1 : 0); break;

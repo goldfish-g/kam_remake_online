@@ -367,8 +367,11 @@ const PARTS = {
     await b.context.close();
   },
 
+  /** The question before a campaign is taken out, twenty times: whether it comes, and how soon. */
+  removals: (browser) => PARTS.campaign(browser, 20),
+
   /** A campaign of the player's own comes in, is played, stays, and goes out again. */
-  async campaign(browser) {
+  async campaign(browser, removals = 0) {
     const CAMPAIGNS = [512, 454], [SAVE, OPEN, REMOVE] = [160, 331, 502].map((x) => [x, 615]);
     const v = await visit({ browser, tag: 'own-campaign' });
     await v.open();
@@ -393,6 +396,22 @@ const PARTS = {
     await sleep(1500);
     await v.shot('in-the-list');
     check('it is kept', (await until(async () => { const k = await kept(); return k.length >= 5 && k; }, 10000))?.length >= 5, (await kept()).join(', '));
+    if (removals) {
+      const took = [];
+      for (let i = 0; i < removals; i++) {
+        await v.menu(300, 150, 800); // one of the game's own is chosen between
+        await v.choose(...OPEN, [upload('own.zip', mine)]);
+        await sleep(1500);
+        const pressed = Date.now();
+        await v.menu(...REMOVE, 0);
+        const asked = await until(async () => (await v.text()) === 'Remove "My campaign"?', 6000, 25);
+        took.push(asked ? Date.now() - pressed : -1);
+        if (!asked) { await v.shot(`not-asked-${i}`); console.log(`       round ${i}: "${await v.text()}"; ${v.log.slice(-6).join(' | ').slice(0, 600)}`); continue; }
+        await v.press('Cancel');
+      }
+      check(`it asked ${took.filter((t) => t >= 0).length} times of ${removals}`, took.every((t) => t >= 0), `ms: ${took.join(', ')}`);
+      return v.context.close();
+    }
     const back = await v.file(() => v.menu(...SAVE));
     check('it is selected, and goes to a file', /^Campaigns\/My campaign\/OWN01\/OWN01\.dat, .*\/info\.cmp, .*\/text\.eng\.libx$/.test(names(back.entries)), `${back.name}: ${names(back.entries)}`);
     await v.menu(760, 695, 2500); // Start
@@ -429,7 +448,8 @@ const PARTS = {
     await v.shot('the-games-own');
     await v.choose(...OPEN, [upload('own.zip', other)]); // selects it
     await sleep(1500);
-    await v.menu(...REMOVE, 800);
+    await v.menu(...REMOVE, 0);
+    await until(async () => await v.text() !== '', 5000, 100);
     check('it is taken out only when the player says so', await v.text() === 'Remove "My campaign"?' && (await kept()).length > 0, await v.text());
     await v.press('Cancel');
     check('or stays', (await kept()).length > 0);
@@ -553,7 +573,7 @@ const PARTS = {
 
 const server = await serve();
 const browser = await engines[name].launch(LAUNCH[name]);
-for (const part of parts.length ? parts : Object.keys(PARTS)) {
+for (const part of parts.length ? parts : Object.keys(PARTS).filter((p) => p !== 'removals')) {
   try {
     await PARTS[part](browser);
   } catch (e) {

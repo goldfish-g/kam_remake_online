@@ -45,6 +45,7 @@ type
     procedure Down(aId, X, Y: Integer; aNow: Double);
     procedure Move(aId, X, Y: Integer; aNow: Double);
     procedure Up(aId: Integer; aCancelled: Boolean; aNow: Double);
+    procedure Told(aNow: Double);
     procedure Frame(aNow: Double);
     procedure Forget;
   end;
@@ -106,7 +107,8 @@ end;
 
 
 // Everything that happens has its own time, however late the game gets to it. A finger that has been held
-// for long enough by then holds, also when no picture was drawn meanwhile
+// for long enough by then holds, also when no picture was drawn meanwhile. The game's own clock does not count:
+// after a slow picture it is ahead of what is known of the fingers, and one that has long moved seemed to be held
 procedure TKMFingers.At(aNow: Double);
 begin
   if Play = nil then Exit;
@@ -295,7 +297,8 @@ begin
 end;
 
 
-procedure TKMFingers.Frame(aNow: Double);
+// The page tells the time while a finger is down and for a moment after: until then all is known that they did
+procedure TKMFingers.Told(aNow: Double);
 var
   held: TKMControl;
 begin
@@ -318,8 +321,13 @@ begin
       fOnMouse(True, True, True, fFingers[0].X0, fFingers[0].Y0);
     end;
   end;
+end;
 
-  Play.FingersFrame(aNow);
+
+procedure TKMFingers.Frame(aNow: Double);
+begin
+  if Play <> nil then
+    Play.FingersFrame(aNow);
 end;
 
 

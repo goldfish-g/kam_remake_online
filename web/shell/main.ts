@@ -117,6 +117,10 @@ function send(event: unknown): void {
     console.log('input', JSON.stringify(event));
     report?.trace(event);
   }
+  enqueue(event);
+}
+
+function enqueue(event: unknown): void {
   if (queue.length === 0) queueMicrotask(() => {
     worker.postMessage({ type: 'input', events: queue });
     queue = [];
@@ -328,10 +332,32 @@ if (document.fullscreenEnabled && !matchMedia('(display-mode: fullscreen)').matc
 }
 
 // In a mission on a screen for fingers
-const FINGER_DOWN = 0, FINGER_MOVE = 1, FINGER_UP = 2, FINGER_LOST = 3;
+const FINGER_DOWN = 0, FINGER_MOVE = 1, FINGER_UP = 2, FINGER_LOST = 3, FINGER_NOW = 4;
 const fingers = new Set<number>();
-const finger = (phase: number, e: { pointerId: number; offsetX: number; offsetY: number; timeStamp: number }) =>
+function finger(phase: number, e: { pointerId: number; offsetX: number; offsetY: number; timeStamp: number }): void {
   send({ kind: 'finger', phase, id: e.pointerId, x: gameX(e), y: gameY(e), at: performance.timeOrigin + e.timeStamp });
+  tellUntil = performance.now() + TOLD_AFTER_MS;
+  if (drawnAt.length === 0) {
+    drawnAt.push(performance.now());
+    requestAnimationFrame(tellTime);
+  }
+}
+// A finger is held, or a tap stays the only one, when nothing else is heard of it for a while. The game can not tell by
+// its own clock: a slow picture keeps it from hearing. So the page tells it until when all is told that the fingers did.
+// That is two of the page's own pictures ago: after it has stood still itself, the browser hands on in turns what waited
+const TOLD_AFTER_MS = 1000; // the game waits for a second tap (KM_InterfaceGamePlay.fingers.web.inc)
+let drawnAt: number[] = [], tellUntil = 0;
+function tellTime(): void {
+  const now = performance.now();
+  if (fingers.size > 0) tellUntil = now + TOLD_AFTER_MS;
+  drawnAt.push(now);
+  if (drawnAt.length > 2) {
+    const told = drawnAt.shift()!;
+    enqueue({ kind: 'finger', phase: FINGER_NOW, id: -1, x: 0, y: 0, at: performance.timeOrigin + told });
+    if (told > tellUntil) { drawnAt = []; return; }
+  }
+  requestAnimationFrame(tellTime);
+}
 function loseFingers(): void {
   for (const id of fingers) finger(FINGER_LOST, { pointerId: id, offsetX: 0, offsetY: 0, timeStamp: performance.now() });
   fingers.clear();
@@ -381,7 +407,13 @@ canvas.addEventListener('pointercancel', (e) => {
 
 canvas.addEventListener('pointermove', (e) => {
   if (!started) return;
-  if (fingers.has(e.pointerId)) return finger(FINGER_MOVE, e);
+  if (fingers.has(e.pointerId)) {
+    // When the page has stood still, the browser has joined all moves meanwhile into one, with the time of the last
+    const all = e.getCoalescedEvents?.() ?? [];
+    if (all.length > 1 && e.timeStamp - all[0].timeStamp > 50) for (const one of all.slice(0, -1))
+      finger(FINGER_MOVE, { pointerId: e.pointerId, offsetX: e.offsetX + one.clientX - e.clientX, offsetY: e.offsetY + one.clientY - e.clientY, timeStamp: one.timeStamp });
+    return finger(FINGER_MOVE, e);
+  }
   if (e.pointerType === 'touch') return touch.move(e.pointerId, e.offsetX, e.offsetY);
   send({ kind: 'mouseMove', shift: shiftOf(e), x: gameX(e), y: gameY(e) });
 });

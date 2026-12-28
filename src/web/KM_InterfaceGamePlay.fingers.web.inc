@@ -16,7 +16,6 @@ const
   BESIDE = 10;           // a tap this near to a button on the map was meant for the button
   QUIET = 400;           // milliseconds after a choice in which a tap at the same place gives no order
   WAIT = 250;            // an order waits for this long: a second tap or a zoom may follow, and then it is none
-  WAIT_FRAMES = 3;       // and for as many pictures: what the fingers did during a slow one is heard first
   STROKE_UNDONE = 300;   // a stroke this short was the beginning of a zoom
   SCROLL_ZONE = 28;
   SCROLL_SPEED = 0.4;   // pixels in a millisecond
@@ -983,7 +982,6 @@ end;
 procedure TKMGamePlayInterface.OrderSoon(X, Y: Integer);
 begin
   fOrderAt := fFingersNow + WAIT;
-  fOrderFrames := 0;
   fOrderX := X;
   fOrderY := Y;
 end;
@@ -1360,8 +1358,8 @@ begin
 
   LayNext;
 
-  Inc(fOrderFrames);
-  if (fOrderAt > 0) and (aNow >= fOrderAt) and (fOrderFrames >= WAIT_FRAMES) then
+  // By the fingers' time: what they did during a slow picture is heard first (TKMFingers.At)
+  if (fOrderAt > 0) and (fFingersNow >= fOrderAt) then
     GiveOrder;
 
   // Buttons

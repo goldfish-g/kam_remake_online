@@ -29,6 +29,7 @@ const
   KMR_FINGER_MOVE = 1;
   KMR_FINGER_UP = 2;
   KMR_FINGER_LOST = 3; // the browser has taken it away
+  KMR_FINGER_NOW = 4;  // no finger: all that they did until aNowMs has been told
 
 procedure kmr_init(aWidth, aHeight: Integer);
 procedure kmr_frame(aNowMs: Double; aVisible: LongBool);
@@ -712,6 +713,11 @@ begin
   if not Ready then Exit;
   {$IFDEF KMR_BROWSER}
   try
+    if aPhase = KMR_FINGER_NOW then
+    begin
+      gFingers.Told(aNowMs);
+      Exit;
+    end;
     case aPhase of
       KMR_FINGER_DOWN: gFingers.Down(aId, aX, aY, aNowMs);
       KMR_FINGER_MOVE: gFingers.Move(aId, aX, aY, aNowMs);
