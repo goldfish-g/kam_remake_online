@@ -13,11 +13,11 @@ env:
   TOOLCHAIN: /tmp/toolchain/image.tar.gz
 
 jobs:
-  # The compiler, Free Pascal's development version with our patches, takes some twenty minutes to build. That
-  # happens when docker/toolchain has changed, and when nothing was pushed for a week, as GitHub then forgets it
+  # The compiler, Free Pascal's development version with our patches, takes four minutes to build. That happens
+  # when docker/toolchain has changed, and when nothing was pushed for a week, as GitHub then forgets it
   toolchain:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - id: kept

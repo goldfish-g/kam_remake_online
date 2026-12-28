@@ -2,8 +2,8 @@
 # The checks that need none of the original game's files (work package P0.5). GitHub runs them at every push
 # (.github/workflows/checks.yml); here they run the same way, one by one or several in a row.
 #
-#   tools/ci.sh toolchain <file>    the compiler's image: taken from <file> if that is there, otherwise built, which
-#                                   takes some twenty minutes, and kept in it without the compiler's sources
+#   tools/ci.sh toolchain <file>    the compiler's image: taken from <file> if that is there, otherwise built
+#                                   and kept in it without the compiler's sources
 #   tools/ci.sh lint                no inline variables, which Free Pascal does not know
 #   tools/ci.sh units               the page's code (tests/web/*.test.ts)
 #   tools/ci.sh relay               the relay and its tests (services/relay)
@@ -20,7 +20,7 @@ OUT=${OUT:-$(mktemp -d)}
 # The compiler says much; its last words are enough, or its errors
 build() { # name, flavour
   echo "building $1"
-  if KEEP="$OUT/$1" tools/build.sh "$2" > "$OUT/$1.log" 2>&1; then grep -E 'lines compiled|after wasm-opt' "$OUT/$1.log"
+  if KEEP="$OUT/$1" tools/build.sh "$2" > "$OUT/$1.log" 2>&1; then grep -E 'lines compiled|after wasm-opt' "$OUT/$1.log" || true
   else grep -E 'Error:|Fatal:|rror' "$OUT/$1.log" | head -40; tail -5 "$OUT/$1.log"; return 1; fi
 }
 
@@ -49,10 +49,10 @@ for CHECK in "$@"; do
       docker rmi "$BUILT" >/dev/null 2>&1 || true ;; # it may be the one that runs
     smoke)
       tools/smoke.sh > "$OUT/smoke.log"
-      # A test's lines say PASS or FAIL. What is known not to be as on the desktop (trial T1) stands in known.txt
+      # A test's lines say PASS or FAIL. What is known not to be as on the desktop (trial T1) stands in known.tsv
       awk -F'\t' '/^### /{ mode = substr($0, 5) } $3 == "FAILED" { print "compile\t" $1 " " $2 } $1 == "FAIL" { print mode "\t" $2 }' "$OUT/smoke.log" | sort > "$OUT/smoke.failed"
       echo "$(grep -c ^PASS "$OUT/smoke.log") passed, $(wc -l < "$OUT/smoke.failed") not"
-      diff tests/smoke/known.txt "$OUT/smoke.failed" ;;
+      diff tests/smoke/known.tsv "$OUT/smoke.failed" ;;
     game) build web web; build wasm headless-wasm; build native headless-native ;;
     fixes)
       PROGRAM=tests/fpc/t_fpc_fixes.lpr build fixes-native headless-native
