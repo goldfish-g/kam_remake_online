@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +67,7 @@ type options struct {
 	own          []server
 	master       string
 	announcement string
+	tell         bool
 	proxies      int
 	perAddress   int
 	rate         int
@@ -69,6 +75,7 @@ type options struct {
 
 type relay struct {
 	options
+	key       []byte // for the marks (whose); nowhere but here, and another after every start
 	list      *masterList
 	open      atomic.Int64
 	mu        sync.Mutex
@@ -76,7 +83,9 @@ type relay struct {
 }
 
 func newRelay(o options) *relay {
-	return &relay{options: o, list: newMasterList(o.master), connected: map[string]int{}}
+	key := make([]byte, 32)
+	rand.Read(key)
+	return &relay{options: o, key: key, list: newMasterList(o.master), connected: map[string]int{}}
 }
 
 func (r *relay) handler() http.Handler {
@@ -96,11 +105,26 @@ func (r *relay) address(req *http.Request) string {
 	if r.proxies == 0 {
 		return host
 	}
+	// Fewer than there are proxies: somebody at home, who has not come through all of them
 	seen := strings.Split(strings.Join(req.Header.Values("X-Forwarded-For"), ","), ",")
-	if i := len(seen) - r.proxies; i >= 0 && strings.TrimSpace(seen[i]) != "" {
-		return strings.TrimSpace(seen[i])
+	if one := strings.TrimSpace(seen[max(len(seen)-r.proxies, 0)]); one != "" {
+		return one
 	}
 	return host
+}
+
+// whose is the mark of a player's device: the same for each of its connections until the relay is started anew. A ban
+// from a room goes by it, as the game server sees all players come from the relay's address. It is made of the
+// address and of what the browser calls itself, and neither can be read or guessed from it without the key.
+func (r *relay) whose(address string, req *http.Request) string {
+	// A device changes the second half of an IPv6 address as it likes; the first is the household's
+	if ip, err := netip.ParseAddr(address); err == nil && ip.Unmap().Is6() {
+		home, _ := ip.WithZone("").Prefix(64)
+		address = home.String()
+	}
+	h := hmac.New(sha256.New, r.key)
+	fmt.Fprintf(h, "%s\n%s", address, req.UserAgent())
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 func (r *relay) enter(address string) bool {
@@ -123,17 +147,18 @@ func (r *relay) leave(address string) {
 	r.open.Add(-1)
 }
 
-// dialer returns what may connect to this server, or nil if it is none of those that may be reached.
-func (r *relay) dialer(ctx context.Context, host, port string) *net.Dialer {
+// dialer returns what may connect to this server, or nil if it is none of those that may be reached; and whether the
+// server is one of our own.
+func (r *relay) dialer(ctx context.Context, host, port string) (*net.Dialer, bool) {
 	for _, s := range r.own {
 		if s.key() == key(host, port) {
-			return &net.Dialer{Timeout: dialTimeout}
+			return &net.Dialer{Timeout: dialTimeout}, true
 		}
 	}
 	if r.list.has(ctx, key(host, port)) {
-		return &net.Dialer{Timeout: dialTimeout, Control: onlyOpenInternet}
+		return &net.Dialer{Timeout: dialTimeout, Control: onlyOpenInternet}, false
 	}
-	return nil
+	return nil, false
 }
 
 func (r *relay) connect(w http.ResponseWriter, req *http.Request) {
@@ -154,7 +179,7 @@ func (r *relay) connect(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	host, port := req.URL.Query().Get("host"), req.URL.Query().Get("port")
-	dialer := r.dialer(ctx, host, port)
+	dialer, own := r.dialer(ctx, host, port)
 	if dialer == nil {
 		log.Printf("refused: %q port %q", host, port)
 		ws.Close(notAllowed, "this server cannot be reached from here")
@@ -167,6 +192,11 @@ func (r *relay) connect(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer tcp.Close() // Go sets TCP_NODELAY by itself
+	if own && r.tell {
+		if _, err := fmt.Fprintf(tcp, "PLAYER %s\n", r.whose(address, req)); err != nil {
+			return
+		}
+	}
 	// The browser sees the WebSocket open before the server has answered: this tells it
 	if err := ws.Write(ctx, websocket.MessageText, []byte("connected")); err != nil {
 		return

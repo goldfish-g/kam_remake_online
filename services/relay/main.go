@@ -27,6 +27,7 @@ func main() {
 	servers := flag.String("servers", "", "servers of our own: name=host:port, separated by commas")
 	master := flag.String("master", "", "address of a master server whose servers may be reached too; none if empty")
 	announcement := flag.String("announcement", "", "a file with what the game shows beside the list of servers, if there is no master server")
+	tell := flag.Bool("tell", false, "tell our own servers who a connection belongs to, by a mark that says nothing else (KMR_RELAYED there)")
 	proxies := flag.Int("proxies", 0, "how many proxies of our own stand before the relay and add to X-Forwarded-For")
 	perAddress := flag.Int("connections", 64, "connections at once for each address of a player")
 	rate := flag.Int("rate", 512, "KB a second, each way, for each connection")
@@ -44,7 +45,7 @@ func main() {
 		}
 		text = string(b)
 	}
-	r := newRelay(options{own: own, master: strings.TrimSuffix(*master, "/"), announcement: text, proxies: *proxies, perAddress: *perAddress, rate: *rate * 1024})
+	r := newRelay(options{own: own, master: strings.TrimSuffix(*master, "/"), announcement: text, tell: *tell, proxies: *proxies, perAddress: *perAddress, rate: *rate * 1024})
 	s := &http.Server{Addr: *listen, Handler: r.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 	log.Printf("listening on %s; %d servers of our own; master server: %q", *listen, len(own), *master)
 	log.Fatal(s.ListenAndServe())

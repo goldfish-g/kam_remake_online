@@ -15,11 +15,21 @@ It announces nothing to anyone. It writes down no names and no messages, only ho
 | `-servers` | servers of our own, separated by commas | none |
 | `-master` | master server whose servers may be reached too | none |
 | `-announcement` | a text file, shown beside the list of servers | nothing |
+| `-tell` | our own servers get a mark of the player's device first (below) | they get the player's bytes alone |
 | `-proxies` | how many proxies of our own stand before it; it takes the player's address from what they add to `X-Forwarded-For` | 0: the address that connects |
 | `-connections` | connections at once for each address | 64 |
 | `-rate` | KB a second, each way, for each connection | 512 |
 
 `-proxies` has to be right. Too low, and all players count as one address, that of a proxy, and share its limit. Too high, and a player can write an address of their own choice.
+
+## Whom a ban meets
+
+A game server bans a player from a room by the address, and all players come to it from the relay's. So with `-tell` the relay begins each connection to a server of our own with a line of 40 bytes, `PLAYER <mark>`, and a server started with `KMR_RELAYED=1` goes by that instead of the address (`src/net/KM_NetServerLNet.pas`).
+
+The mark is a keyed hash of the player's address and of what the browser calls itself (`User-Agent`). The relay draws the key at its start and has it in memory alone, so nobody can go back from a mark to an address, and after a new start all marks are others. Nothing is written down. The server forgets the marks it has banned when the room is empty.
+
+- Two devices in one house are told apart if their browsers call themselves differently. Two phones of the same kind with the same browser are not: a ban meets both.
+- Whoever changes the browser or the line gets another mark. In the desktop game a new address does the same.
 
 ## The way in
 

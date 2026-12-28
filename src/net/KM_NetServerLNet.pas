@@ -19,6 +19,7 @@ type
     Tag: Integer;
     Buffer: array of byte;
     BufferLen: Cardinal;
+    Mark: AnsiString; // what our relay says first of whom it brings (services/relay)
     constructor Create(aTag: Integer);
     procedure AttemptSend(aSocket: TLSocket);
     procedure PutInBuffer(aData:pointer; aLength:cardinal);
@@ -33,6 +34,7 @@ type
     fSocketServer: TLTCP;
     fLastTag:integer;
     fListening: Boolean;
+    fRelayed: Boolean; // all players come through our relay
     fOnError: TGetStrProc;
     fOnClientConnect: THandleEvent;
     fOnClientDisconnect: THandleEvent;
@@ -69,6 +71,9 @@ uses
 //and off from usual players indexes 1..8, so we could not confuse them by mistake
 const
   FIRST_TAG = 15;
+  // "PLAYER ", 32 letters and a line's end
+  MARK_BEGIN = 'PLAYER ';
+  MARK_LENGTH = 40;
 
 
 { TKMClientInfo }
@@ -115,6 +120,7 @@ constructor TKMNetServerLNet.Create;
 begin
   Inherited Create;
   fLastTag := FIRST_TAG-1; //First client will be fLastTag+1
+  fRelayed := GetEnvironmentVariable('KMR_RELAYED') = '1';
 end;
 
 
@@ -196,6 +202,8 @@ const
 var
   P: Pointer;
   L: Integer; //L could be -1 when no data is available
+  client: TKMClientInfo;
+  first, had: Integer;
 begin
   if aSocket.UserData = nil then
   begin
@@ -207,8 +215,26 @@ begin
   GetMem(P, BUFFER_SIZE+1); //+1 to avoid RangeCheckError when L = BufferSize
   L := aSocket.Get(P^, BUFFER_SIZE);
 
-  if L > 0 then //if L=0 then exit;
-    fOnDataAvailable(TKMClientInfo(aSocket.UserData).Tag, P, L);
+  // The relay's word comes before the player's own
+  client := TKMClientInfo(aSocket.UserData);
+  first := 0;
+  if fRelayed and (L > 0) and (Length(client.Mark) < MARK_LENGTH) then
+  begin
+    had := Length(client.Mark);
+    first := Min(L, MARK_LENGTH - had);
+    SetLength(client.Mark, had + first);
+    Move(P^, client.Mark[had + 1], first);
+    if (Length(client.Mark) = MARK_LENGTH)
+    and ((Copy(client.Mark, 1, Length(MARK_BEGIN)) <> MARK_BEGIN) or (client.Mark[MARK_LENGTH] <> #10)) then
+    begin
+      FreeMem(P);
+      Kick(client.Tag);
+      Exit;
+    end;
+  end;
+
+  if L > first then //if L=0 then exit;
+    fOnDataAvailable(client.Tag, PByte(P) + first, L - first);
 
   FreeMem(P);
 end;
@@ -305,7 +331,11 @@ begin
   fSocketServer.IterReset;
   while fSocketServer.IterNext do
     if (fSocketServer.Iterator.UserData <> nil) and (TKMClientInfo(fSocketServer.Iterator.UserData).Tag = aHandle) then
-      Exit(fSocketServer.Iterator.PeerAddress); // Only one client should have this handle
+      // Only one client should have this handle
+      if fRelayed then
+        Exit(string(TKMClientInfo(fSocketServer.Iterator.UserData).Mark))
+      else
+        Exit(fSocketServer.Iterator.PeerAddress);
 end;
 
 

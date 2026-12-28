@@ -1,9 +1,10 @@
 // How many can play at once (Docs/WebPort/trials/T8.md): made-up players fill the rooms of the game server through the
 // site and the relay and send each other what a game sends, a message for every tenth of a second, twice as long as
 // one of a real game. Written down for 1, 2, 4, 8 and 16 rooms of 12: how long a message takes from one player to
-// another, and what site, relay and game server take of processor and memory. Then what each refuses.
+// another, and what site, relay and game server take of processor and memory. Then what each refuses, and whom a ban
+// from a room meets.
 //
-// Usage: crowd.mjs [seconds for each] [players in a room]
+// Usage: crowd.mjs [seconds for each; 0: only the ban] [players in a room]
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { OUT, load, processes, serve, sleep, until } from './lib.mjs';
@@ -16,23 +17,24 @@ const check = (what, ok, more) => {
   console.log(`${ok ? 'ok   ' : 'FAILS'} ${what}${more === undefined ? '' : ` (${typeof more === 'string' ? more.trim() : JSON.stringify(more)})`}`);
 };
 await mkdir(OUT, { recursive: true });
+process.env.KMR_RELAYED = '1'; // the server takes the relay's word for who comes
 const server = start('/with/server/KaM_DedicatedServer', [], '/with/server');
-const begin = (...more) => start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-proxies', '1', ...more]);
+const begin = (...more) => start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-tell', '-proxies', '1', ...more]);
 let relay = begin('-connections', '1000');
 process.env.RELAY = '127.0.0.1:8090';
 const site = await serve();
 const health = () => fetch('http://127.0.0.1:8080/relay/health').then((r) => r.text(), (e) => e.message);
 
 // src/net/KM_NetTypes.pas: the places of these in TKMNetMessageKind, and the addresses that mean more than one player
-const JOIN = 10, REFUSED = 2, INDEX = 4, JOINED = 11, KICKED = 17, PING = 23, PONG = 24, COMMANDS = 46;
+const JOIN = 10, REFUSED = 2, INDEX = 4, JOINED = 11, BAN = 14, KICKED = 17, PING = 23, PONG = 24, COMMANDS = 46;
 const OTHERS = -1, SERVER = -4;
 const REVISION = 16441;
 let late = [];
 
-/** A player who does nothing but play. `room`: its number, or -1 for the first free one. */
-async function come(room) {
+/** A player who does nothing but play. `room`: its number, or -1 for the first free one; `browser`: what it calls itself. */
+async function come(room, browser = 'a browser') {
   const pass = await (await fetch('http://127.0.0.1:8080/relay/pass')).text();
-  const socket = new WebSocket(`ws://127.0.0.1:8080/play?pass=${pass}&host=127.0.0.1&port=56789`, { headers: { origin: 'http://127.0.0.1:8080' } });
+  const socket = new WebSocket(`ws://127.0.0.1:8080/play?pass=${pass}&host=127.0.0.1&port=56789`, { headers: { origin: 'http://127.0.0.1:8080', 'user-agent': browser } });
   socket.binaryType = 'arraybuffer';
   const p = { index: 0, joined: false, refused: '', timer: undefined, leave: () => { clearInterval(p.timer); socket.close(); } };
   const send = (to, kind, data = new Uint8Array(0)) => {
@@ -68,6 +70,7 @@ async function come(room) {
     left = all.slice(at);
   });
   p.play = () => { p.timer = setInterval(() => { const d = new Uint8Array(24); new DataView(d.buffer).setFloat64(0, performance.now(), true); send(OTHERS, COMMANDS, d); }, 100); };
+  p.ban = (other) => { const d = new DataView(new ArrayBuffer(2)); d.setInt16(0, other.index, true); send(SERVER, BAN, new Uint8Array(d.buffer)); };
   await until(() => p.joined || p.refused, 15000, 5);
   return p;
 }
@@ -79,7 +82,22 @@ const spent = (pid) => {
 const all = () => ({ site: spent(processes(/server\.ts/)[0].pid), relay: spent(relay.child.pid), server: spent(server.child.pid) });
 const rooms = [];
 await sleep(1000);
-for (const many of [1, 2, 4, 8, 16]) {
+{
+  const host = await come(-1, 'a laptop'), bad = await come(0, 'a phone'), good = await come(0, 'another phone');
+  check('three are in a room', host.joined && bad.joined && good.joined, [host, bad, good].map((p) => p.refused));
+  host.ban(bad);
+  await until(() => bad.refused, 5000, 5);
+  const again = await come(0, 'a phone'), later = await come(0, 'a tablet'), elsewhere = await come(-1, 'a phone');
+  check('whom the host bans is out, and does not come back', !!bad.refused && !again.joined && !!again.refused, [bad.refused, again.refused]);
+  check('the others stay, somebody else comes in, and another room is open', !host.refused && !good.refused && later.joined && elsewhere.joined, [host, good, later, elsewhere].map((p) => p.refused));
+  for (const p of [host, bad, good, again, later, elsewhere]) p.leave();
+  check('they are gone', await until(async () => /^ok 0/.test(await health()), 30000, 500), await health());
+  const back = await come(-1, 'a phone');
+  check('an empty room forgets', back.joined, back.refused);
+  back.leave();
+  await until(async () => /^ok 0/.test(await health()), 30000, 500);
+}
+for (const many of +seconds ? [1, 2, 4, 8, 16] : []) {
   while (rooms.length < many) {
     const r = [];
     for (let i = 0; i < +each; i++) r.push(await come(i ? rooms.length : -1));
@@ -95,6 +113,11 @@ for (const many of [1, 2, 4, 8, 16]) {
   check(`${many} rooms, ${players.length} players: ${Math.round(late.length / over)} messages a second of ${players.length * 10 * (+each - 1)}; on the way ${at(0.5)} ms in the middle, 99 % under ${at(0.99)}, longest ${sorted.at(-1)?.toFixed(0)}`,
     !out && +at(0.99) < 200 && late.length / over > players.length * 9.5 * (+each - 1), players.find((p) => p.refused)?.refused);
   console.log(`       ${Object.keys(now).map((k) => `${k} ${now[k].mb.toFixed(1)} MB, ${((now[k].cpu - before[k].cpu) / over * 100).toFixed(1)} % of a processor`).join('; ')}; load ${await load()}`);
+}
+if (!+seconds) {
+  await site.stop(); relay.child.kill(); server.child.kill();
+  console.log(failures ? `${failures} failed` : 'all passed');
+  process.exit(failures ? 1 : 0);
 }
 const more = await come(-1);
 console.log(`       a room more: ${more.joined ? 'there is one' : more.refused}`);

@@ -209,6 +209,54 @@ func TestOtherSites(t *testing.T) {
 	}
 }
 
+func TestWhoseConnection(t *testing.T) {
+	host, port := echo(t)
+	of := func(at, seen, browser string) string {
+		c, err := dial(t, at, host, port, http.Header{"X-Forwarded-For": {seen}, "User-Agent": {browser}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.Write(ctx, websocket.MessageBinary, []byte("game"))
+		var got []byte
+		for !bytes.HasSuffix(got, []byte("game")) {
+			b, err := next(ctx, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, b...)
+		}
+		return strings.TrimSuffix(string(got), "game")
+	}
+	own := options{own: []server{{"Ours", host, port}}, tell: true, proxies: 2}
+	at := start(t, own)
+	const phone, laptop = "a phone's browser", "a laptop's"
+	mark := of(at, "5.5.5.5, 10.0.0.1", phone)
+	if len(mark) != 40 || !strings.HasPrefix(mark, "PLAYER ") || !strings.HasSuffix(mark, "\n") {
+		t.Fatalf("the server reads 40 bytes: %q", mark)
+	}
+	if of(at, "5.5.5.5, 10.0.0.1", phone) != mark || of(at, "9.9.9.9, 5.5.5.5, 10.0.0.1", phone) != mark {
+		t.Error("the same device, whatever it says itself")
+	}
+	if of(at, "5.5.5.5, 10.0.0.1", laptop) == mark || of(at, "6.6.6.6, 10.0.0.1", phone) == mark {
+		t.Error("another device")
+	}
+	if of(at, "192.168.1.5", phone) == of(at, "192.168.1.6", phone) {
+		t.Error("two at home, who come through one proxy alone")
+	}
+	if of(at, "2001:db8:1:2:aaaa::1, 10.0.0.1", phone) != of(at, "2001:db8:1:2:bbbb::7, 10.0.0.1", phone) {
+		t.Error("the same house, another of its addresses")
+	}
+	if of(start(t, own), "5.5.5.5, 10.0.0.1", phone) == mark {
+		t.Error("another start, another key")
+	}
+	own.tell = false
+	if of(start(t, own), "5.5.5.5, 10.0.0.1", phone) != "" {
+		t.Error("nothing is said unless it is asked for")
+	}
+}
+
 func TestTooMany(t *testing.T) {
 	host, port := echo(t)
 	at := start(t, options{own: []server{{"Ours", host, port}}, perAddress: 2, proxies: 1})

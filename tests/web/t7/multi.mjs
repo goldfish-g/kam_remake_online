@@ -91,8 +91,9 @@ if (parts === 'delay') {
 const AT = process.env.AT;
 const [, username, password] = (AT && readFileSync(0, 'utf8').match(/user\s*=?\s*"?([^:"\s]+):([^"\n]+)"?/)) || [];
 const login = username ? { httpCredentials: { username, password } } : {};
+process.env.KMR_RELAYED = '1'; // the server takes the relay's word for who comes (-tell)
 const server = AT ? undefined : start('/with/server/KaM_DedicatedServer', [], '/with/server');
-const relay = AT ? undefined : start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-proxies', '1']);
+const relay = AT ? undefined : start('/with/kmr-relay', ['-listen', '127.0.0.1:8090', '-servers', 'Browser games=127.0.0.1:56789', '-tell', '-proxies', '1']);
 process.env.RELAY = '127.0.0.1:8090';
 const site = AT ? undefined : await serve();
 const health = () => fetch(new URL('relay/health', AT ?? 'http://127.0.0.1:8080/'), username ? { headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` } } : {}).then((r) => r.text(), (e) => e.message);
@@ -290,6 +291,11 @@ if (parts.includes('signal')) for (const [p, i] of [[a, 1], [b, 2]]) {
   await p.click(430, row(p, i) + 40, 1200);
   await p.shot('4-team');
 }
+if (mbit && !slowHost) {
+  await b.shot('5-to-come');
+  check('what every game loads comes while the second is in the room', await until(() => b.log.some((l) => /^\[assets\] (units is here|fetched units)/.test(l)), 120000, 250));
+  await sleep(500);
+}
 await b.click(610, 738, 1500);
 await b.shot('5-ready');
 if (parts.includes('pictures')) {
@@ -473,12 +479,34 @@ if (hiding) {
   check('and it is seen again', await b.evaluate(() => document.visibilityState) === 'visible');
   at = await together('back at the game', at, 100);
 }
+/** The results on a phone: laid out for its screen (KM_GUIGameResultsMP.fingers.web.inc), every part of them looked at. */
+async function resultsOf(p) {
+  await sleep(1500);
+  const [w, h] = (await p.tell()).size;
+  p.sized({ size: [w, h] });
+  check('the results are laid out for fingers', await p.evaluate(() => document.body.classList.contains('results')), [w, h]);
+  // As the page places them: statistics, army, economy, wares, by players, by teams
+  const columns = w >= 780 ? 6 : w >= 640 ? 3 : 2, top = h < 560 ? 34 : 60;
+  const tab = (i) => [w * (i % columns + 0.5) / columns, top + 40 * Math.floor(i / columns) + 10];
+  for (const [i, what] of ['figures', 'army', 'economy', 'wares', 'by-players', 'by-teams'].entries()) {
+    await p.click(...tab(i), 1000);
+    await p.shot(`8-results-${what}`);
+  }
+  await p.click(...tab(0), 1000);
+  await p.click(40, top + 40 * (6 / columns) + 14, 1000); // what had no room, if anything
+  await p.shot('8-results-more');
+  await p.click(w / 2, h - 28, 2500);                      // back to the rooms
+  p.sized();
+}
+
 if (parts.includes('over') || parts.includes('again')) {
-  const inGame = () => b.evaluate(() => document.body.classList.contains('mission'));
+  const inGame = () => b.evaluate(() => document.body.classList.contains('mission') && !document.body.classList.contains('results'));
   await b.leave();
   check('the second has left', !await inGame() && !b.playing(), [await inGame(), b.playing()]);
   await Promise.all([a.shot('8-left'), b.shot('8-left')]);
-  await b.click(235, 723, 2500); await b.shot('8-after');    // the film ends
+  if (b.phone) await resultsOf(b);
+  else await b.click(235, 723, 2500);
+  await b.shot('8-after');
 }
 if (parts.includes('again')) {
   await a.shot('8-won');                                     // "You've won!", as nobody else is left

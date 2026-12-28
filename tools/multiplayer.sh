@@ -40,9 +40,9 @@ case "${1:-}" in
     docker run -d --name $SERVER --restart always --network $NETWORK --read-only --tmpfs /server:uid=65534,size=64m,exec --cap-drop ALL --security-opt no-new-privileges \
       --memory 256m --memory-swap 256m $SERVER:latest >/dev/null
     # Two proxies of ours stand before it, the one that players from outside come through and the site's server.
-    # Players at home come through the second alone and count as one address
+    # Players at home come through the second alone
     docker run -d --name $RELAY --restart always --network $NETWORK --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --memory 128m --memory-swap 128m $RELAY:latest -servers "Browser games=$SERVER:56789" -proxies "${PROXIES:-2}" >/dev/null
+      --memory 128m --memory-swap 128m $RELAY:latest -servers "Browser games=$SERVER:56789" -tell -proxies "${PROXIES:-2}" >/dev/null
     sleep 1
     docker logs $SERVER 2>&1 | tail -3
     docker logs $RELAY 2>&1 | tail -3 ;;
