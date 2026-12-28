@@ -368,9 +368,9 @@ for (const name of names.split(',')) {
     // A second finger calls it off
     was = t;
     await press(1, middle()[0], middle()[1] + 90); await sleep(500); await press(2, middle()[0] + 80, middle()[1] + 90); await sleep(60); await lift(2); await lift(1); await sleep(900); t = await tell();
-    check(same(was, t, 'order') && t.choosing === 0, 'a second finger calls it off', [was.order, t.order]);
+    check(sent(was, t) && t.choosing === 0, 'a second finger calls it off', [was.order, t.order]);
     await press(1, middle()[0], middle()[1] + 90); await sleep(500); await lose(); await sleep(900); t = await tell();
-    check(same(was, t, 'order') && t.choosing === 0, 'as does a finger the browser takes away');
+    check(sent(was, t) && t.choosing === 0, 'as does a finger the browser takes away', [was.order, t.order]);
     if (t.small) {
       check(t.panel === 0 && !!t.army, 'their orders wait behind a button', t.army);
       await tap(t.army, 600); t = await tell(); await shot('orders');
