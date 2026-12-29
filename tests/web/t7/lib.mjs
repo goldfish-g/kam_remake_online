@@ -134,11 +134,13 @@ export async function reports() {
   return Promise.all(names.map(async (n) => JSON.parse(await readFile(join(REPORTS, n), 'utf8'))));
 }
 
-/** Processor time in seconds and resident memory in MB of the processes whose command matches. */
+// What the machine has moved out of memory: a long run seems to need less and less without it
+const swapped = (pid) => { try { return +(/^SwapPss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'))?.[1] ?? 0); } catch { return 0; } };
+/** Processor time in seconds and memory in MB, swapped out or not, of the processes whose command matches. */
 export function processes(pattern) {
   const out = execFileSync('ps', ['-eo', 'pid,rss,pss,cputimes,args', '--no-headers']).toString();
   return out.split('\n').map((l) => l.trim().split(/\s+/)).filter((f) => f.length > 4 && pattern.test(f.slice(4).join(' ')))
-    .map(([pid, rss, pss, cpu, ...args]) => ({ pid: +pid, rssMB: Math.round(+rss / 1024), pssMB: Math.round(+pss / 1024), cpu: +cpu, args: args.join(' ').slice(0, 300) }));
+    .map(([pid, rss, pss, cpu, ...args]) => ({ pid: +pid, rssMB: Math.round(+rss / 1024), pssMB: Math.round((+pss + swapped(pid)) / 1024), swapMB: Math.round(swapped(pid) / 1024), cpu: +cpu, args: args.join(' ').slice(0, 300) }));
 }
 
 const run = (command, args) => execFileSync(command, args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();

@@ -45,7 +45,7 @@ With the version that is live since 21:25 UTC (`d7997544d`), in Chromium, one ru
 | Second visit | 0 | 0 |
 | Player of the site of that morning, first visit to this one | | 2.75 MB |
 
-- **The 74 s:** the music's next track, 6.5 MB, was fetched ten seconds after the first had begun, while the mission still waited for its files on the same line. It now waits until the two packs are here that every mission needs (`fetchNextTrack` in `web/worker/worker.ts`).
+- **The 74 s:** the music's next track, 6.5 MB, was fetched ten seconds after the first had begun, while the mission still waited for its files on the same line. It now waits until the two packs are here that every mission needs (`fetchNextTrack` in `web/worker/worker.ts`). Live since 2026-12-29, 02:23 UTC (`a58bcce08`).
 - **Music and film may come before the menu is seen:** 2.3 MB each, the first track and the opening film. The menu does not wait for them.
 - **Cutting the packs smaller again is not worth it.** Half of what the menu waits for is one pack with its pictures, and the program is a quarter.
 - The check clicked into the opening films, which are younger than it, and so never came into a mission; it leaves them now.

@@ -43,11 +43,11 @@ const check = (ok, text) => { console.log(`${ok ? 'ok   ' : 'FAIL '} ${name} ${t
 async function look(what) {
   if (name === 'chromium') for (const at of [page, ...page.workers()]) await at.evaluate(() => { globalThis.gc?.(); }).catch(() => {});
   await sleep(1500);
-  const all = processes(name === 'firefox' ? /firefox/ : /chrom/).reduce((n, p) => n + p.pssMB, 0);
+  const own = processes(name === 'firefox' ? /firefox/ : /chrom/), all = own.reduce((n, p) => n + p.pssMB, 0), swap = own.reduce((n, p) => n + p.swapMB, 0);
   const r = await page.evaluate(() => ({ memoryMB: counters.memoryMB, texturesMB: counters.texturesMB, fps: counters.second?.fps ?? 0, ticks: [...counters.done, counters.current].reduce((n, s) => n + s.step.ticks, 0), old: (performance.now() - countersAt) / 1000 }));
   ticks = r.ticks;
   const report = (await reports()).at(-1);
-  console.log(`${what.padEnd(28)} ${String(all).padStart(5)} MB in all; the game ${r.memoryMB} MB, textures ${r.texturesMB} MB; ${r.fps.toFixed(1)} frames a second; load ${(await load()).split(' ')[0]}; the last report at ${report?.minutes} min`);
+  console.log(`${what.padEnd(28)} ${String(all).padStart(5)} MB in all, ${swap} of it swapped out; the game ${r.memoryMB} MB, textures ${r.texturesMB} MB; ${r.fps.toFixed(1)} frames a second; load ${(await load()).split(' ')[0]}; the last report at ${report?.minutes} min`);
   if (r.old > 15) check(false, `the game's thread has not drawn for ${r.old.toFixed(0)} s`);
   return all;
 }
